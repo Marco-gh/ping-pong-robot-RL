@@ -1,4 +1,5 @@
 from setuptools import find_packages, setup
+from glob import glob
 
 package_name = 'pp_proj'
 
@@ -10,6 +11,9 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/launch', glob('pp_proj/launch/*.py')),
+        ('share/' + package_name + '/worlds', glob('pp_proj/worlds/*.sdf')),
+
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -24,6 +28,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'ping_pong_pub_fun = pp_proj.ping_pong_pub_fun:main',
         ],
     },
 )
