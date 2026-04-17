@@ -1,0 +1,22 @@
+[0.466s] Invoking command in '/home/marco/ping-pong-robot-RL/build/pp_proj': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/marco/ping-pong-robot-RL/build/pp_proj/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/marco/ping-pong-robot-RL/install/pp_proj/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/marco/ping-pong-robot-RL/build/pp_proj/build --no-deps symlink_data
+[0.662s] running develop
+[0.767s] running egg_info
+[0.768s] creating pp_proj.egg-info
+[0.777s] writing pp_proj.egg-info/PKG-INFO
+[0.777s] writing dependency_links to pp_proj.egg-info/dependency_links.txt
+[0.777s] writing requirements to pp_proj.egg-info/requires.txt
+[0.777s] writing top-level names to pp_proj.egg-info/top_level.txt
+[0.778s] writing manifest file 'pp_proj.egg-info/SOURCES.txt'
+[0.798s] reading manifest file 'pp_proj.egg-info/SOURCES.txt'
+[0.798s] writing manifest file 'pp_proj.egg-info/SOURCES.txt'
+[0.809s] running build_ext
+[0.809s] Creating /home/marco/ping-pong-robot-RL/install/pp_proj/lib/python3.12/site-packages/pp-proj.egg-link (link to .)
+[0.809s] 
+[0.809s] Installed /home/marco/ping-pong-robot-RL/build/pp_proj
+[0.809s] running symlink_data
+[0.810s] creating /home/marco/ping-pong-robot-RL/install/pp_proj/share/ament_index
+[0.810s] creating /home/marco/ping-pong-robot-RL/install/pp_proj/share/ament_index/resource_index
+[0.810s] creating /home/marco/ping-pong-robot-RL/install/pp_proj/share/ament_index/resource_index/packages
+[0.810s] symbolically linking /home/marco/ping-pong-robot-RL/build/pp_proj/resource/pp_proj -> /home/marco/ping-pong-robot-RL/install/pp_proj/share/ament_index/resource_index/packages
+[0.810s] symbolically linking /home/marco/ping-pong-robot-RL/build/pp_proj/package.xml -> /home/marco/ping-pong-robot-RL/install/pp_proj/share/pp_proj
+[0.829s] Invoked command in '/home/marco/ping-pong-robot-RL/build/pp_proj' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/marco/ping-pong-robot-RL/build/pp_proj/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/marco/ping-pong-robot-RL/install/pp_proj/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/marco/ping-pong-robot-RL/build/pp_proj/build --no-deps symlink_data
