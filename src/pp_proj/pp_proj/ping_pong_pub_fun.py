@@ -2,6 +2,7 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Float64
 from sensor_msgs.msg import JointState
+from math import pi
 
 class ArmCommander(Node):
     def __init__(self):
@@ -16,19 +17,19 @@ class ArmCommander(Node):
             JointState, '/arm/joint_state', self.joint_state_cb, 10
         )
 
-        self.m0 = Float64()
-        self.m1 = Float64()
-        self.m2 = Float64()
-        self.m3 = Float64()
+        self.m0 = Float64(data=0.0)
+        self.m1 = Float64(data=0.0)
+        self.m2 = Float64(data=0.0)
+        self.m3 = Float64(data=0.0)
 
         self.timer = self.create_timer(0.1, self.send_cmds)
 
     def send_cmds(self):
 
-        self.m0.data = 0.0
-        self.m1.data = 0.0
-        self.m2.data = self.m1.data + 0.01
-        self.m3.data = 0.0
+        self.m0.data = self.m0.data + 0.01
+        self.m1.data = self.m1.data + 0.01
+        self.m2.data = self.m2.data + 0.01
+        self.m3.data = self.m3.data + 0.01
 
         self.pub0.publish(self.m0)
         self.pub1.publish(self.m1)

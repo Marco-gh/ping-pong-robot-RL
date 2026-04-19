@@ -97,7 +97,7 @@
         </visual>
       </link>
 
-      <!-- Net -->
+      <!-- Rete -->
       <link name="net">
         <pose>0 0 0.83625 0 0 0</pose>
 
@@ -216,6 +216,16 @@
     <!-- Ball -->
     <model name="ping_pong_ball">
       <pose>1.35 0 1.50 0 0 0</pose>
+
+      <plugin
+        filename="gz-sim-pose-publisher-system"
+        name="gz::sim::systems::PosePublisher">
+        <publish_link_pose>false</publish_link_pose>
+        <publish_model_pose>true</publish_model_pose>
+        <use_pose_vector_msg>false</use_pose_vector_msg>
+        <update_frequency>100</update_frequency>
+      </plugin>
+
       <link name="link">
         <inertial>
           <mass>0.0027</mass>
@@ -441,7 +451,7 @@
         <child>link1</child>
         <pose>0 0 0 0 0 0</pose>
         <axis>
-          <xyz>0 1 0</xyz>
+          <xyz>0 -1 0</xyz>
           <limit>
             <lower>-3.14</lower>
             <upper>3.14</upper>
@@ -509,7 +519,7 @@
         <child>link2</child>
         <pose>0 0 0 0 0 0</pose>
         <axis>
-          <xyz>0 1 0</xyz>
+          <xyz>0 -1 0</xyz>
           <limit>
             <lower>-3.14</lower>
             <upper>3.14</upper>
@@ -577,7 +587,7 @@
         <child>link3</child>
         <pose>0 0 0 0 0 0</pose>
         <axis>
-          <xyz>0 1 0</xyz>
+          <xyz>1 0 0</xyz>
           <limit>
             <lower>-1.6</lower>
             <upper>1.6</upper>
@@ -592,7 +602,7 @@
       </joint>
 
       <link name="racket_link">
-        <pose>1.03 0 0.90 0 1.57079632679 0</pose>
+        <pose>1.10 0 0.90 0 0 1.57079632679</pose>
 
         <inertial>
           <pose>0.01 0 0 0 0 0</pose>

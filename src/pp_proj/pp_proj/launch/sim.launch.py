@@ -14,10 +14,6 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
-        AppendEnvironmentVariable(
-            'GZ_SIM_RESOURCE_PATH',
-            PathJoinSubstitution([example_pkg_path, 'models'])
-        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(gz_launch_path),
             launch_arguments={
@@ -31,21 +27,26 @@ def generate_launch_description():
             package='pp_proj',
             executable='ping_pong_pub_fun',
         ),
-        # Node(
-        #     package='ros_gz_bridge',
-        #     # 4 topic bridges: 3 for the command topics, 1 for the joint state topic
-        #     # tutti dentro un solo nodo per evitare problemi di sincronizzazione
-        #     executable='parameter_bridge',
-        #     arguments=[
-        #         # ROS -> Gazebo
-        #         # /TOPIC@ROS_MSG@GZ_MSG
-        #         '/arm/joint0/cmd_pos@std_msgs/msg/Float64@gz.msgs.Double',
-        #         '/arm/joint1/cmd_pos@std_msgs/msg/Float64@gz.msgs.Double',
-        #         '/arm/joint2/cmd_pos@std_msgs/msg/Float64@gz.msgs.Double',
-        #         '/arm/joint3/cmd_pos@std_msgs/msg/Float64@gz.msgs.Double',
-        #         # Gazebo -> ROS
-        #         '/arm/joint_state@sensor_msgs/msg/JointState@gz.msgs.Model',
-        #     ]
-# 
-        # )
+        Node(
+            package='pp_proj',
+            executable='ball_pose_subscriber',
+        ),
+        Node(
+            package='ros_gz_bridge',
+            # 4 topic bridges: 3 for the command topics, 1 for the joint state topic
+            # tutti dentro un solo nodo per evitare problemi di sincronizzazione
+            executable='parameter_bridge',
+            arguments=[
+                # Specificare il verso del bridge con [,],@
+                # ROS -> Gazebo
+                # /TOPIC@ROS_MSG@GZ_MSG
+                '/arm/joint0/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                '/arm/joint1/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                '/arm/joint2/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                '/arm/joint3/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                # Gazebo -> ROS
+                '/arm/joint_state@sensor_msgs/msg/JointState[gz.msgs.Model',
+                '/model/ping_pong_ball/pose@geometry_msgs/msg/Pose[gz.msgs.Pose'
+            ]
+        ),
     ])
