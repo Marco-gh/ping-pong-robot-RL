@@ -38,6 +38,7 @@ def generate_launch_description():
             executable='parameter_bridge',
             arguments=[
                 # Specificare il verso del bridge con [,],@
+                # Struttura bridge: Topic ROS @ Msg ROS [ Gazebo Msg
                 # ROS -> Gazebo
                 # /TOPIC@ROS_MSG@GZ_MSG
                 '/arm/joint0/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
