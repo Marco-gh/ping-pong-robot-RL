@@ -52,13 +52,13 @@
 
       <!-- Table top -->
       <link name="table_top">
-        <!-- top surface at z = 0.76, thickness = 0.04 -->
-        <pose>0 0 0.74 0 0 0</pose>
+        <!-- top surface at z = 0.76, thickness = 0.02 -->
+        <pose>0 0 0.75 0 0 0</pose>
 
         <collision name="collision">
           <geometry>
             <box>
-              <size>2.74 1.525 0.04</size>
+              <size>2.74 1.525 0.02</size>
             </box>
           </geometry>
           <surface>
@@ -77,7 +77,7 @@
               </ode>
             </friction>
             <bounce>
-              <restitution_coefficient>0.82</restitution_coefficient>
+              <restitution_coefficient>1</restitution_coefficient>
               <threshold>0.0001</threshold>
             </bounce>
           </surface>
@@ -86,7 +86,7 @@
         <visual name="visual">
           <geometry>
             <box>
-              <size>2.74 1.525 0.04</size>
+              <size>2.74 1.525 0.02</size>
             </box>
           </geometry>
           <material>
@@ -104,7 +104,7 @@
         <collision name="collision">
           <geometry>
             <box>
-              <size>0.01 1.525 0.1525</size>
+              <size>0.01 1.6775 0.1525</size>
             </box>
           </geometry>
         </collision>
@@ -112,7 +112,7 @@
         <visual name="visual">
           <geometry>
             <box>
-              <size>0.01 1.525 0.1525</size>
+              <size>0.01 1.6775 0.1525</size>
             </box>
           </geometry>
           <material>
@@ -125,7 +125,7 @@
 
       <!-- Legs -->
       <link name="leg_1">
-        <pose>1.15 0.62 0.35 0 0 0</pose>
+        <pose>1.15 0.62 0.37 0 0 0</pose>
         <collision name="collision">
           <geometry>
             <box>
@@ -147,7 +147,7 @@
       </link>
 
       <link name="leg_2">
-        <pose>1.15 -0.62 0.35 0 0 0</pose>
+        <pose>1.15 -0.62 0.37 0 0 0</pose>
         <collision name="collision">
           <geometry>
             <box>
@@ -169,7 +169,7 @@
       </link>
 
       <link name="leg_3">
-        <pose>-1.15 0.62 0.35 0 0 0</pose>
+        <pose>-1.15 0.62 0.37 0 0 0</pose>
         <collision name="collision">
           <geometry>
             <box>
@@ -191,7 +191,7 @@
       </link>
 
       <link name="leg_4">
-        <pose>-1.15 -0.62 0.35 0 0 0</pose>
+        <pose>-1.15 -0.62 0.37 0 0 0</pose>
         <collision name="collision">
           <geometry>
             <box>
@@ -258,7 +258,8 @@
               </ode>
             </friction>
             <bounce>
-              <restitution_coefficient>0.89</restitution_coefficient>
+            <!-- 23cm bounce from 30cm fall -->
+              <restitution_coefficient>0.876</restitution_coefficient>
               <threshold>0.0001</threshold>
             </bounce>
           </surface>
@@ -345,9 +346,8 @@
 
       <!-- Link alla base -->
       <link name="base_link">
-        <pose>0 0 0 0 0 0</pose>
+        <pose>0 0 0.80 0 0 0</pose>
         <inertial>
-          <pose>0 0 0.45 0 0 0</pose>
           <mass>8.0</mass>
           <inertia>
             <ixx>0.5688</ixx>
@@ -357,21 +357,19 @@
         </inertial>
 
         <collision name="collision">
-          <pose>0 0 0.45 0 0 0</pose>
           <geometry>
             <cylinder>
-              <radius>0.12</radius>
-              <length>0.90</length>
+              <radius>0.10</radius>
+              <length>1.60</length>
             </cylinder>
           </geometry>
         </collision>
 
         <visual name="visual">
-          <pose>0 0 0.45 0 0 0</pose>
           <geometry>
             <cylinder>
-              <radius>0.12</radius>
-              <length>0.90</length>
+              <radius>0.10</radius>
+              <length>1.60</length>
             </cylinder>
           </geometry>
           <material>
@@ -400,9 +398,9 @@
       </joint>
 
       <link name="link1">
-        <pose>0 0 0.90 0 0 0</pose>
+        <pose>0 0 1.60 0 0 0</pose>
         <inertial>
-          <pose>0.225 0 0 0 0 0</pose>
+          <pose>0.35 0 0 0 0 0</pose>
           <mass>0.6</mass>
           <inertia>
             <ixx>0.00036</ixx>
@@ -412,10 +410,10 @@
         </inertial>
 
         <collision name="collision">
-          <pose>0.225 0 0 0 0 0</pose>
+          <pose>0.35 0 0 0 0 0</pose>
           <geometry>
             <box>
-              <size>0.45 0.06 0.06</size>
+              <size>0.70 0.06 0.06</size>
             </box>
           </geometry>
           <surface>
@@ -433,10 +431,10 @@
         </collision>
 
         <visual name="visual">
-          <pose>0.225 0 0 0 0 0</pose>
+          <pose>0.35 0 0 0 0 0</pose>
           <geometry>
             <box>
-              <size>0.45 0.06 0.06</size>
+              <size>0.70 0.06 0.06</size>
             </box>
           </geometry>
           <material>
@@ -468,9 +466,9 @@
       <!-- Elbow upper link -->
       <link name="link2">
         <!-- Link frame at joint2 -->
-        <pose>0.45 0 0.90 0 0 0</pose>
+        <pose>0.70 0 1.60 0 0 0</pose>
         <inertial>
-          <pose>0.20 0 0 0 0 0</pose>
+          <pose>0.35 0 0 0 0 0</pose>
           <mass>0.5</mass>
           <inertia>
             <ixx>0.0002083</ixx>
@@ -480,10 +478,10 @@
         </inertial>
 
         <collision name="collision">
-          <pose>0.20 0 0 0 0 0</pose>
+          <pose>0.35 0 0 0 0 0</pose>
           <geometry>
             <box>
-              <size>0.40 0.05 0.05</size>
+              <size>0.70 0.05 0.05</size>
             </box>
           </geometry>
           <surface>
@@ -501,10 +499,10 @@
         </collision>
 
         <visual name="visual">
-          <pose>0.20 0 0 0 0 0</pose>
+          <pose>0.35 0 0 0 0 0</pose>
           <geometry>
             <box>
-              <size>0.40 0.05 0.05</size>
+              <size>0.70 0.05 0.05</size>
             </box>
           </geometry>
           <material>
@@ -536,9 +534,9 @@
       <!-- Wrist link -->
       <link name="link3">
         <!-- Link frame at joint3 -->
-        <pose>0.85 0 0.90 0 0 0</pose>
+        <pose>1.40 0 1.60 0 0 0</pose>
         <inertial>
-          <pose>0.09 0 0 0 0 0</pose>
+          <pose>0.35 0 0 0 0 0</pose>
           <mass>0.25</mass>
           <inertia>
             <ixx>0.0000667</ixx>
@@ -548,10 +546,10 @@
         </inertial>
 
         <collision name="collision">
-          <pose>0.09 0 0 0 0 0</pose>
+          <pose>0.35 0 0 0 0 0</pose>
           <geometry>
             <box>
-              <size>0.18 0.04 0.04</size>
+              <size>0.70 0.04 0.04</size>
             </box>
           </geometry>
           <surface>
@@ -569,10 +567,10 @@
         </collision>
 
         <visual name="visual">
-          <pose>0.09 0 0 0 0 0</pose>
+          <pose>0.35 0 0 0 0 0</pose>
           <geometry>
             <box>
-              <size>0.18 0.04 0.04</size>
+              <size>0.70 0.04 0.04</size>
             </box>
           </geometry>
           <material>
@@ -602,10 +600,9 @@
       </joint>
 
       <link name="racket_link">
-        <pose>1.10 0 0.90 0 0 1.57079632679</pose>
+        <pose>2.18 0 1.60 0 0 0</pose>
 
         <inertial>
-          <pose>0.01 0 0 0 0 0</pose>
           <mass>0.18</mass>
           <inertia>
             <ixx>0.000294</ixx>
@@ -615,7 +612,6 @@
         </inertial>
 
         <collision name="collision">
-          <pose>0.01 0 0 0 0 0</pose>
           <geometry>
             <cylinder>
               <radius>0.08</radius>
@@ -645,7 +641,6 @@
         </collision>
 
         <visual name="visual">
-          <pose>0.01 0 0 0 0 0</pose>
           <geometry>
             <cylinder>
               <radius>0.08</radius>

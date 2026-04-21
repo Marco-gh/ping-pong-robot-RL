@@ -32,9 +32,9 @@ class ArmCommander(Node):
         self.m3.data = self.m3.data + 0.01
 
         self.pub0.publish(self.m0)
-        self.pub1.publish(self.m1)
-        self.pub2.publish(self.m2)
-        self.pub3.publish(self.m3)
+        # self.pub1.publish(self.m1)
+        # self.pub2.publish(self.m2)
+        # self.pub3.publish(self.m3)
 
     def joint_state_cb(self, msg: JointState):
         self.get_logger().info(f'names={msg.name}, pos={msg.position}')
