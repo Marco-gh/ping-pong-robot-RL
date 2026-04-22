@@ -1,3 +1,5 @@
+from random import randint
+
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Float64
@@ -22,19 +24,19 @@ class ArmCommander(Node):
         self.m2 = Float64(data=0.0)
         self.m3 = Float64(data=0.0)
 
-        self.timer = self.create_timer(0.1, self.send_cmds)
+        self.timer = self.create_timer(5, self.send_cmds)
 
     def send_cmds(self):
 
-        self.m0.data = self.m0.data + 0.01
-        self.m1.data = self.m1.data + 0.01
-        self.m2.data = self.m2.data + 0.01
-        self.m3.data = self.m3.data + 0.01
+        self.m0.data = randint(0, 100) / 100 * pi - pi/2
+        self.m1.data = randint(0, 100) / 100 * pi - pi/2
+        self.m2.data = randint(0, 100) / 100 * pi - pi/2
+        self.m3.data = randint(0, 100) / 100 * 2 * pi - pi
 
         self.pub0.publish(self.m0)
-        # self.pub1.publish(self.m1)
-        # self.pub2.publish(self.m2)
-        # self.pub3.publish(self.m3)
+        self.pub1.publish(self.m1)
+        self.pub2.publish(self.m2)
+        self.pub3.publish(self.m3)
 
     def joint_state_cb(self, msg: JointState):
         self.get_logger().info(f'names={msg.name}, pos={msg.position}')
