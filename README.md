@@ -12,6 +12,12 @@ This project has been developed and tested with:
 - ROS 2 Jazzy Jalisco
 - Gazebo Harmonic
 
+## Installation
+- You need to install ROS 2 Jazzy Jalisco from [this link](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
+- The correct version of Gazebo is available [here](https://gazebosim.org/docs/latest/ros_installation/)
+You'll also need additional packages that can be installed via apt (sudo apt install “package name”):
+- ros-jazzy-gz-bridge
+
 ## Getting Started
 
 Clone the repository and build the workspace, source the workspace and launch the simulation via launch file:
