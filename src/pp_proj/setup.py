@@ -29,6 +29,7 @@ setup(
     entry_points={
         'console_scripts': [
             'ping_pong_pub_fun = pp_proj.ping_pong_pub_fun:main',
+            'ball_random_launcher = pp_proj.ball_random_launcher:main',
             'ball_pose_subscriber = pp_proj.ball_pose_subscriber:main',
         ],
     },

@@ -29,14 +29,19 @@ def generate_launch_description():
         ),
         Node(
             package='pp_proj',
+            executable='ball_random_launcher',
+        ),
+        Node(
+            package='pp_proj',
             executable='ball_pose_subscriber',
         ),
         Node(
             package='ros_gz_bridge',
-            # 4 topic bridges: 3 for the command topics, 1 for the joint state topic
+            # 7 topic bridges: 5 ROS->Gazebo commands, 2 Gazebo->ROS states
             # tutti dentro un solo nodo per evitare problemi di sincronizzazione
             executable='parameter_bridge',
             arguments=[
+                '/world/ping_pong_world/set_pose@ros_gz_interfaces/srv/SetEntityPose',
                 # Specificare il verso del bridge con [,],@
                 # Struttura bridge: Topic ROS @ Msg ROS [ Gazebo Msg
                 # ROS -> Gazebo

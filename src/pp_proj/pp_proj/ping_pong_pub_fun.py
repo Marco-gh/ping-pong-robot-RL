@@ -6,10 +6,11 @@ from std_msgs.msg import Float64
 from sensor_msgs.msg import JointState
 from math import pi
 
+
 class ArmCommander(Node):
     def __init__(self):
         super().__init__('arm_commander')
-        
+
         self.pub0 = self.create_publisher(Float64, '/arm/joint0/cmd_pos', 10)
         self.pub1 = self.create_publisher(Float64, '/arm/joint1/cmd_pos', 10)
         self.pub2 = self.create_publisher(Float64, '/arm/joint2/cmd_pos', 10)
@@ -27,10 +28,9 @@ class ArmCommander(Node):
         self.timer = self.create_timer(5, self.send_cmds)
 
     def send_cmds(self):
-
-        self.m0.data = randint(0, 100) / 100 * pi - pi/2
-        self.m1.data = randint(0, 100) / 100 * pi - pi/2
-        self.m2.data = randint(0, 100) / 100 * pi - pi/2
+        self.m0.data = randint(0, 100) / 100 * pi - pi / 2
+        self.m1.data = randint(0, 100) / 100 * pi - pi / 2
+        self.m2.data = randint(0, 100) / 100 * pi - pi / 2
         self.m3.data = randint(0, 100) / 100 * 2 * pi - pi
 
         self.pub0.publish(self.m0)
