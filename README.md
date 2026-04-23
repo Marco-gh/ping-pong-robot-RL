@@ -26,3 +26,5 @@ ros2 launch pp_proj sim.launch.py
 - [Workspace ROS2](https://docs.ros.org/en/jazzy/Tutorials/Beginner-Client-Libraries/Creating-A-Workspace/Creating-A-Workspace.html)
 - [Package ROS2](https://docs.ros.org/en/jazzy/Tutorials/Beginner-Client-Libraries/Creating-Your-First-ROS2-Package.html)
 - [Topic bridge ROS-Gazebo](https://gazebosim.org/docs/latest/ros2_integration/): to learn how to use ROS 2 to communicate with Gazebo
+- [How to create custom Gymnasium env](https://gymnasium.farama.org/introduction/create_custom_env/)
+- [Definition of action_space, obs_space](https://gymnasium.farama.org/api/spaces/)
