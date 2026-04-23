@@ -12,10 +12,16 @@ This project has been developed and tested with:
 - ROS 2 Jazzy Jalisco
 - Gazebo Harmonic
 
-## Getting Started
+## Installation
+- You need to install ROS 2 Jazzy Jalisco from [this link](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
+- The correct version of Gazebo is available [here](https://gazebosim.org/docs/latest/ros_installation/) \
+You'll also need additional packages that can be installed via apt (sudo apt install “package name”):
+- ros-jazzy-gz-bridge
 
-Clone the repository and build the workspace, source the workspace and launch the simulation via launch file:
+## Getting Started
+These commands [build the ROS 2 workspace](https://docs.ros.org/en/jazzy/Tutorials/Beginner-Client-Libraries/Colcon-Tutorial.html), configure the shell environment, and start the simulation through a [Python launch](https://docs.ros.org/en/jazzy/Tutorials/Intermediate/Launch/Creating-Launch-Files.html) file:
 ```bash
+git clone <repo-url>
 cd <repository-root>
 colcon build --symlink-install
 source install/setup.bash
