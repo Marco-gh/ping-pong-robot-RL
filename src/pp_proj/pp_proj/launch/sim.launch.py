@@ -23,13 +23,18 @@ def generate_launch_description():
                 'on_exit_shutdown': 'True'
             }.items(),
         ),
-        Node(
+        # Debug nodes, da togliere quando si integra tutto
+        # Node(
+        #     package='pp_proj',
+        #     executable='ping_pong_pub_fun',
+        # ),
+        # Node(
+        #     package='pp_proj',
+        #     executable='ball_pose_subscriber',
+        # ),
+        Node (
             package='pp_proj',
-            executable='ping_pong_pub_fun',
-        ),
-        Node(
-            package='pp_proj',
-            executable='ball_pose_subscriber',
+            executable='ros_interface',
         ),
         Node(
             package='ros_gz_bridge',

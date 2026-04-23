@@ -28,8 +28,9 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'ping_pong_pub_fun = pp_proj.ping_pong_pub_fun:main',
-            'ball_pose_subscriber = pp_proj.ball_pose_subscriber:main',
+            'debug_ping_pong_pub_fun = pp_proj.debug_ping_pong_pub_fun:main',
+            'ball_pose_subscriber = pp_proj.debug_ball_pose_subscriber:main',
+            'ros_interface = pp_proj.ros_interface:main',
         ],
     },
 )
