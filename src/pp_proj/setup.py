@@ -31,6 +31,8 @@ setup(
             'ping_pong_pub_fun = pp_proj.ping_pong_pub_fun:main',
             'ball_random_launcher = pp_proj.ball_random_launcher:main',
             'ball_pose_subscriber = pp_proj.ball_pose_subscriber:main',
+            'racket_taskspace_controller = pp_proj.racket_taskspace_controller:main',
+            'racket_target_test_publisher = pp_proj.racket_target_test_publisher:main',
         ],
     },
 )

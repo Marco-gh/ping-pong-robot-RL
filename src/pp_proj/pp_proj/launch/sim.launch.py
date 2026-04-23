@@ -1,8 +1,9 @@
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import AppendEnvironmentVariable, IncludeLaunchDescription
+from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.substitutions import FindPackageShare
 from launch_ros.actions import Node
 
@@ -14,6 +15,21 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'enable_random_arm',
+            default_value='true',
+            description='Run random joint arm commander',
+        ),
+        DeclareLaunchArgument(
+            'enable_taskspace_controller',
+            default_value='false',
+            description='Run task-space to joint-space controller',
+        ),
+        DeclareLaunchArgument(
+            'enable_taskspace_test_target',
+            default_value='false',
+            description='Run test publisher for /racket/target_pose and /racket/target_twist',
+        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(gz_launch_path),
             launch_arguments={
@@ -26,6 +42,17 @@ def generate_launch_description():
         Node(
             package='pp_proj',
             executable='ping_pong_pub_fun',
+            condition=IfCondition(LaunchConfiguration('enable_random_arm')),
+        ),
+        Node(
+            package='pp_proj',
+            executable='racket_taskspace_controller',
+            condition=IfCondition(LaunchConfiguration('enable_taskspace_controller')),
+        ),
+        Node(
+            package='pp_proj',
+            executable='racket_target_test_publisher',
+            condition=IfCondition(LaunchConfiguration('enable_taskspace_test_target')),
         ),
         Node(
             package='pp_proj',
