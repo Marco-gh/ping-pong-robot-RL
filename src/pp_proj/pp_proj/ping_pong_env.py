@@ -1,6 +1,9 @@
 from random import randint
-from time import time
+import time
 
+from build.pp_proj.pp_proj.ros_interface import RosInterface
+# Official ROS2 Python client library:
+import rclpy
 from std_msgs.msg import Float64
 from sensor_msgs.msg import JointState
 from math import pi
@@ -13,13 +16,14 @@ class PingPongEnv(gym.Env):
     metadata = {'render.modes': []}
     
     def __init__(self, ros_interface, dt=0.05, max_episode_steps=200):
-        super().__init__('ping_pong_env')
+        super().__init__()
 
         self.ros = ros_interface
         self.dt = dt
         self.max_episode_steps = max_episode_steps
         self.step_count = 0
         self.delta_q_max = 0.01 # rad per step, to limit the action space
+        self.n_joints = 4
 
         # State: joint positions (4) + joint velocities (4) + ball position (3) + ball velocity (3)
         # We can add noise here for Sim2Real
@@ -41,6 +45,15 @@ class PingPongEnv(gym.Env):
         
         # We can define a home configuration for the robot for the reset at the beginning of each episode
         self.home_q = np.array([0.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    
+    def _spin_ros(self):
+        """
+        Spin ROS node once to process incoming messages and update the internal state of the environment.
+        This should be called at the beginning of each step
+        """
+        start_time = time.time()
+        while time.time() - start_time < self.dt:
+            rclpy.spin_once(self.ros, timeout_sec=0.001)
 
     def _get_obs(self):
         """
@@ -62,7 +75,7 @@ class PingPongEnv(gym.Env):
         ball_pose = self.ros.get_ball_pose()
         if ball_pose is not None:
             self.ball_pos = np.array(ball_pose, dtype=np.float32)
-            # We can compute the ball velocity as the finite difference of the position
+            # Compute the ball velocity as the finite difference of the position
             # We can add noise here for Sim2Real
             self.ball_vel = (self.ball_pos - self.prev_ball_pos) / self.dt
             self.prev_ball_pos = self.ball_pos.copy()
@@ -74,7 +87,15 @@ class PingPongEnv(gym.Env):
         """
         # AGGIUNGERE REWARD IN FUNZIONE DELLA POSIZIONE DELLA PALLINA RISPETTO ALLA RACCHETTA,
         # ALLA VELOCITA' DELLA PALLINA, ECC.
-        reward = 0.0
+        reward = 0.0 # Placeholder
+
+        # Penalità piccola sulle azioni grandi
+        reward -= 0.01 * float(np.sum(np.square(action)))
+
+        # Penalità se la pallina cade
+        if self.ball_pos[2] < 0.3:
+            reward -= 5.0
+
         return reward
     
     def _is_terminated(self):
@@ -85,7 +106,7 @@ class PingPongEnv(gym.Env):
         done = False
         # AGGIUNGERE CONDIZIONI DI TERMINAZIONE, AD ESEMPIO SE LA PALLINA ESCE RIMBALZA 2
         # VOLTE SUL TAVOLO, SE LA PALLINA VA FUORI, ECC.
-        if self.step_count >= self.max_episode_steps:
+        if self.step_count >= self.max_episode_steps or self.ball_pos[2] < 0.2:
             done = True
         return done
     
@@ -94,9 +115,8 @@ class PingPongEnv(gym.Env):
         Checks if the episode should be truncated. This can be used to indicate that the episode
         ended due to a time limit rather than a terminal state.
         """
-        truncated = False
-        # AGGIUNGERE EVENTUALI PER TROCARE L'EPISODIO 
-        return truncated
+        # AGGIUNGERE CONDIZIONI PER TRONCARE L'EPISODIO 
+        return self.step_count >= self.max_episode_steps
     
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
@@ -109,7 +129,7 @@ class PingPongEnv(gym.Env):
         self.ros.send_joint_positions(self.home_q)
 
         # We wait a bit to let the simulation stabilize and then we update the state from ROS
-        time.sleep(1.0)
+        time.sleep(0.1)
 
         # Update the internal state of the environment by retrieving the latest joint states
         # and ball
@@ -148,3 +168,5 @@ class PingPongEnv(gym.Env):
         
         return obs, reward, done, truncated, info
 
+def close(self):
+    self.ros.destroy_node()

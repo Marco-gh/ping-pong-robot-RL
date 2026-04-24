@@ -3,6 +3,7 @@ logs/
 build/
 log/
 install/
+venv/
 .vscode/
 bin/
 lib/

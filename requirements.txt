@@ -1,0 +1,4 @@
+gymnasium
+setuptools
+PyYAML
+numpy
