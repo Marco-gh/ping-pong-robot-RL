@@ -17,18 +17,33 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument(
             'enable_random_arm',
-            default_value='true',
+            default_value='false',
             description='Run random joint arm commander',
         ),
         DeclareLaunchArgument(
             'enable_taskspace_controller',
-            default_value='false',
+            default_value='true',
             description='Run task-space to joint-space controller',
         ),
         DeclareLaunchArgument(
             'enable_taskspace_test_target',
-            default_value='false',
+            default_value='true',
             description='Run test publisher for /racket/target_pose and /racket/target_twist',
+        ),
+        DeclareLaunchArgument(
+            'enable_tracking_monitor',
+            default_value='true',
+            description='Run monitor node that reports tracking error and RMSE',
+        ),
+        DeclareLaunchArgument(
+            'enable_ball_pose_monitor',
+            default_value='false',
+            description='Run ball pose subscriber logger',
+        ),
+        DeclareLaunchArgument(
+            'arm_base_yaw',
+            default_value='0.0',
+            description='Base yaw used by task-space controller and tracking monitor',
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(gz_launch_path),
@@ -57,11 +72,22 @@ def generate_launch_description():
             package='pp_proj',
             executable='racket_taskspace_controller',
             condition=IfCondition(LaunchConfiguration('enable_taskspace_controller')),
+            parameters=[{
+                'base_yaw': LaunchConfiguration('arm_base_yaw'),
+            }],
         ),
         Node(
             package='pp_proj',
             executable='racket_target_test_publisher',
             condition=IfCondition(LaunchConfiguration('enable_taskspace_test_target')),
+        ),
+        Node(
+            package='pp_proj',
+            executable='racket_tracking_monitor',
+            condition=IfCondition(LaunchConfiguration('enable_tracking_monitor')),
+            parameters=[{
+                'base_yaw': LaunchConfiguration('arm_base_yaw'),
+            }],
         ),
         Node(
             package='pp_proj',
@@ -71,6 +97,7 @@ def generate_launch_description():
             package='pp_proj',
             executable='ball_pose_subscriber',
             executable='ros_interface',
+            condition=IfCondition(LaunchConfiguration('enable_ball_pose_monitor')),
         ),
         Node(
             package='ros_gz_bridge',

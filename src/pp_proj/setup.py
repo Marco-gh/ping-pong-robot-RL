@@ -34,6 +34,7 @@ setup(
             'racket_taskspace_controller = pp_proj.racket_taskspace_controller:main',
             'racket_target_test_publisher = pp_proj.racket_target_test_publisher:main',
             'ros_interface = pp_proj.ros_interface:main',
+            'racket_tracking_monitor = pp_proj.racket_tracking_monitor:main',
         ],
     },
 )

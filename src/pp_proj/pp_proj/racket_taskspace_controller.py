@@ -17,7 +17,7 @@ class RacketTaskspaceController(Node):
         self.declare_parameter('shoulder_x', 1.60)
         self.declare_parameter('shoulder_y', 0.0)
         self.declare_parameter('shoulder_z', 1.60)
-        self.declare_parameter('base_yaw', math.pi)
+        self.declare_parameter('base_yaw', 0.0)
 
         # Kinematic lengths from the SDF model.
         self.declare_parameter('l1', 0.70)
@@ -99,10 +99,19 @@ class RacketTaskspaceController(Node):
             self.get_logger().warn('Target outside workspace, skipping command', throttle_duration_sec=1.0)
             return
 
-        q0_des, q1_des, q2_des = ik_solution
+        q0_des, q1_math_des, q2_math_des = ik_solution
+        # joint1 and joint2 rotate around -Y in SDF, so convert from math (+Y) angles.
+        q1_des = -q1_math_des
+        q2_des = -q2_math_des
         q3_des = float(np.clip(self.target_roll, -1.6, 1.6))
 
-        qdot_012 = self.solve_velocity_ik(self.q[0], self.q[1], self.q[2], self.target_v_arm)
+        qdot_math = self.solve_velocity_ik(
+            self.q[0],
+            -self.q[1],
+            -self.q[2],
+            self.target_v_arm,
+        )
+        qdot_012 = np.array([qdot_math[0], -qdot_math[1], -qdot_math[2]], dtype=float)
         qdot_012 = np.clip(qdot_012, -self.max_joint_speed, self.max_joint_speed)
 
         # Blend position IK with differential IK for smoother tracking.
