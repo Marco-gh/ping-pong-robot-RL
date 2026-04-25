@@ -96,7 +96,6 @@ def generate_launch_description():
         Node(
             package='pp_proj',
             executable='ball_pose_subscriber',
-            executable='ros_interface',
             condition=IfCondition(LaunchConfiguration('enable_ball_pose_monitor')),
         ),
         Node(

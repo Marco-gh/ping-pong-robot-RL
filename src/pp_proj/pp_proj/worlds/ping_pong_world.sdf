@@ -345,8 +345,7 @@
         <joint_name>joint3</joint_name>
       </plugin>
 
-      <!-- Link alla base -->
-      <link name="base_link">
+      <link name="torso_link">
         <pose>0 0 0.80 0 0 0</pose>
         <inertial>
           <mass>8.0</mass>
@@ -380,9 +379,9 @@
         </visual>
       </link>
 
-      <joint name="joint0" type="revolute">
+      <joint name="waist_joint" type="revolute">
         <parent>world</parent>
-        <child>base_link</child>
+        <child>torso_link</child>
         <axis>
           <xyz>0 0 1</xyz>
           <limit>
@@ -398,7 +397,7 @@
         </axis>
       </joint>
 
-      <link name="link1">
+      <link name="upper_arm_link">
         <pose>0 0 1.60 0 0 0</pose>
         <inertial>
           <pose>0.35 0 0 0 0 0</pose>
@@ -445,9 +444,9 @@
         </visual>
       </link>
 
-      <joint name="joint1" type="revolute">
-        <parent>base_link</parent>
-        <child>link1</child>
+      <joint name="shoulder_joint" type="revolute">
+        <parent>torso_link</parent>
+        <child>upper_arm_link</child>
         <pose>0 0 0 0 0 0</pose>
         <axis>
           <xyz>0 -1 0</xyz>
@@ -464,9 +463,7 @@
         </axis>
       </joint>
 
-      <!-- Elbow upper link -->
-      <link name="link2">
-        <!-- Link frame at joint2 -->
+      <link name="lower_arm_link">
         <pose>0.70 0 1.60 0 0 0</pose>
         <inertial>
           <pose>0.35 0 0 0 0 0</pose>
@@ -513,9 +510,9 @@
         </visual>
       </link>
 
-      <joint name="joint2" type="revolute">
-        <parent>link1</parent>
-        <child>link2</child>
+      <joint name="elbow_joint" type="revolute">
+        <parent>upper_arm_link</parent>
+        <child>lower_arm_link</child>
         <pose>0 0 0 0 0 0</pose>
         <axis>
           <xyz>0 -1 0</xyz>
@@ -532,9 +529,7 @@
         </axis>
       </joint>
 
-      <!-- Handle link -->
       <link name="handle_link">
-        <!-- Link frame at joint3 -->
         <pose>1.40 0 1.60 0 0 0</pose>
         <inertial>
           <pose>0.05 0 0 0 0 0</pose>
@@ -581,9 +576,9 @@
         </visual>
       </link>
 
-      <joint name="joint3" type="revolute">
-        <parent>link2</parent>
-        <child>handle_link</child>
+      <joint name="x_wrist_joint" type="revolute">
+        <parent>lower_arm_link</parent>
+        <child>dummy_link_1</child>
         <pose>0 0 0 0 0 0</pose>
         <axis>
           <xyz>1 0 0</xyz>
@@ -600,9 +595,72 @@
         </axis>
       </joint>
 
+      <link name="dummy_link_1">
+        <pose>1.40 0 1.60 0 0 0</pose>
+        <inertial>
+          <pose>0 0 0 0 0 0</pose>
+          <mass>0.00001</mass>
+          <inertia>
+            <ixx>0.0000000001</ixx>
+            <iyy>.0000000001</iyy>
+            <izz>.0000000001</izz>
+          </inertia>
+        </inertial>
+      </link>
+
+      <joint name="y_wrist_joint" type="revolute">
+        <parent>dummy_link_1</parent>
+        <child>dummy_link_2</child>
+        <pose>0 0 0 0 0 0</pose>
+        <axis>
+          <xyz>0 1 0</xyz>
+          <limit>
+            <lower>-1.6</lower>
+            <upper>1.6</upper>
+            <effort>40.0</effort>
+            <velocity>4.0</velocity>
+          </limit>
+          <dynamics>
+            <damping>0.10</damping>
+            <friction>0.01</friction>
+          </dynamics>
+        </axis>
+      </joint>
+
+      <link name="dummy_link_2">
+        <pose>1.40 0 1.60 0 0 0</pose>
+        <inertial>
+          <pose>0 0 0 0 0 0</pose>
+          <mass>0.00001</mass>
+          <inertia>
+            <ixx>0.0000000001</ixx>
+            <iyy>.0000000001</iyy>
+            <izz>.0000000001</izz>
+          </inertia>
+        </inertial>
+      </link>
+
+      <joint name="z_wrist_joint" type="revolute">
+        <parent>dummy_link_2</parent>
+        <child>handle_link</child>
+        <pose>0 0 0 0 0 0</pose>
+        <axis>
+          <xyz>0 0 1</xyz>
+          <limit>
+            <lower>-1.6</lower>
+            <upper>1.6</upper>
+            <effort>40.0</effort>
+            <velocity>4.0</velocity>
+          </limit>
+          <dynamics>
+            <damping>0.10</damping>
+            <friction>0.01</friction>
+          </dynamics>
+        </axis>
+      </joint>
+
       <link name="racket_link">
         <pose>1.58 0 1.60 0 0 0</pose>
-
         <inertial>
           <mass>0.18</mass>
           <inertia>
@@ -656,7 +714,7 @@
         </visual>
       </link>
 
-      <joint name="handle_to_racket" type="fixed">
+      <joint name="handle_to_racket_joint" type="fixed">
         <parent>handle_link</parent>
         <child>racket_link</child>
         <pose>0 0 0 0 0 0</pose>
