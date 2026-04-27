@@ -1,6 +1,6 @@
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription, SetEnvironmentVariable
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
@@ -15,6 +15,11 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        SetEnvironmentVariable(
+            'GZ_SIM_RESOURCE_PATH',
+            PathJoinSubstitution([example_pkg_path, 'models'])
+        ),
+        
         DeclareLaunchArgument(
             'enable_random_arm',
             default_value='false',
@@ -70,14 +75,6 @@ def generate_launch_description():
         ),
         Node(
             package='pp_proj',
-            executable='racket_taskspace_controller',
-            condition=IfCondition(LaunchConfiguration('enable_taskspace_controller')),
-            parameters=[{
-                'base_yaw': LaunchConfiguration('arm_base_yaw'),
-            }],
-        ),
-        Node(
-            package='pp_proj',
             executable='racket_target_test_publisher',
             condition=IfCondition(LaunchConfiguration('enable_taskspace_test_target')),
         ),
@@ -109,10 +106,12 @@ def generate_launch_description():
                 # Struttura bridge: Topic ROS @ Msg ROS [ Gazebo Msg
                 # ROS -> Gazebo
                 # /TOPIC@ROS_MSG@GZ_MSG
-                '/arm/joint0/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
-                '/arm/joint1/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
-                '/arm/joint2/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
-                '/arm/joint3/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                '/arm/waist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                '/arm/shoulder_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                '/arm/elbow_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                '/arm/x_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                '/arm/y_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                '/arm/z_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
                 # Gazebo -> ROS
                 '/arm/joint_state@sensor_msgs/msg/JointState[gz.msgs.Model',
                 '/model/ping_pong_ball/pose@geometry_msgs/msg/Pose[gz.msgs.Pose'

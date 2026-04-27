@@ -13,7 +13,10 @@ setup(
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/launch', glob('pp_proj/launch/*.py')),
         ('share/' + package_name + '/worlds', glob('pp_proj/worlds/*.sdf')),
-
+        ('share/' + package_name + '/models/manipulator_model', [
+            'pp_proj/models/manipulator_model/model.sdf',
+            'pp_proj/models/manipulator_model/model.config',
+        ]),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -21,11 +24,7 @@ setup(
     maintainer_email='marcosilveri32@gmail.com',
     description='TODO: Package description',
     license='Apache-2.0',
-    extras_require={
-        'test': [
-            'pytest',
-        ],
-    },
+    extras_require={'test': ['pytest']},
     entry_points={
         'console_scripts': [
             'ping_pong_pub_fun = pp_proj.ping_pong_pub_fun:main',
