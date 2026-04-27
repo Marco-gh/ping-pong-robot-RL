@@ -290,8 +290,8 @@
       <plugin
         filename="gz-sim-joint-position-controller-system"
         name="gz::sim::systems::JointPositionController">
-        <joint_name>joint0</joint_name>
-        <topic>/arm/joint0/cmd_pos</topic>
+        <joint_name>waist_joint</joint_name>
+        <topic>/arm/waist_joint/cmd_pos</topic>
         <p_gain>5.0</p_gain>
         <i_gain>0.02</i_gain>
         <d_gain>2.0</d_gain>
@@ -302,8 +302,8 @@
       <plugin
         filename="gz-sim-joint-position-controller-system"
         name="gz::sim::systems::JointPositionController">
-        <joint_name>joint1</joint_name>
-        <topic>/arm/joint1/cmd_pos</topic>
+        <joint_name>shoulder_joint</joint_name>
+        <topic>/arm/shoulder_joint/cmd_pos</topic>
         <p_gain>5.0</p_gain>
         <i_gain>0.02</i_gain>
         <d_gain>2.0</d_gain>
@@ -314,8 +314,8 @@
       <plugin
         filename="gz-sim-joint-position-controller-system"
         name="gz::sim::systems::JointPositionController">
-        <joint_name>joint2</joint_name>
-        <topic>/arm/joint2/cmd_pos</topic>
+        <joint_name>elbow_joint</joint_name>
+        <topic>/arm/elbow_joint/cmd_pos</topic>
         <p_gain>5.0</p_gain>
         <i_gain>0.02</i_gain>
         <d_gain>2.0</d_gain>
@@ -326,8 +326,32 @@
       <plugin
         filename="gz-sim-joint-position-controller-system"
         name="gz::sim::systems::JointPositionController">
-        <joint_name>joint3</joint_name>
-        <topic>/arm/joint3/cmd_pos</topic>
+        <joint_name>x_wrist_joint</joint_name>
+        <topic>/arm/x_wrist_joint/cmd_pos</topic>
+        <p_gain>5.0</p_gain>
+        <i_gain>0.02</i_gain>
+        <d_gain>2.0</d_gain>
+        <cmd_max>20</cmd_max>
+        <cmd_min>-20</cmd_min>
+      </plugin>
+
+      <plugin
+        filename="gz-sim-joint-position-controller-system"
+        name="gz::sim::systems::JointPositionController">
+        <joint_name>y_wrist_joint</joint_name>
+        <topic>/arm/y_wrist_joint/cmd_pos</topic>
+        <p_gain>5.0</p_gain>
+        <i_gain>0.02</i_gain>
+        <d_gain>2.0</d_gain>
+        <cmd_max>20</cmd_max>
+        <cmd_min>-20</cmd_min>
+      </plugin>
+
+      <plugin
+        filename="gz-sim-joint-position-controller-system"
+        name="gz::sim::systems::JointPositionController">
+        <joint_name>z_wrist_joint</joint_name>
+        <topic>/arm/z_wrist_joint/cmd_pos</topic>
         <p_gain>5.0</p_gain>
         <i_gain>0.02</i_gain>
         <d_gain>2.0</d_gain>
@@ -339,10 +363,12 @@
         filename="gz-sim-joint-state-publisher-system"
         name="gz::sim::systems::JointStatePublisher">
         <topic>/arm/joint_state</topic>
-        <joint_name>joint0</joint_name>
-        <joint_name>joint1</joint_name>
-        <joint_name>joint2</joint_name>
-        <joint_name>joint3</joint_name>
+        <joint_name>waist_joint</joint_name>
+        <joint_name>shoulder_joint</joint_name>
+        <joint_name>elbow_joint</joint_name>
+        <joint_name>x_wrist_joint</joint_name>
+        <joint_name>y_wrist_joint</joint_name>
+        <joint_name>z_wrist_joint</joint_name>
       </plugin>
 
       <link name="torso_link">
