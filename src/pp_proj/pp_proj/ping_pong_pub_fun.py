@@ -4,7 +4,7 @@ from std_msgs.msg import Float64
 from sensor_msgs.msg import JointState
 import numpy as np
 from pp_proj import kinematic_manip as dk
-from math import pi
+from math import cos, pi, sin
 
 class ArmCommander(Node):
     def __init__(self):
@@ -35,9 +35,10 @@ class ArmCommander(Node):
         self.current_q_real = np.zeros(6)
         self.i = 0
         
-        self.arr = [1.50, 1.70, 1.90, 2.10, 2.30] 
+        self.arr = [0, pi/6, pi/4, pi/3, pi/2, 2*pi/3, 3*pi/4, 5*pi/6, pi] 
         
-        self.timer = self.create_timer(1.0, self.send_cmds_kin_dir)
+        # self.timer = self.create_timer(1.5, self.send_cmds_kin_dir)
+        self.timer = self.create_timer(1.5, self.send_cmds_kin_inv)
 
     def joint_state_cb(self, msg: JointState):
         """
@@ -50,8 +51,9 @@ class ArmCommander(Node):
             ])
         except Exception:
             pass
+
     def send_cmds_kin_dir(self):
-        self.pubs[0].publish(Float64(data=-pi))
+        self.pubs[0].publish(Float64(data=0.0))
         self.pubs[1].publish(Float64(data=0.0))
         self.pubs[2].publish(Float64(data=0.0))
         self.pubs[3].publish(Float64(data=0.0))
@@ -62,10 +64,12 @@ class ArmCommander(Node):
         """
         Calcola l'IK per il nuovo target e pubblica i comandi ai giunti.
         """
-        target_z = self.arr[self.i]
-        target_pos = np.array([0.8, 0.0, target_z])
+        moving_target = self.arr[self.i]
+        target_pos = np.array([1.5, 0.0, 1.6])
         
-        R_des = np.eye(3)
+        R_des = np.array([[1.0, 0.0, 0.0],
+                          [0.0, cos(moving_target), -sin(moving_target)],
+                          [0.0, sin(moving_target), cos(moving_target)]])
 
         q_sol = dk.inverse_kinematics_pingpong(target_pos, R_des)
         self.last_q_commanded = np.array(q_sol)
@@ -79,7 +83,7 @@ class ArmCommander(Node):
         err_shoulder_deg = np.degrees(error_q[1])
         
         self.get_logger().info(
-            f'Target Z: {target_z:.2f}m | Sol q2: {q_sol[1]:.2f} | Err Spalla: {err_shoulder_deg:.2f}°',
+            f'Moving target: {moving_target:.2f}m | q: {q_sol} | Err Spalla: {err_shoulder_deg:.2f}°',
             throttle_duration_sec=1.0
         )
 

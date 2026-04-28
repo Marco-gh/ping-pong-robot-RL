@@ -11,9 +11,9 @@
             name="gz::sim::systems::JointPositionController">
             <joint_name>waist_joint</joint_name>
             <topic>/arm/waist_joint/cmd_pos</topic>
-            <p_gain>8000.0</p_gain>
-            <i_gain>10.0</i_gain>
-            <d_gain>300.0</d_gain>
+            <p_gain>1200.0</p_gain>
+            <i_gain>0.5</i_gain>
+            <d_gain>40.0</d_gain>
             <cmd_max>1000</cmd_max>
             <cmd_min>-1000</cmd_min>
         </plugin>
@@ -23,11 +23,11 @@
             name="gz::sim::systems::JointPositionController">
             <joint_name>shoulder_joint</joint_name>
             <topic>/arm/shoulder_joint/cmd_pos</topic>
-            <p_gain>8000.0</p_gain>
-            <i_gain>10.0</i_gain>
-            <d_gain>300.0</d_gain>
-            <cmd_max>1000</cmd_max>
-            <cmd_min>-1000</cmd_min>
+            <p_gain>1200.0</p_gain>
+            <i_gain>0.5</i_gain>
+            <d_gain>40.0</d_gain>
+            <cmd_max>5000</cmd_max>
+            <cmd_min>-5000</cmd_min>
         </plugin>
 
         <plugin
@@ -35,9 +35,9 @@
             name="gz::sim::systems::JointPositionController">
             <joint_name>elbow_joint</joint_name>
             <topic>/arm/elbow_joint/cmd_pos</topic>
-            <p_gain>8000.0</p_gain>
-            <i_gain>10.0</i_gain>
-            <d_gain>300.0</d_gain>
+            <p_gain>1200.0</p_gain>
+            <i_gain>0.5</i_gain>
+            <d_gain>40.0</d_gain>
             <cmd_max>1000</cmd_max>
             <cmd_min>-1000</cmd_min>
         </plugin>
@@ -47,9 +47,9 @@
             name="gz::sim::systems::JointPositionController">
             <joint_name>x_wrist_joint</joint_name>
             <topic>/arm/x_wrist_joint/cmd_pos</topic>
-            <p_gain>8000.0</p_gain>
-            <i_gain>10.0</i_gain>
-            <d_gain>300.0</d_gain>
+            <p_gain>1200.0</p_gain>
+            <i_gain>0.5</i_gain>
+            <d_gain>40.0</d_gain>
             <cmd_max>1000</cmd_max>
             <cmd_min>-1000</cmd_min>
         </plugin>
@@ -59,9 +59,9 @@
             name="gz::sim::systems::JointPositionController">
             <joint_name>y_wrist_joint</joint_name>
             <topic>/arm/y_wrist_joint/cmd_pos</topic>
-            <p_gain>8000.0</p_gain>
-            <i_gain>10.0</i_gain>
-            <d_gain>300.0</d_gain>
+            <p_gain>1200.0</p_gain>
+            <i_gain>0.5</i_gain>
+            <d_gain>40.0</d_gain>
             <cmd_max>1000</cmd_max>
             <cmd_min>-1000</cmd_min>
         </plugin>
@@ -71,9 +71,9 @@
             name="gz::sim::systems::JointPositionController">
             <joint_name>z_wrist_joint</joint_name>
             <topic>/arm/z_wrist_joint/cmd_pos</topic>
-            <p_gain>8000.0</p_gain>
-            <i_gain>10.0</i_gain>
-            <d_gain>300.0</d_gain>
+            <p_gain>1200.0</p_gain>
+            <i_gain>0.5</i_gain>
+            <d_gain>40.0</d_gain>
             <cmd_max>1000</cmd_max>
             <cmd_min>-1000</cmd_min>
         </plugin>
@@ -204,17 +204,17 @@
         <joint name="shoulder_joint" type="revolute">
             <parent>torso_link</parent>
             <child>upper_arm_link</child>
-            <pose>0 0 0 0 0 0</pose>
+            <pose relative_to="torso_link">0 0 0.80 0 0 0</pose>
             <axis>
-            <xyz>0 -1 0</xyz>
+            <xyz>0 1 0</xyz>
             <limit>
-                <lower>-6.28</lower>
-                <upper>6.28</upper>
-                <effort>1000.0</effort>
+                <lower>-3.14</lower>
+                <upper>3.14</upper>
+                <effort>5000.0</effort>
                 <velocity>3.0</velocity>
             </limit>
             <dynamics>
-                <damping>1.5</damping>
+                <damping>0.5</damping>
                 <friction>0.1</friction>
             </dynamics>
             </axis>
@@ -270,13 +270,13 @@
         <joint name="elbow_joint" type="revolute">
             <parent>upper_arm_link</parent>
             <child>lower_arm_link</child>
-            <pose>0 0 0 0 0 0</pose>
+            <pose relative_to="upper_arm_link">0.70 0 0 0 0 0</pose>
             <axis>
-            <xyz>0 -1 0</xyz>
+            <xyz>0 1 0</xyz>
             <limit>
                 <lower>-3.14</lower>
                 <upper>3.14</upper>
-                <effort>1000.0</effort>
+                <effort>5000.0</effort>
                 <velocity>3.5</velocity>
             </limit>
             <dynamics>
@@ -342,7 +342,7 @@
             <limit>
                 <lower>-1.6</lower>
                 <upper>1.6</upper>
-                <effort>1000.0</effort>
+                <effort>5000.0</effort>
                 <velocity>4.0</velocity>
             </limit>
             <dynamics>
@@ -374,7 +374,7 @@
             <limit>
                 <lower>-1.6</lower>
                 <upper>1.6</upper>
-                <effort>1000.0</effort>
+                <effort>5000.0</effort>
                 <velocity>4.0</velocity>
             </limit>
             <dynamics>
@@ -406,7 +406,7 @@
             <limit>
                 <lower>-1.6</lower>
                 <upper>1.6</upper>
-                <effort>1000.0</effort>
+                <effort>5000.0</effort>
                 <velocity>4.0</velocity>
             </limit>
             <dynamics>
