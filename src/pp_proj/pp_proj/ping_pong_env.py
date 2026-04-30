@@ -42,9 +42,6 @@ class PingPongEnv(gym.Env):
         # Action: joint position variations (4)
         self.action_space = spaces.Box(
             low=-self.delta_q_max, high=self.delta_q_max, shape=(4,), dtype=np.float32)
-        
-        # We can define a home configuration for the robot for the reset at the beginning of each episode
-        self.home_q = np.array([0.0, 0.0, 0.0, 0.0], dtype=np.float32)
     
     def _spin_ros(self):
         """
@@ -126,7 +123,6 @@ class PingPongEnv(gym.Env):
 
         # Reset Gazebo simulation and wait for the robot to be back in the home configuration
         self.ros.reset_sim()
-        self.ros.send_joint_positions(self.home_q)
 
         # We wait a bit to let the simulation stabilize and then we update the state from ROS
         time.sleep(0.1)

@@ -1,6 +1,8 @@
 import numpy as np
+import time
 
 def inverse_kinematics_pingpong(target_pos, target_rot_matrix=None):
+    computation_start = time.time()
     L1, L2, L3, L4 = 1.60, 0.70, 0.70, 0.10
     if target_rot_matrix is None:
         target_rot_matrix = np.eye(3)
@@ -66,23 +68,51 @@ def inverse_kinematics_pingpong(target_pos, target_rot_matrix=None):
 
     q_out = [q1, q2_gazebo, q3_gazebo, q4_gazebo, q5_gazebo, q6_gazebo]
     
+    computation_time = time.time() - computation_start
     # Normalizzazione tra -pi e pi
-    return [(q + np.pi) % (2 * np.pi) - np.pi for q in q_out]
+    return [(q + np.pi) % (2 * np.pi) - np.pi for q in q_out], computation_time
 
 def forward_kinematics(q):
     """
-    Specchio esatto dell'IK per calcolare la posizione reale della racchetta.
+    Calcola la posa (posizione + rotazione) della racchetta partendo dagli angoli.
+    q: lista/array di 6 angoli [waist, shoulder, elbow, q4, q5, q6] (in radianti Gazebo)
     """
-    q1, q2, q3 = q[0], q[1], q[2]
     L1, L2, L3, L4 = 1.60, 0.70, 0.70, 0.10
 
-    q2_math = -q2 - (np.pi / 2)
-    q3_math = -q3
-    
-    r = L2 * np.cos(q2_math) + L3 * np.cos(q2_math + q3_math) + L4 * np.cos(q2_math + q3_math)
-    z = L1 + L2 * np.sin(q2_math) + L3 * np.sin(q2_math + q3_math) + L4 * np.sin(q2_math + q3_math)
+    q1 = q[0]
+    q2_m = -q[1]
+    q3_m = -q[2]
+    q4, q5, q6 = q[3], q[4], q[5]
 
-    x = r * np.cos(q1)
-    y = r * np.sin(q1)
+    r_wrist = L2 * np.cos(q2_m) + L3 * np.cos(q2_m + q3_m)
+    z_wrist = L1 + L2 * np.sin(q2_m) + L3 * np.sin(q2_m + q3_m)
+
+    x_wrist = r_wrist * np.cos(q1)
+    y_wrist = r_wrist * np.sin(q1)
+    pos_wrist = np.array([x_wrist, y_wrist, z_wrist])
+
+    c1, s1 = np.cos(q1), np.sin(q1)
+    c23, s23 = np.cos(q2_m + q3_m), np.sin(q2_m + q3_m)
     
-    return np.array([float(x), float(y), float(z)])
+    R03 = np.array([
+        [c1 * c23, -s1, -c1 * s23],
+        [s1 * c23,  c1, -s1 * s23],
+        [s23,       0,   c23]
+    ])
+
+    c4, s4 = np.cos(q4), np.sin(q4)
+    c5, s5 = np.cos(q5), np.sin(q5)
+    c6, s6 = np.cos(q6), np.sin(q6)
+
+    Rx = np.array([[1, 0, 0], [0, c4, -s4], [0, s4, c4]])
+    Ry = np.array([[c5, 0, s5], [0, 1, 0], [-s5, 0, c5]])
+    Rz = np.array([[c6, -s6, 0], [s6, c6, 0], [0, 0, 1]])
+    
+    R36 = Rx @ Ry @ Rz
+
+    R06 = R03 @ R36
+
+    n_vector = R06[:, 0]
+    pos_racket = pos_wrist + L4 * n_vector
+
+    return pos_racket, R06

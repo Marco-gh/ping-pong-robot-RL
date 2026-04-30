@@ -1,3 +1,5 @@
+import random
+
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Float64
@@ -33,9 +35,6 @@ class ArmCommander(Node):
 
         self.last_q_commanded = np.zeros(6)
         self.current_q_real = np.zeros(6)
-        self.i = 0
-        
-        self.arr = [0, pi/6, pi/4, pi/3, pi/2, 2*pi/3, 3*pi/4, 5*pi/6, pi] 
         
         # self.timer = self.create_timer(1.5, self.send_cmds_kin_dir)
         self.timer = self.create_timer(1.5, self.send_cmds_kin_inv)
@@ -64,30 +63,25 @@ class ArmCommander(Node):
         """
         Calcola l'IK per il nuovo target e pubblica i comandi ai giunti.
         """
-        moving_target = self.arr[self.i]
-        target_pos = np.array([1.5, 0.0, 1.6])
+        ang = random.uniform(-pi, pi)
+        target_pos = np.array([random.uniform(-1.3, 1.3), random.uniform(-1.3, 1.3), random.uniform(0.5, 2.0)])
         
         R_des = np.array([[1.0, 0.0, 0.0],
-                          [0.0, cos(moving_target), -sin(moving_target)],
-                          [0.0, sin(moving_target), cos(moving_target)]])
+                          [0.0, cos(ang), -sin(ang)],
+                          [0.0, sin(ang), cos(ang)]])
 
-        q_sol = dk.inverse_kinematics_pingpong(target_pos, R_des)
+        q_sol, ik_time = dk.inverse_kinematics_pingpong(target_pos, R_des)
         self.last_q_commanded = np.array(q_sol)
 
         for pub, val in zip(self.pubs, q_sol):
             pub.publish(Float64(data=float(val)))
 
         diff = self.last_q_commanded - self.current_q_real
-        error_q = (diff + np.pi) % (2 * np.pi) - np.pi
-        
-        err_shoulder_deg = np.degrees(error_q[1])
+        error_q = np.linalg.norm((diff + np.pi) % (2 * np.pi) - np.pi)
         
         self.get_logger().info(
-            f'Moving target: {moving_target:.2f}m | q: {q_sol} | Err Spalla: {err_shoulder_deg:.2f}°',
-            throttle_duration_sec=1.0
+            f'q: {q_sol} | Err Spalla: {error_q:.2f},Computation Time: {ik_time}s'
         )
-
-        self.i = (self.i + 1) % len(self.arr)
 
 def main(args=None):
     rclpy.init(args=args)

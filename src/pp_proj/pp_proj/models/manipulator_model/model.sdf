@@ -116,7 +116,7 @@
             <collision name="collision">
             <geometry>
                 <cylinder>
-                <radius>0.10</radius>
+                <radius>0.05</radius>
                 <length>1.60</length>
                 </cylinder>
             </geometry>
