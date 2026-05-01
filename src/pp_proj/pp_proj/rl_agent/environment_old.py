@@ -1,7 +1,6 @@
 from random import randint
 import time
 
-from build.pp_proj.pp_proj.ros_interface import RosInterface
 # Official ROS2 Python client library:
 import rclpy
 from std_msgs.msg import Float64

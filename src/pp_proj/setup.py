@@ -27,13 +27,11 @@ setup(
     extras_require={'test': ['pytest']},
     entry_points={
         'console_scripts': [
-            'ping_pong_pub_fun = pp_proj.ping_pong_pub_fun:main',
-            'ball_random_launcher = pp_proj.ball_random_launcher:main',
-            'ball_manager = pp_proj.ball_manager:main',
-            'ball_pose_subscriber = pp_proj.ball_pose_subscriber:main',
-            'racket_target_test_publisher = pp_proj.racket_target_test_publisher:main',
-            'ros_interface = pp_proj.ros_interface:main',
-            'racket_tracking_monitor = pp_proj.racket_tracking_monitor:main',
+            'ping_pong_pub_fun = pp_proj.debug_nodes.ping_pong_pub_fun:main',
+            'ball_random_launcher = pp_proj.ros_nodes.ball_launcher:main',
+            'ball_manager = pp_proj.ros_nodes.ball_launcher:main',
+            'ball_pose_subscriber = pp_proj.debug_nodes.ball_pose_subscriber:main',
+            'ros_interface = pp_proj.ros_nodes.ros_interface:main',
         ],
     },
 )

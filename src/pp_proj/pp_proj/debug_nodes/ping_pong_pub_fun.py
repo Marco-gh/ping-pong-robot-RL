@@ -5,7 +5,7 @@ from rclpy.node import Node
 from std_msgs.msg import Float64
 from sensor_msgs.msg import JointState
 import numpy as np
-from pp_proj import kinematic_manip as dk
+from pp_proj.ros_nodes import kinematic as dk
 from math import cos, pi, sin
 
 class ArmCommander(Node):

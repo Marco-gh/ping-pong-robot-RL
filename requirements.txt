@@ -1,4 +1,8 @@
-gymnasium
-setuptools
+# Confirmed dependencies for the project.
+stable_baselines3
 PyYAML
 numpy
+
+# To be confirmed dependencies.
+setuptools
+

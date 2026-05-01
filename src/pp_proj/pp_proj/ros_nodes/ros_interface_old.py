@@ -7,7 +7,7 @@ from sensor_msgs.msg import JointState
 from geometry_msgs.msg import Pose
 from std_srvs.srv import Trigger
 
-from pp_proj import kinematic_manip as km
+from pp_proj.ros_nodes import kinematic as km
 
 class RosInterface(Node):
     def __init__(self):
