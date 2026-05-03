@@ -2,6 +2,7 @@
 stable_baselines3
 PyYAML
 numpy
+gymnasium
 
 # To be confirmed dependencies.
 setuptools

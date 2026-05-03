@@ -7,7 +7,7 @@ class BaseSimulatorInterface(ABC):
         pass
 
     @abstractmethod
-    def send_action(self, action_array):
+    def send_joint_positions(self, action_array):
         """Deve inviare l'azione ai motori del simulatore."""
         pass
 

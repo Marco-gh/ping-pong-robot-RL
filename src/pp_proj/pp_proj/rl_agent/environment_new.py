@@ -26,7 +26,7 @@ class PingPongEnv(gym.Env):
 
     def step(self, action):
         # 1. Agisci
-        self.sim.send_action(self._map_action_to_sim(action))
+        self.sim.send_joint_positions(self._map_action_to_sim(action))
         self.sim.step_physics(dt=0.05)
         
         # 2. Osserva

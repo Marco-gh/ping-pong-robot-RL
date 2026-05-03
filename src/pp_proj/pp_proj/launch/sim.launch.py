@@ -1,120 +1,97 @@
 from ament_index_python.packages import get_package_share_directory
+
 from launch import LaunchDescription
-from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription, SetEnvironmentVariable
-from launch.conditions import IfCondition
+from launch.actions import SetEnvironmentVariable, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import PathJoinSubstitution
+
 from launch_ros.substitutions import FindPackageShare
 from launch_ros.actions import Node
 
+
 def generate_launch_description():
     ros_gz_sim_pkg_path = get_package_share_directory('ros_gz_sim')
-    example_pkg_path = FindPackageShare('pp_proj')
+
+    pp_proj_share = FindPackageShare('pp_proj')
+
     gz_launch_path = PathJoinSubstitution(
-        [ros_gz_sim_pkg_path, 'launch', 'gz_sim.launch.py']
+        [
+            ros_gz_sim_pkg_path,
+            'launch',
+            'gz_sim.launch.py'
+        ]
+    )
+
+    world_path = PathJoinSubstitution(
+        [
+            pp_proj_share,
+            'worlds',
+            'ping_pong_world.sdf'
+        ]
+    )
+
+    models_path = PathJoinSubstitution(
+        [
+            pp_proj_share,
+            'models'
+        ]
     )
 
     return LaunchDescription([
+
+        # Percorso modelli Gazebo
         SetEnvironmentVariable(
-            'GZ_SIM_RESOURCE_PATH',
-            PathJoinSubstitution([example_pkg_path, 'models'])
+            name='GZ_SIM_RESOURCE_PATH',
+            value=models_path
         ),
-        
-        DeclareLaunchArgument(
-            'enable_random_arm',
-            default_value='false',
-            description='Run random joint arm commander',
-        ),
-        DeclareLaunchArgument(
-            'enable_taskspace_controller',
-            default_value='true',
-            description='Run task-space to joint-space controller',
-        ),
-        DeclareLaunchArgument(
-            'enable_taskspace_test_target',
-            default_value='true',
-            description='Run test publisher for /racket/target_pose and /racket/target_twist',
-        ),
-        DeclareLaunchArgument(
-            'enable_tracking_monitor',
-            default_value='true',
-            description='Run monitor node that reports tracking error and RMSE',
-        ),
-        DeclareLaunchArgument(
-            'enable_ball_pose_monitor',
-            default_value='false',
-            description='Run ball pose subscriber logger',
-        ),
-        DeclareLaunchArgument(
-            'arm_base_yaw',
-            default_value='0.0',
-            description='Base yaw used by task-space controller and tracking monitor',
-        ),
+
+        # Avvio Gazebo
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(gz_launch_path),
             launch_arguments={
-                'gz_args': PathJoinSubstitution(
-                    [example_pkg_path, 'worlds', 'ping_pong_world.sdf']
-                ),
-                'on_exit_shutdown': 'True'
+                # -r avvia la simulazione direttamente in running
+                'gz_args': ['-r ', world_path],
+                'on_exit_shutdown': 'True',
             }.items(),
         ),
-        # Debug nodes, da togliere quando si integra tutto
-        # Node(
-        #     package='pp_proj',
-        #     executable='ping_pong_pub_fun',
-        # ),
-        # Node(
-        #     package='pp_proj',
-        #     executable='ball_pose_subscriber',
-        # ),
-        Node (
-            package='pp_proj',
-            executable='ping_pong_pub_fun',
-            condition=IfCondition(LaunchConfiguration('enable_random_arm')),
-        ),
+
         Node(
             package='pp_proj',
-            executable='racket_target_test_publisher',
-            condition=IfCondition(LaunchConfiguration('enable_taskspace_test_target')),
+            executable='ros_interface',
+            name='ros_interface',
+            output='screen',
         ),
+
         Node(
             package='pp_proj',
-            executable='racket_tracking_monitor',
-            condition=IfCondition(LaunchConfiguration('enable_tracking_monitor')),
-            parameters=[{
-                'base_yaw': LaunchConfiguration('arm_base_yaw'),
-            }],
+            executable='simulation_manager',
+            name='simulation_manager',
+            output='screen',
         ),
-        Node(
-            package='pp_proj',
-            executable='ball_random_launcher',
-        ),
-        Node(
-            package='pp_proj',
-            executable='ball_pose_subscriber',
-            condition=IfCondition(LaunchConfiguration('enable_ball_pose_monitor')),
-        ),
+
+        # Bridge ROS 2 <-> Gazebo
         Node(
             package='ros_gz_bridge',
-            # 7 topic bridges: 5 ROS->Gazebo commands, 2 Gazebo->ROS states
-            # tutti dentro un solo nodo per evitare problemi di sincronizzazione
             executable='parameter_bridge',
+            name='ros_gz_bridge',
+            output='screen',
             arguments=[
+                # Service Gazebo usato dal SimulationManager per muovere la pallina
                 '/world/ping_pong_world/set_pose@ros_gz_interfaces/srv/SetEntityPose',
-                # Specificare il verso del bridge con [,],@
-                # Struttura bridge: Topic ROS @ Msg ROS [ Gazebo Msg
-                # ROS -> Gazebo
-                # /TOPIC@ROS_MSG@GZ_MSG
+
+                # Comandi posizione giunti: ROS -> Gazebo
                 '/arm/waist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
                 '/arm/shoulder_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
                 '/arm/elbow_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
                 '/arm/x_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
                 '/arm/y_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
                 '/arm/z_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
-                # Gazebo -> ROS
+
+                # Joint state: Gazebo -> ROS
                 '/arm/joint_state@sensor_msgs/msg/JointState[gz.msgs.Model',
-                '/model/ping_pong_ball/pose@geometry_msgs/msg/Pose[gz.msgs.Pose'
+
+                # Posa pallina: Gazebo -> ROS
+                '/model/ping_pong_ball/pose@geometry_msgs/msg/Pose[gz.msgs.Pose',
             ]
         ),
     ])

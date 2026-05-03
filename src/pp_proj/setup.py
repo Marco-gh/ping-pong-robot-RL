@@ -27,10 +27,7 @@ setup(
     extras_require={'test': ['pytest']},
     entry_points={
         'console_scripts': [
-            'ping_pong_pub_fun = pp_proj.debug_nodes.ping_pong_pub_fun:main',
-            'ball_random_launcher = pp_proj.ros_nodes.ball_launcher:main',
-            'ball_manager = pp_proj.ros_nodes.ball_launcher:main',
-            'ball_pose_subscriber = pp_proj.debug_nodes.ball_pose_subscriber:main',
+            'simulation_manager = pp_proj.ros_nodes.simulation_manager:main',
             'ros_interface = pp_proj.ros_nodes.ros_interface:main',
         ],
     },
