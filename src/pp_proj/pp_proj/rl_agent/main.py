@@ -1,5 +1,6 @@
 from stable_baselines3 import PPO
-import pp_proj.ros_nodes.ros_interface as ros_interface
+from build.pp_proj.pp_proj.rl_agent.environment_new import PingPongEnv
+from pp_proj.ros_nodes.ros_interface import RosInterface
 
 def run_training(env):
     """
@@ -13,13 +14,11 @@ def run_training(env):
     # model.save("ppo_pingpong")
     # print("Addestramento completato e salvato.")
 
-def main(self):
-    # Inizializza l'interfaccia ROS
-    ros_interface_node = ros_interface.RosInterface()
+def main():
+    ros_interfacee = RosInterface()
+    env = PingPongEnv()
 
 
 if __name__ == "__main__":
-    # Inizializza l'ambiente di addestramento (da definire)
-    env = None  # Sostituisci con l'ambiente specifico
 
     main()

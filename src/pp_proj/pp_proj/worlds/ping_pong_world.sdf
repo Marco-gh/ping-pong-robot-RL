@@ -2,6 +2,13 @@
 <sdf version="1.8">
   <world name="ping_pong_world">
 
+    <!-- Plugins -->
+    <plugin
+      filename="gz-sim-contact-system"
+      name="gz::sim::systems::Contact">
+    </plugin>
+
+    <!-- Physics -->
     <gravity>0 0 -9.81</gravity>
 
     <physics name="default_physics" type="ode">
@@ -22,7 +29,7 @@
     <model name="ground_plane">
       <static>true</static>
       <link name="link">
-        <collision name="collision">
+        <collision name="ground_collision">
           <geometry>
             <plane>
               <normal>0 0 1</normal>
@@ -51,14 +58,14 @@
       <static>true</static>
 
       <!-- Table top -->
-      <link name="table_top">
+      <link name="table_top_own">
         <!-- top surface at z = 0.76, thickness = 0.02 -->
-        <pose>0 0 0.75 0 0 0</pose>
+        <pose>0.685 0 0.75 0 0 0</pose>
 
-        <collision name="collision">
+        <collision name="table_top_own_collision">
           <geometry>
             <box>
-              <size>2.74 1.525 0.02</size>
+              <size>1.37 1.525 0.02</size>
             </box>
           </geometry>
           <surface>
@@ -86,7 +93,53 @@
         <visual name="visual">
           <geometry>
             <box>
-              <size>2.74 1.525 0.02</size>
+              <size>1.37 1.525 0.02</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.02 0.18 0.55 1</ambient>
+            <diffuse>0.02 0.18 0.55 1</diffuse>
+            <specular>0.25 0.25 0.25 1</specular>
+          </material>
+        </visual>
+      </link>
+
+      <link name="table_top_other">
+        <!-- top surface at z = 0.76, thickness = 0.02 -->
+        <pose>-0.685 0 0.75 0 0 0</pose>
+
+        <collision name="table_top_other_collision">
+          <geometry>
+            <box>
+              <size>1.37 1.525 0.02</size>
+            </box>
+          </geometry>
+          <surface>
+            <contact>
+              <ode>
+                <kp>1e6</kp>
+                <kd>10</kd>
+                <max_vel>1.0</max_vel>
+                <min_depth>0.0005</min_depth>
+              </ode>
+            </contact>
+            <friction>
+              <ode>
+                <mu>0.25</mu>
+                <mu2>0.25</mu2>
+              </ode>
+            </friction>
+            <bounce>
+              <restitution_coefficient>1</restitution_coefficient>
+              <threshold>0.0001</threshold>
+            </bounce>
+          </surface>
+        </collision>
+
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>1.37 1.525 0.02</size>
             </box>
           </geometry>
           <material>
@@ -101,7 +154,7 @@
       <link name="net">
         <pose>0 0 0.83625 0 0 0</pose>
 
-        <collision name="collision">
+        <collision name="net_collision">
           <geometry>
             <box>
               <size>0.01 1.6775 0.1525</size>
@@ -126,7 +179,7 @@
       <!-- Legs -->
       <link name="leg_1">
         <pose>1.15 0.62 0.37 0 0 0</pose>
-        <collision name="collision">
+        <collision name="leg_1_collision">
           <geometry>
             <box>
               <size>0.06 0.06 0.74</size>
@@ -148,7 +201,7 @@
 
       <link name="leg_2">
         <pose>1.15 -0.62 0.37 0 0 0</pose>
-        <collision name="collision">
+        <collision name="leg_2_collision">
           <geometry>
             <box>
               <size>0.06 0.06 0.74</size>
@@ -170,7 +223,7 @@
 
       <link name="leg_3">
         <pose>-1.15 0.62 0.37 0 0 0</pose>
-        <collision name="collision">
+        <collision name="leg_3_collision">
           <geometry>
             <box>
               <size>0.06 0.06 0.74</size>
@@ -192,7 +245,7 @@
 
       <link name="leg_4">
         <pose>-1.15 -0.62 0.37 0 0 0</pose>
-        <collision name="collision">
+        <collision name="leg_4_collision">
           <geometry>
             <box>
               <size>0.06 0.06 0.74</size>
@@ -236,7 +289,7 @@
           </inertia>
         </inertial>
 
-        <collision name="collision">
+        <collision name="ball_collision">
           <geometry>
             <sphere>
               <radius>0.02</radius>

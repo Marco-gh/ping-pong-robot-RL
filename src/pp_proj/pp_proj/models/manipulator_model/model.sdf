@@ -90,6 +90,17 @@
             <joint_name>z_wrist_joint</joint_name>
         </plugin>
 
+        <plugin
+            filename="gz-sim-pose-publisher-system"
+            name="gz::sim::systems::PosePublisher">
+            <topic>/racket/read_pos</topic>
+            <publish_link_pose>true</publish_link_pose>
+            <publish_model_pose>false</publish_model_pose>
+            <publish_nested_model_pose>false</publish_nested_model_pose>
+            <use_pose_vector_msg>false</use_pose_vector_msg>
+            <update_frequency>1000</update_frequency>
+        </plugin>
+
         <link name="base_link">
         <pose>0 0 0 0 0 0</pose>
         <inertial>
@@ -113,7 +124,7 @@
             </inertia>
             </inertial>
 
-            <collision name="collision">
+            <collision name="torso_collision">
             <geometry>
                 <cylinder>
                 <radius>0.05</radius>
@@ -166,7 +177,7 @@
             </inertia>
             </inertial>
 
-            <collision name="collision">
+            <collision name="upper_arm_collision">
             <pose>0.35 0 0 0 0 0</pose>
             <geometry>
                 <box>
@@ -232,7 +243,7 @@
             </inertia>
             </inertial>
 
-            <collision name="collision">
+            <collision name="lower_arm_collision">
             <pose>0.35 0 0 0 0 0</pose>
             <geometry>
                 <box>
@@ -298,7 +309,7 @@
             </inertia>
             </inertial>
 
-            <collision name="collision">
+            <collision name="handle_collision">
             <pose>0.05 0 0 0 0 0</pose>
             <geometry>
                 <box>
@@ -427,7 +438,7 @@
             </inertia>
             </inertial>
 
-            <collision name="collision">
+            <collision name="racket_collision">
             <geometry>
                 <cylinder>
                 <radius>0.08</radius>

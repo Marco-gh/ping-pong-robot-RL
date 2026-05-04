@@ -76,10 +76,18 @@ def generate_launch_description():
             name='ros_gz_bridge',
             output='screen',
             arguments=[
+                # Contact sensor: Gazebo -> ROS
+                # topic_name@ros_msg_type[gz_msg_type
+                '/ball/contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts',
+                
+                # Reset service used by SimulationManager to reset the episode
+                '/world/ping_pong_world/control@ros_gz_interfaces/srv/ControlWorld',
+
                 # Service Gazebo usato dal SimulationManager per muovere la pallina
                 '/world/ping_pong_world/set_pose@ros_gz_interfaces/srv/SetEntityPose',
 
                 # Comandi posizione giunti: ROS -> Gazebo
+                # topic_name@ros_msg_type]gz_msg_type
                 '/arm/waist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
                 '/arm/shoulder_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
                 '/arm/elbow_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
@@ -88,10 +96,15 @@ def generate_launch_description():
                 '/arm/z_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
 
                 # Joint state: Gazebo -> ROS
+                # topic_name@ros_msg_type[gz_msg_type
                 '/arm/joint_state@sensor_msgs/msg/JointState[gz.msgs.Model',
 
                 # Posa pallina: Gazebo -> ROS
-                '/model/ping_pong_ball/pose@geometry_msgs/msg/Pose[gz.msgs.Pose',
+                # topic_name@ros_msg_type[gz_msg_type
+                '/model/ping_pong_ball/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose',
+
+                # Posa raccetta: Gazebo -> ROS
+                '/model/manipulator_model/link/racket_link/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose',
             ]
         ),
     ])

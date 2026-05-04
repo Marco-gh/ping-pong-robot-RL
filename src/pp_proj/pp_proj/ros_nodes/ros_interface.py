@@ -8,7 +8,9 @@ from std_msgs.msg import Float64
 from geometry_msgs.msg import PoseStamped
 from std_srvs.srv import Trigger
 
-class GazeboPingPongInterface(Node):
+from pp_proj.ros_nodes.kinematic import inverse_kinematics_pingpong
+
+class RosInterface(Node):
     def __init__(self):
         super().__init__('rl_gazebo_interface')
 
@@ -69,8 +71,8 @@ class GazeboPingPongInterface(Node):
 
         self.racket_sub = self.create_subscription(
             PoseStamped,
-            '/gazebo/racket_pose',
-            self._racket_callback,
+            '/racket/read_pos',
+            self._racket_pose_callback,
             qos_profile
         )
 
@@ -93,97 +95,99 @@ class GazeboPingPongInterface(Node):
         # ============================================================
 
         self.current_ball_pos = None
-        self.current_ball_vel = None
-        self.last_ball_time = None
 
         self.current_racket_pos = None
         self.current_racket_vel = None
         self.last_racket_time = None
 
-        self.get_logger().info('GazeboPingPongInterface inizializzata.')
+        self.get_logger().info('RosInterface inizializzata.')
 
     # ============================================================
     # Callbacks
     # ============================================================
+    # Methods called when new messages are received on the subscribed topics.
 
+    
     def _ball_callback(self, msg: PoseStamped):
-        pos = self._pose_to_array(msg)
-        t = self._time_from_msg(msg)
+        """
+            Updates the internal state of the ball when a new message is received.
+            current_ball_pos: [x, y, z]
+        """
+        self.current_ball_pos = self._ball_pose_to_array(msg)
 
-        if self.current_ball_pos is not None and self.last_ball_time is not None:
-            dt = t - self.last_ball_time
 
-            if dt > 1e-6:
-                vel = (pos - self.current_ball_pos) / dt
-            else:
-                vel = np.zeros(3, dtype=np.float32)
-        else:
-            vel = np.zeros(3, dtype=np.float32)
-
-        self.current_ball_pos = pos
-        self.current_ball_vel = vel.astype(np.float32)
-        self.last_ball_time = t
-
-    def _racket_callback(self, msg: PoseStamped):
-        pos = self._pose_to_array(msg)
+    def _racket_pose_callback(self, msg: PoseStamped):
+        """
+            Updates the internal state of the racket when a new message is received.
+            Calculates velocity using finite differences based on the last known pose and time.
+            current_racket_pos: [x, y, z, roll, pitch, yaw]
+            current_racket_vel: [vx, vy, vz, v_roll, v_pitch, v_yaw]
+        """
+        pose_arr = self._racket_pose_to_array(msg)  # [x, y, z, qx, qy, qz, qw]
+        pos = pose_arr[:3]
+        quat = pose_arr[3:]
+        
+        # Convert quaternion to euler (roll, pitch, yaw)
+        euler = st.Rotation.from_quat(quat).as_euler('xyz')
+        current_kinematics = np.concatenate([pos, euler]).astype(np.float32)
+        
         t = self._time_from_msg(msg)
 
         if self.current_racket_pos is not None and self.last_racket_time is not None:
             dt = t - self.last_racket_time
 
             if dt > 1e-6:
-                vel = (pos - self.current_racket_pos) / dt
+                vel_lin = (pos - self.current_racket_pos[:3]) / dt
+                vel_ang = (euler - self.current_racket_pos[3:]) / dt
+                vel = np.concatenate([vel_lin, vel_ang])
             else:
-                vel = np.zeros(3, dtype=np.float32)
+                vel = np.zeros(6, dtype=np.float32)
         else:
-            vel = np.zeros(3, dtype=np.float32)
+            vel = np.zeros(6, dtype=np.float32)
 
-        self.current_racket_pos = pos
+        self.current_racket_pos = current_kinematics
         self.current_racket_vel = vel.astype(np.float32)
         self.last_racket_time = t
 
+
     # ============================================================
-    # Metodi esposti all'environment RL
+    # Methods exposed to the RL part
     # ============================================================
 
     def get_state(self):
         """
-        Restituisce lo stato usato dall'agente RL:
+            Gives the current state of the environment as observed by the agent.
 
-            [racket_pos, racket_vel, ball_pos, ball_vel]
+            [ball_x, ball_y, ball_z,
+             racket_x, racket_y, racket_z, racket_roll, racket_pitch, racket_yaw,
+             racket_vx, racket_vy, racket_vz, racket_v_roll, racket_v_pitch, racket_v_yaw]
 
-        Dimensione:
-            3 + 3 + 3 + 3 = 12
+            Size: 3 + 6 + 6 = 15
         """
         rclpy.spin_once(self, timeout_sec=0.0)
 
-        if (
-            self.current_racket_pos is None
-            or self.current_racket_vel is None
-            or self.current_ball_pos is None
-            or self.current_ball_vel is None
-        ):
-            return None
-
         state = np.concatenate(
             [
-                self.current_racket_pos,
-                self.current_racket_vel,
                 self.current_ball_pos,
-                self.current_ball_vel,
+                self.current_racket_pos,
+                self.current_racket_vel
             ]
         ).astype(np.float32)
 
         return state
 
-    def send_joint_positions(self, action):
+    def send_command(self, action):
         """
-        Invia le posizioni desiderate ai 6 giunti del robot.
+            Sends the agent command converting the desired racket pose into joint positions 
+            using inverse kinematics and publishing them to the appropriate topics.
 
-        action:
-            array/list di dimensione 6
+            action: [x, y, z, roll, pitch, yaw]
+            q_cmd: [waist, shoulder, elbow, x_wrist, y_wrist, z_wrist]
         """
-        q_cmd = self._clip_joint_positions(action)
+
+        joint_action, computation_time = inverse_kinematics_pingpong(action)
+
+        q_cmd = self._clip_joint_positions(joint_action)
 
         for i, pub in enumerate(self.joint_cmd_pubs):
             msg = Float64()
@@ -264,12 +268,26 @@ class GazeboPingPongInterface(Node):
         q = np.asarray(q, dtype=np.float32).reshape(self.n_joints)
         return np.clip(q, self.q_min, self.q_max)
 
-    def _pose_to_array(self, msg: PoseStamped):
+    def _ball_pose_to_array(self, msg: PoseStamped):
         return np.array(
             [
                 msg.pose.position.x,
                 msg.pose.position.y,
                 msg.pose.position.z,
+            ],
+            dtype=np.float32
+        )
+    
+    def _racket_pose_to_array(self, msg: PoseStamped):
+        return np.array(
+            [
+                msg.pose.position.x,
+                msg.pose.position.y,
+                msg.pose.position.z,
+                msg.pose.orientation.x,
+                msg.pose.orientation.y,
+                msg.pose.orientation.z,
+                msg.pose.orientation.w,
             ],
             dtype=np.float32
         )
@@ -298,7 +316,7 @@ class GazeboPingPongInterface(Node):
 def main(args=None):
     rclpy.init(args=args)
 
-    node = GazeboPingPongInterface()
+    node = RosInterface()
 
     try:
         rclpy.spin(node)

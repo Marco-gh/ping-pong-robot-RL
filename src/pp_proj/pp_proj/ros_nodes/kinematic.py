@@ -1,11 +1,28 @@
 import numpy as np
 import time
+from pp_proj.launch.config import TORSO_LINK_LENGTH as L1, UPPER_ARM_LINK_LENGTH as L2, LOWER_ARM_LINK_LENGTH as L3, HANDLE_LINK_LENGTH as L4
 
-def inverse_kinematics_pingpong(target_pos, target_rot_matrix=None):
+def inverse_kinematics_pingpong(target_pos, target_orientation=None):
+    """
+        args:
+            target_pos: desired position of the racket as [x, y, z] in meters
+            target_orientation: desired orientation of the racket as roll, pitch, yaw in radians
+                If None, it is assumed that the racket should be oriented with the approach axis pointing downward (n_vector = [0, 0, -1])
+        returns:
+            q_cmd: list of 6 angles [waist, shoulder, elbow, wrist_x, wrist_y, wrist_z] in radians, to be sent to Gazebo
+    """
+
     computation_start = time.time()
-    L1, L2, L3, L4 = 1.60, 0.70, 0.70, 0.10
-    if target_rot_matrix is None:
+
+    if target_orientation is None:
         target_rot_matrix = np.eye(3)
+    else:
+        roll, pitch, yaw = target_orientation
+        target_rot_matrix = np.array([
+            [np.cos(yaw)*np.cos(pitch), np.sin(roll)*np.sin(yaw) + np.cos(roll)*np.cos(yaw)*np.sin(pitch), -np.cos(roll)*np.sin(yaw) + np.sin(roll)*np.cos(yaw)*np.sin(pitch)],
+            [-np.sin(yaw)*np.cos(pitch), np.cos(roll)*np.cos(yaw) - np.sin(roll)*np.sin(yaw)*np.sin(pitch), np.sin(roll)*np.sin(yaw) + np.cos(roll)*np.cos(yaw)*np.sin(pitch)],
+            [np.sin(pitch), -np.cos(pitch)*np.sin(roll), np.cos(pitch)*np.cos(roll)]
+        ])
 
     # Asse di approccio (n_vector) è la prima colonna della matrice di rotazione desiderata
     n_vector = target_rot_matrix[:, 0] 
@@ -72,12 +89,12 @@ def inverse_kinematics_pingpong(target_pos, target_rot_matrix=None):
     # Normalizzazione tra -pi e pi
     return [(q + np.pi) % (2 * np.pi) - np.pi for q in q_out], computation_time
 
+
 def forward_kinematics(q):
     """
     Calcola la posa (posizione + rotazione) della racchetta partendo dagli angoli.
     q: lista/array di 6 angoli [waist, shoulder, elbow, q4, q5, q6] (in radianti Gazebo)
     """
-    L1, L2, L3, L4 = 1.60, 0.70, 0.70, 0.10
 
     q1 = q[0]
     q2_m = -q[1]
