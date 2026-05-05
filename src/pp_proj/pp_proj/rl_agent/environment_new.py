@@ -1,7 +1,7 @@
 import gymnasium as gym
 import numpy as np
 from sim_interface_base import BaseSimulatorInterface
-from launch.config import *
+from pp_proj.launch.config import *
 
 class PingPongEnv(gym.Env):
     def __init__(self, simulator: BaseSimulatorInterface):

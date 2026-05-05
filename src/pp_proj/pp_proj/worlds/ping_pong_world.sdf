@@ -3,6 +3,19 @@
   <world name="ping_pong_world">
 
     <!-- Plugins -->
+
+    <plugin
+      filename="gz-sim-physics-system"
+      name="gz::sim::systems::Physics">
+    </plugin>
+    <plugin
+      filename="gz-sim-scene-broadcaster-system"
+      name="gz::sim::systems::SceneBroadcaster">
+    </plugin>
+    <plugin
+      filename="gz-sim-user-commands-system"
+      name="gz::sim::systems::UserCommands">
+    </plugin>
     <plugin
       filename="gz-sim-contact-system"
       name="gz::sim::systems::Contact">
@@ -278,6 +291,22 @@
         <use_pose_vector_msg>false</use_pose_vector_msg>
         <update_frequency>100</update_frequency>
       </plugin>
+
+      <!--
+      <plugin 
+        filename="gz-sim-apply-link-wrench-system" 
+        name="gz::sim::systems::ApplyLinkWrench"/>
+      -->
+
+      <!--
+      <plugin
+        filename="gz-sim-odometry-publisher-system"
+        name="gz::sim::systems::OdometryPublisher">
+        <odom_frame>odom</odom_frame>
+        <robot_base_frame>ping_pong_ball/link</robot_base_frame>
+        <publish_rate>100</publish_rate>
+      </plugin>
+      -->
 
       <link name="link">
         <inertial>

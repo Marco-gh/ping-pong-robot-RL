@@ -1,4 +1,5 @@
 import numpy as np
+import scipy.spatial.transform as st
 
 import rclpy
 from rclpy.node import Node
@@ -7,8 +8,10 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Float64
 from geometry_msgs.msg import PoseStamped
 from std_srvs.srv import Trigger
+from sensor_msgs.msg import JointState
 
-from pp_proj.ros_nodes.kinematic import inverse_kinematics_pingpong
+import pp_proj.ros_nodes.kinematic as kin
+import pp_proj.ros_nodes.kinematic_alt as kin_alt
 
 class RosInterface(Node):
     def __init__(self):
@@ -59,7 +62,7 @@ class RosInterface(Node):
         )
 
         # ============================================================
-        # Subscribers stato ambiente
+        # Topics from Gazebo subscribed
         # ============================================================
 
         self.ball_sub = self.create_subscription(
@@ -76,8 +79,15 @@ class RosInterface(Node):
             qos_profile
         )
 
+        self.joint_sub = self.create_subscription(
+            JointState,
+            '/arm/joint_state',
+            self._joint_state_callback,
+            qos_profile
+        )
+
         # ============================================================
-        # Clients verso SimulationManager
+        # Service clients exposed by SimulationManager
         # ============================================================
 
         self.reset_episode_client = self.create_client(
@@ -85,9 +95,9 @@ class RosInterface(Node):
             '/simulation_manager/reset_episode'
         )
 
-        self.launch_ball_random_client = self.create_client(
+        self.start_episode_client = self.create_client(
             Trigger,
-            '/simulation_manager/launch_random'
+            '/simulation_manager/start_episode',
         )
 
         # ============================================================
@@ -99,6 +109,8 @@ class RosInterface(Node):
         self.current_racket_pos = None
         self.current_racket_vel = None
         self.last_racket_time = None
+
+        self.current_joint_state = None
 
         self.get_logger().info('RosInterface inizializzata.')
 
@@ -150,6 +162,13 @@ class RosInterface(Node):
         self.last_racket_time = t
 
 
+    def _joint_state_callback(self, msg: JointState):
+        """
+            Updates the internal state of the robot's joints when a new message is received.
+            current_joint_state: [q1, q2, q3, q4, q5, q6]
+        """
+        self.current_joint_state = [position for position in msg.position]
+
     # ============================================================
     # Methods exposed to the RL part
     # ============================================================
@@ -164,8 +183,6 @@ class RosInterface(Node):
 
             Size: 3 + 6 + 6 = 15
         """
-        rclpy.spin_once(self, timeout_sec=0.0)
-
         state = np.concatenate(
             [
                 self.current_ball_pos,
@@ -176,16 +193,23 @@ class RosInterface(Node):
 
         return state
 
-    def send_command(self, action):
+
+    def send_command(self, desired_racket_pose):
         """
             Sends the agent command converting the desired racket pose into joint positions 
             using inverse kinematics and publishing them to the appropriate topics.
 
-            action: [x, y, z, roll, pitch, yaw]
+            desired_racket_pose: [x, y, z, roll, pitch, yaw]
             q_cmd: [waist, shoulder, elbow, x_wrist, y_wrist, z_wrist]
         """
+        desired_position = desired_racket_pose[:3]
+        desired_orientation = desired_racket_pose[3:]
 
-        joint_action, computation_time = inverse_kinematics_pingpong(action)
+        joint_action, computation_time = kin.inverse_kinematics_pingpong(
+            desired_position, desired_orientation)
+        
+        # joint_action_alt, computation_time_alt = kin_alt.inverse_kinematics_pingpong(
+        #    desired_position, desired_orientation, current_q=self.current_joint_state)
 
         q_cmd = self._clip_joint_positions(joint_action)
 
@@ -194,75 +218,27 @@ class RosInterface(Node):
             msg.data = float(q_cmd[i])
             pub.publish(msg)
 
+
     def reset_episode(self):
         """
-        Chiede al SimulationManager di resettare l'episodio.
-
-        Il SimulationManager si occupa delreset simulazione:
-            - reset pallina;
-            - robot in home.
+            Sends a request to the SimulationManager to reset the episode.
         """
-        ok, msg = self._call_trigger_service(
-            self.reset_episode_client,
-            '/simulation_manager/reset_episode'
-        )
 
-        if not ok:
-            self.get_logger().warn(f'Reset episodio fallito: {msg}')
+        request = Trigger.Request()
+        self.reset_episode_client.call_async(request)
 
-        self._clear_cached_state()
 
-        return ok, msg
-
-    def launch_ball_random(self):
+    def start_episode(self):
         """
-        Chiede al SimulationManager di lanciare casualmente la pallina.
+            Sends a request to the SimulationManager to start the episode.
         """
-        ok, msg = self._call_trigger_service(
-            self.launch_ball_random_client,
-            '/simulation_manager/launch_random'
-        )
+        request = Trigger.Request()
+        self.start_episode_client.call_async(request)
 
-        if not ok:
-            self.get_logger().warn(f'Lancio pallina fallito: {msg}')
-
-        return ok, msg
 
     # ============================================================
     # Utility
     # ============================================================
-
-    def _call_trigger_service(
-        self,
-        client,
-        service_name,
-        timeout_wait=2.0,
-        timeout_call=5.0
-    ):
-        """
-        Chiamata sincrona a un service Trigger.
-        """
-        if not client.wait_for_service(timeout_sec=timeout_wait):
-            return False, f'servizio {service_name} non disponibile'
-
-        request = Trigger.Request()
-        future = client.call_async(request)
-
-        rclpy.spin_until_future_complete(
-            self,
-            future,
-            timeout_sec=timeout_call
-        )
-
-        if not future.done():
-            return False, f'timeout chiamata servizio {service_name}'
-
-        result = future.result()
-
-        if result is None:
-            return False, f'nessuna risposta da {service_name}'
-
-        return bool(result.success), str(result.message)
 
     def _clip_joint_positions(self, q):
         q = np.asarray(q, dtype=np.float32).reshape(self.n_joints)
@@ -300,18 +276,6 @@ class RosInterface(Node):
 
         return float(stamp.sec) + float(stamp.nanosec) * 1e-9
 
-    def _clear_cached_state(self):
-        """
-        Cancella lo stato salvato dopo un reset, così l'agente non usa
-        osservazioni vecchie dell'episodio precedente.
-        """
-        self.current_ball_pos = None
-        self.current_ball_vel = None
-        self.last_ball_time = None
-
-        self.current_racket_pos = None
-        self.current_racket_vel = None
-        self.last_racket_time = None
 
 def main(args=None):
     rclpy.init(args=args)

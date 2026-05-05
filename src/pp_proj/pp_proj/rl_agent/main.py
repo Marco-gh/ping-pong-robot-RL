@@ -1,6 +1,9 @@
+import time
+
 from stable_baselines3 import PPO
-from build.pp_proj.pp_proj.rl_agent.environment_new import PingPongEnv
-from pp_proj.ros_nodes.ros_interface import RosInterface
+from pp_proj.rl_agent.environment_new import PingPongEnv
+from pp_proj.rl_agent.ros_manager import RosManager
+
 
 def run_training(env):
     """
@@ -15,8 +18,23 @@ def run_training(env):
     # print("Addestramento completato e salvato.")
 
 def main():
-    ros_interfacee = RosInterface()
-    env = PingPongEnv()
+
+    ros_manager = RosManager()
+    ros = ros_manager.get_node()
+
+    ros.reset_episode()
+    time.sleep(3.0)
+
+    ros.start_episode()
+    time.sleep(3.0)
+
+    ros.reset_episode()
+    time.sleep(3.0)
+
+    ros.start_episode()
+    time.sleep(3.0)
+
+    ros_manager.close()
 
 
 if __name__ == "__main__":

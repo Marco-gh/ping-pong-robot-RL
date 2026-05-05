@@ -8,6 +8,7 @@ from std_srvs.srv import Trigger
 
 from ros_gz_interfaces.msg import Contacts, Entity
 from ros_gz_interfaces.srv import SetEntityPose, ControlWorld
+from geometry_msgs.msg import Wrench, Vector3
 
 from pp_proj.launch.config import BALL_RADIUS, G
 
@@ -17,6 +18,8 @@ class SimulationManager(Node):
         super().__init__('simulation_manager')
 
         self.world_name = 'ping_pong_world'
+
+        self.shot_count = 0
 
         # ============================================================
         # Service clients exposed by Gazebo
@@ -29,7 +32,7 @@ class SimulationManager(Node):
 
         self.ball_entity = Entity()
         self.ball_entity.name = 'ping_pong_ball'
-        self.ball_entity.type = Entity.MODEL
+        self.ball_entity.type = Entity.MODEL     
 
         self.reset_world_client = self.create_client(
             ControlWorld,
@@ -53,7 +56,7 @@ class SimulationManager(Node):
         )
 
         # ============================================================
-        # Topics subscribed
+        # Topics from Gazebo subscribed
         # ============================================================
 
         self.ball_contacts_sub = self.create_subscription(
@@ -65,6 +68,7 @@ class SimulationManager(Node):
 
         self.first_touch = False
 
+
     # ============================================================
     # Service callbacks
     # ============================================================
@@ -73,27 +77,18 @@ class SimulationManager(Node):
         """
             Service: /simulation_manager/reset_episode
         """
-        request = ControlWorld.Request()
-        request.world_control.reset.all = True
-        request.world_control.pause = True
+        gz_request = ControlWorld.Request()
+        gz_request.world_control.reset.all = True
+        gz_request.world_control.pause = True
 
-        future = self.world_control_client.call_async(request)
+        future = self.reset_world_client.call_async(gz_request)
 
-        rclpy.spin_until_future_complete(
-            self,
-            future,
-            timeout_sec=2.0
-        )
-
-        if not future.done():
-            self.get_logger().warn('Timeout durante reset mondo Gazebo.')
-
-        result = future.result()
-
-        if result is None or not result.success:
-            self.get_logger().warn('Reset mondo Gazebo non riuscito.')
-
-        self.get_logger().info('Reset mondo Gazebo completato.')
+        # Non possiamo fare spin_until_future_complete dentro una callback,
+        # ma per il caso d'uso base torniamo semplicemente subito.
+        self.get_logger().info('Reset mondo Gazebo richiesto.')
+        response.success = True
+        response.message = "Reset richiesto"
+        return response
 
 
     def handle_start_episode(self, request, response):
@@ -102,16 +97,26 @@ class SimulationManager(Node):
         """
         self._launch_random_ball()
 
-        request = SetEntityPose.Request()
-        request.entity = self.ball_entity
-        request.pose.position.x = float(self.position[0])
-        request.pose.position.y = float(self.position[1])
-        request.pose.position.z = float(max(self.position[2], BALL_RADIUS))
-        request.pose.orientation.x = 0.0
-        request.pose.orientation.y = 0.0
-        request.pose.orientation.z = 0.0
-        request.pose.orientation.w = 1.0
-        self.set_ball_pose_client.call_async(request)
+        sim_control_request = ControlWorld.Request()
+        sim_control_request.world_control.pause = False
+
+        ball_pose_request = SetEntityPose.Request()
+        ball_pose_request.entity = self.ball_entity
+        ball_pose_request.pose.position.x = float(self.position[0])
+        ball_pose_request.pose.position.y = float(self.position[1])
+        ball_pose_request.pose.position.z = float(max(self.position[2], BALL_RADIUS))
+        ball_pose_request.pose.orientation.x = 0.0
+        ball_pose_request.pose.orientation.y = 0.0
+        ball_pose_request.pose.orientation.z = 0.0
+        ball_pose_request.pose.orientation.w = 1.0
+
+
+        self.set_ball_pose_client.call_async(ball_pose_request)
+        self.reset_world_client.call_async(sim_control_request)
+        
+        response.success = True
+        response.message = "Palla lanciata"
+        return response
 
 
     def handle_ball_contacts(self, msg: Contacts):
@@ -176,8 +181,6 @@ class SimulationManager(Node):
         self.position = [x0, y0, z0]
         self.velocity = [vx, vy, vz]
 
-        self.active = True
-        self.table_touch_count = 0
         self.shot_count += 1
 
         self.get_logger().info(
