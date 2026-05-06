@@ -20,6 +20,10 @@
       filename="gz-sim-contact-system"
       name="gz::sim::systems::Contact">
     </plugin>
+    <plugin
+      filename="gz-sim-apply-link-wrench-system"
+      name="gz::sim::systems::ApplyLinkWrench">
+    </plugin>
 
     <!-- Physics -->
     <gravity>0 0 -9.81</gravity>
@@ -293,12 +297,6 @@
       </plugin>
 
       <!--
-      <plugin 
-        filename="gz-sim-apply-link-wrench-system" 
-        name="gz::sim::systems::ApplyLinkWrench"/>
-      -->
-
-      <!--
       <plugin
         filename="gz-sim-odometry-publisher-system"
         name="gz::sim::systems::OdometryPublisher">
@@ -308,7 +306,7 @@
       </plugin>
       -->
 
-      <link name="link">
+      <link name="ball_link">
         <inertial>
           <mass>0.0027</mass>
           <inertia>

@@ -60,6 +60,7 @@ def generate_launch_description():
             executable='simulation_manager',
             name='simulation_manager',
             output='screen',
+            parameters=[{'use_sim_time': True}]
         ),
 
         # Bridge ROS 2 <-> Gazebo
@@ -69,6 +70,9 @@ def generate_launch_description():
             name='ros_gz_bridge',
             output='screen',
             arguments=[
+                # Sincronizzazione tempo: Gazebo -> ROS
+                '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
+
                 # Contact sensor: Gazebo -> ROS
                 # topic_name@ros_msg_type[gz_msg_type
                 '/ball/contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts',
@@ -79,8 +83,9 @@ def generate_launch_description():
                 # Service Gazebo usato dal SimulationManager per muovere la pallina
                 '/world/ping_pong_world/set_pose@ros_gz_interfaces/srv/SetEntityPose',
                 
-                # Service Gazebo usato dal SimulationManager per dare velocità alla pallina
-                # '/world/ping_pong_world/set_velocity@geometry_msgs/msg/Twist[gz.msgs.Twist',
+                # Topic per pubblicare forza (Wrench) al link della pallina: ROS -> Gazebo
+                # topic_name@ros_msg_type]gz_msg_type
+                '/world/ping_pong_world/wrench@ros_gz_interfaces/msg/EntityWrench]gz.msgs.EntityWrench',
 
                 # Comandi posizione giunti: ROS -> Gazebo
                 # topic_name@ros_msg_type]gz_msg_type

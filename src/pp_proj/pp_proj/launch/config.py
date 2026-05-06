@@ -1,17 +1,14 @@
 from math import pi
 
-MIN_RACKET_X = 0.0 # table center
-MAX_RACKET_X = 1.60 # torso link center
-MIN_RACKET_Y = -1.0 # 1m from the table center
-MAX_RACKET_Y = 1.0 # 1m from the table center
-MIN_RACKET_Z = 0.0 # floor level
-MAX_RACKET_Z = 2.5 # 3m from the floor
-MAX_RACKET_YAW = pi / 4 # radians
-MIN_RACKET_YAW = -pi / 4 # radians
-MAX_RACKET_ROLL = 165.0 * pi / 180 # radians
-MIN_RACKET_ROLL = -165.0 * pi / 180 # radians
-MAX_RACKET_PITCH = pi / 4 # radians
-MIN_RACKET_PITCH = -pi / 4 # radians
+TABLETOP_LENGTH = 2.74
+TABLETOP_WIDTH = 1.525
+TABLETOP_HEIGHT = 0.76
+
+NET_HEIGHT = 0.1525
+
+TABLETOP_OWN_RANGE_X = [0.0, TABLETOP_LENGTH / 2] # metà del tavolo
+TABLETOP_OPPONENT_RANGE_X = [0.0, - TABLETOP_LENGTH / 2] # metà del tavolo
+TABLETOP_RANGE_Y = [-TABLETOP_WIDTH / 2, TABLETOP_WIDTH / 2] # tutta la larghezza del tavolo
 
 TORSO_LINK_LENGTH = 1.60
 UPPER_ARM_LINK_LENGTH = 0.70
@@ -19,6 +16,24 @@ LOWER_ARM_LINK_LENGTH = 0.70
 HANDLE_LINK_LENGTH = 0.10
 RACKET_LINK_RADIUS = 0.08
 
+MIN_RACKET_X = 0.0 # table center
+MAX_RACKET_X = 1.60 # torso link center
+MIN_RACKET_Y = -1.0 # 1m from the table center
+MAX_RACKET_Y = 1.0 # 1m from the table center
+MIN_RACKET_Z = TABLETOP_HEIGHT # floor level
+MAX_RACKET_Z = TORSO_LINK_LENGTH + UPPER_ARM_LINK_LENGTH + LOWER_ARM_LINK_LENGTH + HANDLE_LINK_LENGTH # max reach of the racket
+MAX_RACKET_YAW = pi / 4 # radians
+MIN_RACKET_YAW = -pi / 4 # radians
+MAX_RACKET_ROLL = 165.0 * pi / 180 # radians
+MIN_RACKET_ROLL = -165.0 * pi / 180 # radians
+MAX_RACKET_PITCH = pi / 4 # radians
+MIN_RACKET_PITCH = -pi / 4 # radians
+
 BALL_RADIUS = 0.02
+BALL_MASS = 0.0027
+
+# For ball launching
+MIN_FLIGHT_TIME = 0.25
+MAX_FLIGHT_TIME = 1
 
 G = 9.81

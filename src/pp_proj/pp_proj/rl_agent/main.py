@@ -22,17 +22,14 @@ def main():
     ros_manager = RosManager()
     ros = ros_manager.get_node()
 
+    for _ in range(10):
+        ros.reset_episode()
+        time.sleep(1.0)
+
+        ros.start_episode()
+        time.sleep(3.0)
+
     ros.reset_episode()
-    time.sleep(3.0)
-
-    ros.start_episode()
-    time.sleep(3.0)
-
-    ros.reset_episode()
-    time.sleep(3.0)
-
-    ros.start_episode()
-    time.sleep(3.0)
 
     ros_manager.close()
 
