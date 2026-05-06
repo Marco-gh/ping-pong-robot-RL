@@ -60,6 +60,7 @@ def generate_launch_description():
             executable='ros_interface',
             name='ros_interface',
             output='screen',
+            # arguments=['--ros-args', '--log-level', 'debug'],
         ),
 
         Node(
@@ -67,6 +68,7 @@ def generate_launch_description():
             executable='simulation_manager',
             name='simulation_manager',
             output='screen',
+            # arguments=['--ros-args', '--log-level', 'debug'],
         ),
 
         # Bridge ROS 2 <-> Gazebo
