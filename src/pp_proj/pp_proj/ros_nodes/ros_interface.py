@@ -74,7 +74,7 @@ class RosInterface(Node):
 
         self.racket_sub = self.create_subscription(
             PoseStamped,
-            '/racket/read_pos',
+            'model/manipulator_model/link/racket_link/pose',
             self._racket_pose_callback,
             qos_profile
         )

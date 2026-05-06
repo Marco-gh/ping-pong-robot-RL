@@ -18,7 +18,7 @@ setup(
             'pp_proj/models/manipulator_model/model.config',
         ]),
     ],
-    install_requires=['setuptools'],
+    install_requires=['setuptools','numpy','scipy','stable-baselines3'],
     zip_safe=True,
     maintainer='marco',
     maintainer_email='marcosilveri32@gmail.com',

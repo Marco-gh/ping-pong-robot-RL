@@ -79,14 +79,6 @@ class SimulationManager(Node):
             pose_qos
         )
 
-        # Fallback topic used in some bridge configurations.
-        self.ball_pose_sub_gazebo = self.create_subscription(
-            PoseStamped,
-            '/gazebo/ball_pose',
-            self.handle_ball_pose,
-            pose_qos
-        )
-
         self.first_touch = False
 
         # ============================================================
@@ -115,28 +107,49 @@ class SimulationManager(Node):
         self.pose_rx_total = 0
         self.velocity_check_rx_start_total = 0
 
+        self.current_ball_pos = None
+        self.current_ball_vel = np.zeros(3, dtype=np.float64)
+        self.last_ball_time = None
+        self.last_ball_pos = None
+        self.launch_delay_timer = None
+        self.velocity_check_timer = None
+
 
     # ============================================================
     # Service callbacks
     # ============================================================
 
     def handle_reset_episode(self, request, response):
-        """
-            Service: /simulation_manager/reset_episode
-        """
-        gz_request = ControlWorld.Request()
-        gz_request.world_control.reset.all = True
-        gz_request.world_control.pause = True
+        # Ferma timer attivi
+        if self.impulse_timer is not None:
+            self.impulse_timer.cancel()
+            self.impulse_timer = None
 
-        future = self.reset_world_client.call_async(gz_request)
+        if self.velocity_check_timeout_timer is not None:
+            self.velocity_check_timeout_timer.cancel()
+            self.velocity_check_timeout_timer = None
 
-        # Non possiamo fare spin_until_future_complete dentro una callback,
-        # ma per il caso d'uso base torniamo semplicemente subito.
-        self.get_logger().info('Reset mondo Gazebo richiesto.')
+        if hasattr(self, 'velocity_check_timer') and self.velocity_check_timer is not None:
+            self.velocity_check_timer.cancel()
+            self.velocity_check_timer = None
+
+        if hasattr(self, 'launch_delay_timer') and self.launch_delay_timer is not None:
+            self.launch_delay_timer.cancel()
+            self.launch_delay_timer = None
+
+        # Ferma eventuali wrench residue
+        zero_wrench = EntityWrench()
+        zero_wrench.entity = self.ball_link_entity
+        self.wrench_pub.publish(zero_wrench)
+
+        self.velocity_check_active = False
+        self.velocity_check_samples = []
+        self.first_touch = False
+
+        self.get_logger().info('Reset episodio logico completato, senza reset world.')
         response.success = True
-        response.message = "Reset richiesto"
+        response.message = "Reset episodio logico completato"
         return response
-
 
     def handle_start_episode(self, request, response):
         """
@@ -169,20 +182,30 @@ class SimulationManager(Node):
             self.get_logger().error(f'Errore nel set della posa della pallina: {exc}')
             return
 
+        # Aspetta un attimo: lascia a Gazebo il tempo di aggiornare la posa
+        if self.launch_delay_timer is not None:
+            self.launch_delay_timer.cancel()
+
+        self.launch_delay_timer = self.create_timer(
+            0.05,
+            self._delayed_apply_initial_impulse
+        )
+
+    def _delayed_apply_initial_impulse(self):
+        if self.launch_delay_timer is not None:
+            self.launch_delay_timer.cancel()
+            self.launch_delay_timer = None
+
         self._apply_initial_impulse()
-
-        sim_control_request = ControlWorld.Request()
-        sim_control_request.world_control.pause = False
-
-        future = self.reset_world_client.call_async(sim_control_request)
-        future.add_done_callback(self._on_world_resumed)
-
 
     def _on_world_resumed(self, future):
         try:
             future.result()
         except Exception as exc:
             self.get_logger().error(f'Errore nel riavvio del world Gazebo: {exc}')
+            return
+
+        self._apply_initial_impulse()
 
 
     def handle_ball_contacts(self, msg: Contacts):
@@ -218,41 +241,57 @@ class SimulationManager(Node):
                 else:
                     self.get_logger().info('Punto per l\'avversario!')
 
-
     def handle_ball_pose(self, msg: PoseStamped):
         self.pose_rx_total += 1
 
-        if not self.velocity_check_active:
-            return
-
         t = self.get_clock().now().nanoseconds * 1e-9
-
-        if self.velocity_check_t0 is None:
-            return
-
-        if t < self.velocity_check_t0:
-            return
 
         p = np.array([
             msg.pose.position.x,
             msg.pose.position.y,
             msg.pose.position.z,
         ], dtype=np.float64)
+
+        # Stima velocità corrente della pallina
+        if self.last_ball_pos is not None and self.last_ball_time is not None:
+            dt = t - self.last_ball_time
+            if dt > 1e-6:
+                self.current_ball_vel = (p - self.last_ball_pos) / dt
+
+        self.current_ball_pos = p
+        self.last_ball_pos = p
+        self.last_ball_time = t
+
+        if self.pose_rx_total % 100 == 0:
+            self.get_logger().info(
+                f'Pose palla ricevuta: '
+                f'x={p[0]:.3f}, y={p[1]:.3f}, z={p[2]:.3f}, '
+                f'v=({self.current_ball_vel[0]:.3f}, '
+                f'{self.current_ball_vel[1]:.3f}, '
+                f'{self.current_ball_vel[2]:.3f}), '
+                f'pose_rx_total={self.pose_rx_total}'
+            )
+
+        if not self.velocity_check_active:
+            return
+
         self.velocity_check_samples.append((t, p))
 
-        if len(self.velocity_check_samples) < 2:
+        if len(self.velocity_check_samples) < 5:
             return
 
         t_first, p_first = self.velocity_check_samples[0]
         t_last, p_last = self.velocity_check_samples[-1]
+
         dt_obs = t_last - t_first
 
-        if dt_obs < self.velocity_check_min_dt:
+        if dt_obs < 0.02:
             return
 
         v_obs = (p_last - p_first) / dt_obs
         v_tgt = np.array(self.velocity, dtype=np.float64)
         err = v_obs - v_tgt
+
         self.get_logger().info(
             f'Verifica velocita iniziale: dt_obs={dt_obs:.4f}s, '
             f'v_target=({v_tgt[0]:.3f}, {v_tgt[1]:.3f}, {v_tgt[2]:.3f}) m/s, '
@@ -265,43 +304,142 @@ class SimulationManager(Node):
             self.velocity_check_timeout_timer = None
 
         self.velocity_check_active = False
-        self.velocity_check_t0 = None
         self.velocity_check_samples = []
-
+        
     # ============================================================
     # Lancio pallina
     # ============================================================
-
     def _launch_random_ball(self):
         """
-            Generates a random initial position and velocity for the ball, 
-            ensuring it will fly over the net and land on the opponent's side.
+        Lancio randomico controllato:
+        - parte dal campo avversario, cioè x < 0
+        - supera la rete
+        - primo rimbalzo nel campo del robot, cioè x > 0
+        - mantiene margini dai bordi del tavolo
         """
+
         valid_trajectory = False
 
-        while not valid_trajectory:
+        # Margini rispetto ai bordi del tavolo
+        margin_x = 0.15
+        margin_y = 0.15
 
-            x0 = random.uniform(TABLETOP_OPPONENT_RANGE_X[0], TABLETOP_OPPONENT_RANGE_X[1])
-            y0 = random.uniform(TABLETOP_RANGE_Y[0], TABLETOP_RANGE_Y[1])
-            z0 = random.uniform(TABLETOP_HEIGHT + NET_HEIGHT + BALL_RADIUS, MAX_RACKET_Z)
+        # Lato avversario: x negativa
+        x0_min = TABLETOP_OPPONENT_RANGE_X[0] + margin_x
+        x0_max = TABLETOP_OPPONENT_RANGE_X[1] - margin_x
 
-            target_x = random.uniform(TABLETOP_OWN_RANGE_X[0], TABLETOP_OWN_RANGE_X[1])
-            target_y = random.uniform(TABLETOP_RANGE_Y[0], TABLETOP_RANGE_Y[1])
+        # Campo robot: x positiva
+        target_x_min = TABLETOP_OWN_RANGE_X[0] + margin_x
+        target_x_max = TABLETOP_OWN_RANGE_X[1] - margin_x
+
+        y_min = TABLETOP_RANGE_Y[0] + margin_y
+        y_max = TABLETOP_RANGE_Y[1] - margin_y
+
+        # Altezza iniziale della palla
+        min_start_z = TABLETOP_HEIGHT + BALL_RADIUS + 0.20
+        max_start_z = TABLETOP_HEIGHT + BALL_RADIUS + 0.50
+
+        # Vincoli sulla rete
+        min_net_z = TABLETOP_HEIGHT + NET_HEIGHT + BALL_RADIUS + 0.03
+        max_net_z = TABLETOP_HEIGHT + NET_HEIGHT + BALL_RADIUS + 0.30
+
+        # Limite altezza massima per evitare palle troppo alte
+        max_apex_z = TABLETOP_HEIGHT + 0.90
+
+        # Limiti velocità orizzontale
+        min_vx = 2.0
+        max_vx = 5.5
+
+        # Limiti tempo di volo
+        min_flight_time = 0.38
+        max_flight_time = 0.58
+
+        max_attempts = 200
+        attempts = 0
+
+        while not valid_trajectory and attempts < max_attempts:
+            attempts += 1
+
+            # Posizione iniziale nel campo avversario
+            x0 = random.uniform(x0_min, x0_max)
+            y0 = random.uniform(y_min, y_max)
+            z0 = random.uniform(min_start_z, max_start_z)
+
+            # Target del primo rimbalzo nel campo del robot
+            target_x = random.uniform(target_x_min, target_x_max)
+            target_y = random.uniform(y_min, y_max)
             target_z = TABLETOP_HEIGHT + BALL_RADIUS
 
-            flight_time = random.uniform(MIN_FLIGHT_TIME, MAX_FLIGHT_TIME)
+            flight_time = random.uniform(min_flight_time, max_flight_time)
+
+            # Velocità balistica desiderata
+            vx = (target_x - x0) / flight_time
+            vy = (target_y - y0) / flight_time
+            vz = (target_z - z0 + 0.5 * G * flight_time**2) / flight_time
+
+            # Controllo direzione: deve andare verso x positiva
+            if vx <= 0.0:
+                continue
+
+            # Controllo velocità orizzontale
+            if not (min_vx <= vx <= max_vx):
+                continue
+
+            # Tempo di attraversamento della rete, posta a x = 0
+            t_net = (0.0 - x0) / vx
+
+            if t_net <= 0.0 or t_net >= flight_time:
+                continue
+
+            # Altezza alla rete
+            z_net = z0 + vz * t_net - 0.5 * G * t_net**2
+
+            # Altezza massima della parabola
+            if vz > 0.0:
+                t_apex = vz / G
+                z_apex = z0 + vz * t_apex - 0.5 * G * t_apex**2
+            else:
+                z_apex = z0
+
+            net_ok = min_net_z <= z_net <= max_net_z
+            apex_ok = z_apex <= max_apex_z
+
+            if net_ok and apex_ok:
+                valid_trajectory = True
+            else:
+                self.get_logger().info(
+                    f'Traiettoria non valida, rigenero... '
+                    f'z_net={z_net:.3f}, z_apex={z_apex:.3f}, '
+                    f'vx={vx:.3f}, flight_time={flight_time:.3f}'
+                )
+
+        if not valid_trajectory:
+            self.get_logger().warning(
+                'Nessuna traiettoria random valida trovata. Uso fallback deterministico.'
+            )
+
+            x0 = -1.00
+            y0 = 0.00
+            z0 = 1.05
+
+            target_x = 0.65
+            target_y = 0.00
+            target_z = TABLETOP_HEIGHT + BALL_RADIUS
+
+            flight_time = 0.45
 
             vx = (target_x - x0) / flight_time
             vy = (target_y - y0) / flight_time
             vz = (target_z - z0 + 0.5 * G * flight_time**2) / flight_time
 
-            t_net = (0 - x0) / vx
+            t_net = (0.0 - x0) / vx
             z_net = z0 + vz * t_net - 0.5 * G * t_net**2
 
-            if z_net > (TABLETOP_HEIGHT + NET_HEIGHT + BALL_RADIUS):
-                valid_trajectory = True
+            if vz > 0.0:
+                t_apex = vz / G
+                z_apex = z0 + vz * t_apex - 0.5 * G * t_apex**2
             else:
-                self.get_logger().info('Traiettoria non valida (tocca la rete), rigenero...')
+                z_apex = z0
 
         self.position = [x0, y0, z0]
         self.velocity = [vx, vy, vz]
@@ -311,63 +449,124 @@ class SimulationManager(Node):
         self.get_logger().info(
             f'\n--- SHOT {self.shot_count} ---'
             f'\nPosizione Iniziale: ({x0:.3f}, {y0:.3f}, {z0:.3f})'
-            f'\nTarget: ({target_x:.3f}, {target_y:.3f}, {target_z:.3f})'
-            f'\nVelocita (Impulso): ({vx:.3f}, {vy:.3f}, {vz:.3f})'
-            f'\nTempo di volo: {flight_time:.3f}s | Altezza alla rete: {z_net:.3f}m'
+            f'\nTarget primo rimbalzo: ({target_x:.3f}, {target_y:.3f}, {target_z:.3f})'
+            f'\nVelocita desiderata: ({vx:.3f}, {vy:.3f}, {vz:.3f})'
+            f'\nTempo di volo: {flight_time:.3f}s'
+            f'\nAltezza alla rete: {z_net:.3f} m'
+            f'\nAltezza massima: {z_apex:.3f} m'
+        )
+
+    def _deterministic_launch_random_ball(self):
+        """
+        Lancio deterministico:
+        parte dal campo avversario e deve rimbalzare nel campo del robot.
+        """
+
+        x0 = -1.00
+        y0 = 0.00
+        z0 = 1.05
+
+        target_x = 0.65
+        target_y = 0.00
+        target_z = TABLETOP_HEIGHT + BALL_RADIUS
+
+        flight_time = 0.45
+
+        vx = (target_x - x0) / flight_time
+        vy = (target_y - y0) / flight_time
+        vz = (target_z - z0 + 0.5 * G * flight_time**2) / flight_time
+
+        t_net = (0.0 - x0) / vx
+        z_net = z0 + vz * t_net - 0.5 * G * t_net**2
+
+        if vz > 0.0:
+            t_apex = vz / G
+            z_apex = z0 + vz * t_apex - 0.5 * G * t_apex**2
+        else:
+            z_apex = z0
+
+        self.position = [x0, y0, z0]
+        self.velocity = [vx, vy, vz]
+
+        self.shot_count += 1
+
+        self.get_logger().info(
+            f'\n--- SHOT {self.shot_count} ---'
+            f'\nPosizione Iniziale: ({x0:.3f}, {y0:.3f}, {z0:.3f})'
+            f'\nTarget primo rimbalzo: ({target_x:.3f}, {target_y:.3f}, {target_z:.3f})'
+            f'\nVelocita desiderata: ({vx:.3f}, {vy:.3f}, {vz:.3f})'
+            f'\nTempo di volo: {flight_time:.3f}s'
+            f'\nAltezza alla rete: {z_net:.3f} m'
+            f'\nAltezza massima: {z_apex:.3f} m'
         )
 
     def _apply_initial_impulse(self):
         """
-            Applica una forza costante per un breve istante dt.
+        Applica un impulso one-step che porta la pallina dalla velocità attuale
+        alla velocità desiderata.
         """
         mass = BALL_MASS
-        dt = 0.06
-        
+        dt = 0.001  # max_step_size del world SDF
+
+        v_target = np.array(self.velocity, dtype=np.float64)
+
+        if self.current_ball_vel is None:
+            v_current = np.zeros(3, dtype=np.float64)
+        else:
+            v_current = np.array(self.current_ball_vel, dtype=np.float64)
+
+        delta_v = v_target - v_current
+
         wrench_msg = EntityWrench()
         wrench_msg.entity = self.ball_link_entity
-        # F = (m * v) / dt. La forza viene pubblicata in continuo per dt secondi di sim-time.
-        wrench_msg.wrench.force.x = (self.velocity[0] * mass) / dt
-        wrench_msg.wrench.force.y = (self.velocity[1] * mass) / dt
-        wrench_msg.wrench.force.z = ((self.velocity[2] * mass) / dt) + (mass * G)
-        
+
+        wrench_msg.wrench.force.x = float(mass * delta_v[0] / dt)
+        wrench_msg.wrench.force.y = float(mass * delta_v[1] / dt)
+        wrench_msg.wrench.force.z = float(mass * delta_v[2] / dt)
+
         self.get_logger().info(
-            f'Velocità calcolata: vx={self.velocity[0]:.3f}, '
-            f'vy={self.velocity[1]:.3f}, vz={self.velocity[2]:.3f} m/s'
-        )
-        self.get_logger().info(
-            f'Impulso applicato (dt={dt}s, single publish): Fx={wrench_msg.wrench.force.x:.3f}, '
-            f'Fy={wrench_msg.wrench.force.y:.3f}, '
-            f'Fz={wrench_msg.wrench.force.z:.3f} N'
+            f'Impulso one-step: '
+            f'v_current=({v_current[0]:.3f}, {v_current[1]:.3f}, {v_current[2]:.3f}) m/s, '
+            f'v_target=({v_target[0]:.3f}, {v_target[1]:.3f}, {v_target[2]:.3f}) m/s, '
+            f'delta_v=({delta_v[0]:.3f}, {delta_v[1]:.3f}, {delta_v[2]:.3f}) m/s, '
+            f'F=({wrench_msg.wrench.force.x:.3f}, '
+            f'{wrench_msg.wrench.force.y:.3f}, '
+            f'{wrench_msg.wrench.force.z:.3f}) N'
         )
 
-        self.impulse_start_time = self.get_clock().now().nanoseconds * 1e-9
-        self.impulse_target_dt = dt
-        self.impulse_force_cmd = (
-            wrench_msg.wrench.force.x,
-            wrench_msg.wrench.force.y,
-            wrench_msg.wrench.force.z,
-        )
+        self.wrench_pub.publish(wrench_msg)
 
-        # Avvia una diagnostica della velocita iniziale osservata subito dopo l'impulso.
-        self.velocity_check_active = True
-        self.velocity_check_t0 = self.impulse_start_time + dt + 0.005
+        self.velocity_check_active = False
         self.velocity_check_samples = []
-        self.velocity_check_rx_start_total = self.pose_rx_total
-        self.get_logger().info('Diagnostica velocita iniziale attivata.')
 
         if self.velocity_check_timeout_timer is not None:
             self.velocity_check_timeout_timer.cancel()
             self.velocity_check_timeout_timer = None
-        self.velocity_check_timeout_timer = self.create_timer(0.35, self._velocity_check_timeout)
 
-        if self.impulse_timer is not None:
-            self.impulse_timer.cancel()
-            self.impulse_timer = None
+        if self.velocity_check_timer is not None:
+            self.velocity_check_timer.cancel()
+            self.velocity_check_timer = None
 
-        # Invia un singolo comando di wrench e pianifica lo stop dopo dt (sim-time).
-        self.wrench_pub.publish(wrench_msg)
-        self.impulse_timer = self.create_timer(dt, self._stop_wrench)
+        self.velocity_check_timer = self.create_timer(
+            0.03,
+            self._start_velocity_check
+        )
 
+    def _start_velocity_check(self):
+        if hasattr(self, 'velocity_check_timer') and self.velocity_check_timer is not None:
+            self.velocity_check_timer.cancel()
+            self.velocity_check_timer = None
+
+        self.velocity_check_active = True
+        self.velocity_check_samples = []
+        self.velocity_check_rx_start_total = self.pose_rx_total
+
+        self.velocity_check_timeout_timer = self.create_timer(
+            1.0,
+            self._velocity_check_timeout
+        )
+
+        self.get_logger().info('Diagnostica velocita post-impulso attivata.')
 
     def _time_from_msg(self, msg: PoseStamped):
         stamp = msg.header.stamp
