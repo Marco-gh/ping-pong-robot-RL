@@ -22,6 +22,9 @@ def main():
     ros_manager = RosManager()
     ros = ros_manager.get_node()
 
+    env = PingPongEnv(ros)
+    
+
     for _ in range(10):
         ros.reset_episode()
         time.sleep(1.0)

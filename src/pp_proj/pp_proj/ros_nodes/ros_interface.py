@@ -178,16 +178,14 @@ class RosInterface(Node):
             Gives the current state of the environment as observed by the agent.
 
             [ball_x, ball_y, ball_z,
-             racket_x, racket_y, racket_z, racket_roll, racket_pitch, racket_yaw,
-             racket_vx, racket_vy, racket_vz, racket_v_roll, racket_v_pitch, racket_v_yaw]
+             racket_x, racket_y, racket_z, racket_roll, racket_pitch, racket_yaw]
 
-            Size: 3 + 6 + 6 = 15
+            Size: 3 + 6 = 9
         """
         state = np.concatenate(
             [
                 self.current_ball_pos,
-                self.current_racket_pos,
-                self.current_racket_vel
+                self.current_racket_pos
             ]
         ).astype(np.float32)
 
@@ -234,6 +232,23 @@ class RosInterface(Node):
         """
         request = Trigger.Request()
         self.start_episode_client.call_async(request)
+
+    def check_episode_done(self):
+        """
+            Placeholder for a method that checks if the episode is done.
+            This could be implemented by subscribing to a topic or calling a service that provides this information.
+        """
+        terminated = False
+        truncated = False
+        return terminated, truncated
+
+    def get_reward(self, state):
+        """
+            Placeholder for a method that computes the reward based on the current state.
+            The actual implementation would depend on the specific reward function designed for the task.
+        """
+        reward = 0.0
+        return reward
 
 
     # ============================================================
