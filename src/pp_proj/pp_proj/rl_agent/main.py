@@ -1,42 +1,77 @@
-import time
+from stable_baselines3 import DDPG
+from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.noise import NormalActionNoise
 
-from stable_baselines3 import PPO
+import numpy as np
+import torch
+
 from pp_proj.rl_agent.environment_new import PingPongEnv
 from pp_proj.rl_agent.ros_manager import RosManager
 
 
 def run_training(env):
     """
-    Funzione di addestramento agnostica rispetto al simulatore.
+    Training DDPG per ambiente continuo.
     """
-    print("Inizializzazione Modello RL...")
-    model = PPO("MlpPolicy", env, verbose=1)
-    
-    # print("Inizio Addestramento...")
-    # model.learn(total_timesteps=1000000)
-    # model.save("ppo_pingpong")
-    # print("Addestramento completato e salvato.")
+    print("Inizializzazione modello DDPG...")
+
+    n_actions = env.action_space.shape[-1]
+
+    action_noise = NormalActionNoise(
+        mean=np.zeros(n_actions),
+        sigma=0.1 * np.ones(n_actions),
+    )
+
+    model = DDPG(
+        policy="MlpPolicy",
+        env=env,
+        verbose=1,
+        learning_rate=1e-4,
+        buffer_size=50_000,
+        learning_starts=500,
+        batch_size=64,
+        tau=0.005,
+        gamma=0.99,
+        train_freq=(1, "step"),
+        gradient_steps=1,
+        action_noise=action_noise,
+        device="cuda" if torch.cuda.is_available() else "cpu",
+    )
+
+    print("Inizio addestramento...")
+
+    model.learn(
+        total_timesteps=10_000,
+        progress_bar=True,
+    )
+
+    model.save("ddpg_pingpong_test")
+
+    print("Addestramento completato e salvato in ddpg_pingpong_test.zip")
+
 
 def main():
-
     ros_manager = RosManager()
     ros = ros_manager.get_node()
 
-    env = PingPongEnv(ros)
-    
+    try:
+        env = PingPongEnv(
+            simulator=ros,
+            control_dt=0.05,
+            max_episode_steps=200,
+        )
 
-    for _ in range(10):
-        ros.reset_episode()
-        time.sleep(1.0)
+        env = Monitor(env)
 
-        ros.start_episode()
-        time.sleep(3.0)
+        # Per training vero, NON usare check_env e random_test.
+        # check_env(env, warn=True)
+        # run_random_test(env, n_episodes=3)
 
-    ros.reset_episode()
+        run_training(env)
 
-    ros_manager.close()
+    finally:
+        ros_manager.close()
 
 
 if __name__ == "__main__":
-
     main()

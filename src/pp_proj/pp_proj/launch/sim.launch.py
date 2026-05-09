@@ -45,23 +45,22 @@ def generate_launch_description():
             value=models_path
         ),
 
-        # Avvio Gazebo
+        # Avvio Gazebo headless
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(gz_launch_path),
             launch_arguments={
-                # -r avvia la simulazione direttamente in running
-                'gz_args': ['-r ', world_path],
+                'gz_args': ['-r -s ', world_path],
                 'on_exit_shutdown': 'True',
             }.items(),
         ),
 
-        Node(
-            package='pp_proj',
-            executable='ros_interface',
-            name='ros_interface',
-            output='screen',
-            # arguments=['--ros-args', '--log-level', 'debug'],
-        ),
+        # Node(
+        #     package='pp_proj',
+        #     executable='ros_interface',
+        #     name='ros_interface',
+        #     output='screen',
+        #     # arguments=['--ros-args', '--log-level', 'debug'],
+        # ),
 
         Node(
             package='pp_proj',
@@ -79,17 +78,16 @@ def generate_launch_description():
             output='screen',
             arguments=[
                 # Contact sensor: Gazebo -> ROS
-                # topic_name@ros_msg_type[gz_msg_type
                 '/ball/contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts',
-                
-                # Reset service used by SimulationManager to reset the episode
-                '/world/ping_pong_world/control@ros_gz_interfaces/srv/ControlWorld',
 
-                # Service Gazebo usato dal SimulationManager per muovere la pallina
+                # Service Gazebo
+                '/world/ping_pong_world/control@ros_gz_interfaces/srv/ControlWorld',
                 '/world/ping_pong_world/set_pose@ros_gz_interfaces/srv/SetEntityPose',
 
-                # Comandi posizione giunti: ROS -> Gazebo
-                # topic_name@ros_msg_type]gz_msg_type
+                # Wrench pallina: ROS -> Gazebo
+                '/world/ping_pong_world/wrench@ros_gz_interfaces/msg/EntityWrench]gz.msgs.EntityWrench',
+
+                # Comandi giunti: ROS -> Gazebo
                 '/arm/waist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
                 '/arm/shoulder_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
                 '/arm/elbow_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
@@ -98,14 +96,10 @@ def generate_launch_description():
                 '/arm/z_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
 
                 # Joint state: Gazebo -> ROS
-                # topic_name@ros_msg_type[gz_msg_type
                 '/arm/joint_state@sensor_msgs/msg/JointState[gz.msgs.Model',
 
-                # Posa pallina: Gazebo -> ROS
-                # topic_name@ros_msg_type[gz_msg_type
+                # Pose: Gazebo -> ROS
                 '/model/ping_pong_ball/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose',
-
-                # Posa raccetta: Gazebo -> ROS
                 '/model/manipulator_model/link/racket_link/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose',
             ]
         ),

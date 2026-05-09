@@ -1,15 +1,23 @@
 from typing import Optional
 
+import time
 import gymnasium as gym
 import numpy as np
-from build.pp_proj.pp_proj.ros_nodes.ros_interface import RosInterface
+from pp_proj.ros_nodes.ros_interface import RosInterface
 from pp_proj.launch.config import *
 
 class PingPongEnv(gym.Env):
-    def __init__(self, simulator: RosInterface):
+    def __init__(self,
+                 simulator: RosInterface,
+                 control_dt: float,
+                 max_episode_steps: int):
         super().__init__()
         self.sim = simulator
 
+        self.control_dt = control_dt
+        self.max_episode_steps = max_episode_steps
+        self.step_count = 0
+        
         # Action space    
         # Racket desired state (position + orientation, 6 DoF)
         # Valutare se passare ai quaternioni
@@ -29,41 +37,51 @@ class PingPongEnv(gym.Env):
             shape=(9,),
             dtype=np.float32
         )
-        self.current_racket_pos = np.zeros(6, dtype=np.float32)
-        self.current_ball_pos = np.zeros(3, dtype=np.float32)
 
-    def step(self, action):
+        # Inizializzazione stato interno
+        self._state = np.zeros(9, dtype=np.float32) # [ball_x, ball_y, ball_z, racket_x, racket_y, racket_z, racket_roll, racket_pitch, racket_yaw]
 
-        self.desired_racket_state = self._map_action_to_sim(action)
-        self.current_ball_pos, self.current_racket_pos = self.sim.get_state()
+    def step(self, action: np.ndarray):
+        self.step_count += 1
 
-        # Action
-        self.sim.send_command(self.desired_racket_state)
+        action = np.asarray(action, dtype=np.float32)
+        action = np.clip(action, self.action_space.low, self.action_space.high)
 
-        # Observation
-        self.current_ball_pos, self.current_racket_pos = self.sim.get_state()
-        
-        # Reward
+        target_pose = self._map_action_to_sim(action)
+        self.sim.send_command(target_pose)
+
+        time.sleep(self.control_dt)
+
+        self._state = self.sim.get_state()
+
         reward = self.sim.get_reward()
-        truncated, terminated = self.sim.check_episode_done()
+        terminated, _ = self.sim.check_episode_done()
+
+        truncated = self.step_count >= self.max_episode_steps
 
         obs = self._get_obs()
-        info = {}
-        
-        return obs, reward, truncated, terminated, info
 
+        info = {
+            "raw_state": self._state.copy(),
+            "target_pose": target_pose.copy(),
+            "step_count": self.step_count,
+        }
 
-    def reset(self, seed: Optional[int] = None):
+        return obs, float(reward), bool(terminated), bool(truncated), info
+
+    def reset(self, seed=None, options=None):
         super().reset(seed=seed)
-        # Valutare se unire reset e start episode in un unico metodo, visto che vengono sempre chiamati insieme
+
+        self.step_count = 0
+
         self.sim.reset_episode()
         self.sim.start_episode()
-        self.current_ball_pos, self.current_racket_pos = self.sim.get_state()
-        obs = self._get_obs()
-        info = {}
 
-        return obs, info
+        time.sleep(self.control_dt)
 
+        self._state = self.sim.get_state()
+
+        return self._get_obs(), {}
     
     def _map_action_to_sim(self, action):
         # Mappa l'azione normalizzata [-1, 1] alla posizione reale del racket
@@ -88,4 +106,9 @@ class PingPongEnv(gym.Env):
         return np.array([ball_x, ball_y, ball_z, racket_x, racket_y, racket_z, racket_roll, racket_pitch, racket_yaw], dtype=np.float32)
 
     def _get_obs(self):
-        return np.concatenate(self._map_sim_to_state(self.current_ball_pos, self.current_racket_pos)).astype(np.float32)
+        state = np.asarray(self._state, dtype=np.float32).reshape(9)
+
+        ball_position = state[0:3]
+        racket_state = state[3:9]
+
+        return self._map_sim_to_state(ball_position, racket_state)

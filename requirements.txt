@@ -4,6 +4,8 @@ PyYAML
 numpy
 gymnasium
 scipy
+tqdm
+rich
 
 # To be confirmed dependencies.
 setuptools
