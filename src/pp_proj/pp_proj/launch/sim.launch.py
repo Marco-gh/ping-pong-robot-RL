@@ -45,7 +45,7 @@ def generate_launch_description():
             value=models_path
         ),
 
-        # Avvio Gazebo headless
+        # Avvio Gazebo
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(gz_launch_path),
             launch_arguments={

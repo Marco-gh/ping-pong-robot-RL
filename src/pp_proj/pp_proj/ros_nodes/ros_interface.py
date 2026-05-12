@@ -18,7 +18,6 @@ from sensor_msgs.msg import JointState
 from scipy.spatial.transform import Rotation
 
 import pp_proj.ros_nodes.kinematic as kin
-from pp_proj.launch.config import *
 
 
 class RosInterface(Node):
@@ -93,7 +92,8 @@ class RosInterface(Node):
         # Flag per aspettare la prima posa palla dopo start_episode()
         self._ball_received = False
 
-        # Aspettiamo che la simulazione sia pronta prima di pubblicare comandi o chiamare servizi
+        # Segnalato dal SimulationManager quando reset_episode è completato
+        # (palla posizionata, sim in pausa pronta a partire).
         self._episode_ready = False
 
         # ============================================================
@@ -146,12 +146,12 @@ class RosInterface(Node):
         # Service clients
         # ============================================================
 
-        self._reset_client = self.create_client(
+        self._reset_episode_client = self.create_client(
             Trigger,
             '/simulation_manager/reset_episode',
         )
 
-        self._start_client = self.create_client(
+        self._start_episode_client = self.create_client(
             Trigger,
             '/simulation_manager/start_episode',
         )
@@ -172,14 +172,13 @@ class RosInterface(Node):
             dtype=np.float64,
         )
 
-        # Protezione contro NaN, inf e valori esplosi da Gazebo.
         if not np.all(np.isfinite(ball_pos)):
             self.get_logger().warning(
                 f'Posizione pallina non valida ricevuta: {ball_pos}. Messaggio ignorato.'
             )
             return
 
-        # Clipping solo per evitare osservazioni numericamente ingestibili lato RL.
+        # Clipping per evitare osservazioni numericamente ingestibili lato RL.
         # La terminazione fisica vera viene gestita nel SimulationManager.
         ball_pos = np.clip(ball_pos, [-10.0, -10.0, -2.0], [10.0, 10.0, 5.0])
 
@@ -283,7 +282,10 @@ class RosInterface(Node):
     def _reward_cb(self, msg: Float64):
         """
         Accumula la reward pubblicata dal SimulationManager.
-        In questo modo l'env.step() non perde reward one-shot.
+        In questo modo l'env.step() non perde reward one-shot (bounce, hit,
+        success bonus). Nota: la dense reward viene anch'essa accumulata, quindi
+        i pesi nella reward shaping vanno scelti tenendo conto del rate di
+        pubblicazione (50 Hz lato SimulationManager).
         """
         with self._lock:
             self._reward_acc += float(msg.data)
@@ -295,6 +297,7 @@ class RosInterface(Node):
     def _episode_ready_cb(self, msg: Bool):
         with self._lock:
             self._episode_ready = bool(msg.data)
+
     # ============================================================
     # API esposta all'environment
     # ============================================================
@@ -320,8 +323,7 @@ class RosInterface(Node):
 
     def get_reward(self) -> float:
         """
-        Restituisce la reward accumulata dall'ultimo env.step()
-        e poi la azzera.
+        Restituisce la reward accumulata dall'ultimo env.step() e poi la azzera.
         """
         with self._lock:
             reward = self._reward_acc
@@ -335,17 +337,13 @@ class RosInterface(Node):
 
         terminated:
             True se il SimulationManager ha concluso l'episodio.
-
         truncated:
-            False qui, perché il limite massimo di step conviene gestirlo
-            dentro l'environment.
+            False qui — il limite massimo di step si gestisce dentro l'environment.
         """
         with self._lock:
             terminated = self._episode_done
 
-        truncated = False
-
-        return bool(terminated), bool(truncated)
+        return bool(terminated), False
 
     def send_command(self, target_pose: np.ndarray):
         """
@@ -363,7 +361,6 @@ class RosInterface(Node):
             return
 
         # Limiti di sicurezza sul workspace operativo della racchetta.
-        # Adatta questi numeri se il tuo robot ha un workspace diverso.
         target_pose[0] = np.clip(target_pose[0], -0.2, 1.6)
         target_pose[1] = np.clip(target_pose[1], -0.9, 0.9)
         target_pose[2] = np.clip(target_pose[2], 0.6, 1.6)
@@ -406,7 +403,8 @@ class RosInterface(Node):
 
     def reset_episode(self):
         """
-        Chiama il service reset_episode del SimulationManager.
+        Chiama il service reset_episode del SimulationManager e aspetta
+        che la palla sia posizionata e la sim sia in pausa pronta a partire.
         """
         with self._lock:
             self._reward_acc = 0.0
@@ -415,40 +413,45 @@ class RosInterface(Node):
             self._ball_received = False
 
         self._call_trigger(
-            self._reset_client,
+            self._reset_episode_client,
             'reset_episode',
         )
 
+        # Aspetta che il SimulationManager segnali che l'episodio è pronto
+        # (palla posizionata + sim in pausa).
+        self._wait_episode_ready(timeout=5.0)
+
     def start_episode(self):
         """
-        Chiama il service start_episode e aspetta che il SimulationManager
-        abbia realmente posizionato e lanciato la palla.
+        Chiama il service start_episode (toglie la pausa alla simulazione)
+        e aspetta che la palla inizi a essere pubblicata.
+
+        Presuppone che reset_episode() sia già stato chiamato e completato.
         """
         with self._lock:
             self._reward_acc = 0.0
             self._episode_done = False
-            self._episode_ready = False
             self._ball_received = False
 
         self._call_trigger(
-            self._start_client,
+            self._start_episode_client,
             'start_episode',
         )
 
-        self._wait_episode_ready(timeout=5.0)
         self._wait_ball(timeout=5.0)
 
-        # Evita che la reward accumulata durante il lancio venga data al primo step.
+        # Evita che la reward accumulata durante il primo tick venga
+        # data interamente al primo step dell'env.
         with self._lock:
             self._reward_acc = 0.0
-    
+
     def wait_for_simulation_manager(self, timeout: float = 60.0):
         """
         Attende che i service del SimulationManager siano disponibili.
-        Utile all'avvio dell'agente RL, prima di creare o resettare l'env.
+        Da chiamare prima del primo reset.
         """
-        reset_ok = self._reset_client.wait_for_service(timeout_sec=timeout)
-        start_ok = self._start_client.wait_for_service(timeout_sec=timeout)
+        reset_ok = self._reset_episode_client.wait_for_service(timeout_sec=timeout)
+        start_ok = self._start_episode_client.wait_for_service(timeout_sec=timeout)
 
         if not reset_ok:
             raise RuntimeError(
@@ -461,14 +464,15 @@ class RosInterface(Node):
             )
 
         return True
-    
+
     # ============================================================
     # Helpers privati
     # ============================================================
+
     def _wait_episode_ready(self, timeout: float = 5.0, poll: float = 0.05):
         """
-        Blocca finché il SimulationManager non segnala che la palla è stata
-        posizionata e l'impulso iniziale è stato applicato.
+        Blocca finché il SimulationManager non segnala
+        /simulation_manager/episode_ready = True.
         """
         deadline = time.time() + timeout
 
@@ -481,7 +485,27 @@ class RosInterface(Node):
 
             if time.time() > deadline:
                 raise RuntimeError(
-                    'Timeout: episodio non pronto dopo start_episode'
+                    'Timeout: episodio non pronto dopo reset_episode'
+                )
+
+            time.sleep(poll)
+
+    def _wait_ball(self, timeout: float = 5.0, poll: float = 0.05):
+        """
+        Blocca finché non arriva almeno una posa della palla dopo lo start.
+        """
+        deadline = time.time() + timeout
+
+        while True:
+            with self._lock:
+                ball_received = self._ball_received
+
+            if ball_received:
+                return
+
+            if time.time() > deadline:
+                raise RuntimeError(
+                    'Timeout: nessuna posa palla ricevuta dopo start_episode'
                 )
 
             time.sleep(poll)
@@ -490,8 +514,8 @@ class RosInterface(Node):
         """
         Chiama un service Trigger in modo bloccante.
 
-        Funziona correttamente se RosInterface viene spinnata in un thread
-        separato dal RosManager.
+        Funziona se RosInterface viene spinnata in un thread separato
+        dal RosManager.
         """
         if not client.wait_for_service(timeout_sec=timeout):
             raise RuntimeError(
@@ -524,26 +548,6 @@ class RosInterface(Node):
 
         return result
 
-    def _wait_ball(self, timeout: float = 5.0, poll: float = 0.05):
-        """
-        Blocca finché non arriva almeno una posa della palla.
-        """
-        deadline = time.time() + timeout
-
-        while True:
-            with self._lock:
-                ball_received = self._ball_received
-
-            if ball_received:
-                return
-
-            if time.time() > deadline:
-                raise RuntimeError(
-                    'Timeout: nessuna posa palla ricevuta dopo start_episode'
-                )
-
-            time.sleep(poll)
-
     def _clip_joints(self, q) -> np.ndarray:
         q = np.asarray(q, dtype=np.float64).reshape(self.n_joints)
 
@@ -561,6 +565,7 @@ class RosInterface(Node):
         )
 
         return q.astype(np.float32)
+
 
 def main(args=None):
     rclpy.init(args=args)

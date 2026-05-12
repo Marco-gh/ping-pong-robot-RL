@@ -1,53 +1,101 @@
-from stable_baselines3 import DDPG
-from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.noise import NormalActionNoise
+"""
+main_test_launches.py
 
+Esegue N lanci di prova senza alcun controllo del braccio: si guarda
+solo che il SimulationManager posizioni correttamente la pallina, la
+lanci, e termini l'episodio (palla a terra, colpo sul corpo, ecc.).
+
+Il SimulationManager viene avviato dal launch file (sim.launch.py).
+Questo script crea soltanto il RosManager (che istanzia + spinna
+RosInterface in un thread separato) e usa la sua API per resettare
+e avviare gli episodi.
+"""
+
+import time
 import numpy as np
-import torch
 
-from pp_proj.rl_agent.environment_new import PingPongEnv
 from pp_proj.rl_agent.ros_manager import RosManager
 
 
-def run_training(env):
+def run_test_launches(
+    ros,
+    n_launches: int = 10,
+    episode_timeout: float = 5.0,
+    inter_episode_delay: float = 0.3,
+):
     """
-    Training DDPG per ambiente continuo.
+    Loop di episodi di prova: reset → start → attesa terminazione → reward.
+
+    Parameters
+    ----------
+    ros : RosInterface
+        Il nodo restituito da RosManager.get_node().
+    n_launches : int
+        Numero di lanci da eseguire.
+    episode_timeout : float
+        Tempo massimo (s) di attesa per la terminazione di un singolo episodio.
+    inter_episode_delay : float
+        Pausa fra un episodio e quello successivo, per dare tempo a Gazebo
+        di stabilizzarsi prima del prossimo set_ball_state.
     """
-    print("Inizializzazione modello DDPG...")
+    ros.get_logger().info('Attendo che il SimulationManager sia online...')
+    ros.wait_for_simulation_manager(timeout=30.0)
+    ros.get_logger().info('SimulationManager pronto.')
 
-    n_actions = env.action_space.shape[-1]
+    rewards = []
+    successes = 0
 
-    action_noise = NormalActionNoise(
-        mean=np.zeros(n_actions),
-        sigma=0.1 * np.ones(n_actions),
-    )
+    for i in range(n_launches):
+        ros.get_logger().info(f'=== Lancio {i + 1}/{n_launches} ===')
 
-    model = DDPG(
-        policy="MlpPolicy",
-        env=env,
-        verbose=1,
-        learning_rate=1e-4,
-        buffer_size=50_000,
-        learning_starts=500,
-        batch_size=64,
-        tau=0.005,
-        gamma=0.99,
-        train_freq=(1, "step"),
-        gradient_steps=1,
-        action_noise=action_noise,
-        device="cuda" if torch.cuda.is_available() else "cpu",
-    )
+        try:
+            ros.reset_episode()
+            ros.start_episode()
+        except RuntimeError as exc:
+            ros.get_logger().error(f'Errore avvio episodio: {exc}')
+            time.sleep(inter_episode_delay)
+            continue
 
-    print("Inizio addestramento...")
+        # Attendi che il SimulationManager segnali done (o timeout).
+        deadline = time.time() + episode_timeout
+        terminated = False
 
-    model.learn(
-        total_timesteps=10_000,
-        progress_bar=True,
-    )
+        while time.time() < deadline:
+            terminated, _ = ros.check_episode_done()
+            if terminated:
+                break
+            time.sleep(0.05)
 
-    model.save("ddpg_pingpong_test")
+        reward = ros.get_reward()
+        rewards.append(reward)
 
-    print("Addestramento completato e salvato in ddpg_pingpong_test.zip")
+        if terminated:
+            successes += 1
+            status = 'terminato dal SimulationManager'
+        else:
+            status = f'TIMEOUT dopo {episode_timeout}s'
+
+        state = ros.get_state()
+        ball_pos = state[:3]
+
+        ros.get_logger().info(
+            f'Lancio {i + 1}: reward={reward:+.2f} | {status} | '
+            f'ball_pos finale={np.round(ball_pos, 2).tolist()}'
+        )
+
+        time.sleep(inter_episode_delay)
+
+    # =====================================================================
+    # Riassunto
+    # =====================================================================
+    ros.get_logger().info('========================================')
+    ros.get_logger().info('Riassunto lanci di prova')
+    ros.get_logger().info('========================================')
+    ros.get_logger().info(f'Lanci totali:        {len(rewards)}')
+    ros.get_logger().info(f'Terminati da SM:     {successes}')
+    if rewards:
+        ros.get_logger().info(f'Reward media:        {np.mean(rewards):+.2f}')
+        ros.get_logger().info(f'Reward min / max:    {np.min(rewards):+.2f} / {np.max(rewards):+.2f}')
 
 
 def main():
@@ -55,23 +103,20 @@ def main():
     ros = ros_manager.get_node()
 
     try:
-        env = PingPongEnv(
-            simulator=ros,
-            control_dt=0.05,
-            max_episode_steps=200,
+        run_test_launches(
+            ros,
+            n_launches=10,
+            episode_timeout=5.0,
+            inter_episode_delay=0.3,
         )
-
-        env = Monitor(env)
-
-        # Per training vero, NON usare check_env e random_test.
-        # check_env(env, warn=True)
-        # run_random_test(env, n_episodes=3)
-
-        run_training(env)
-
+    except KeyboardInterrupt:
+        ros.get_logger().info('Interruzione da tastiera.')
+    except Exception as exc:
+        ros.get_logger().error(f'Errore non gestito: {exc}')
+        raise
     finally:
         ros_manager.close()
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

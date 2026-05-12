@@ -28,7 +28,6 @@ setup(
     entry_points={
         'console_scripts': [
             'simulation_manager = pp_proj.ros_nodes.simulation_manager:main',
-            'ros_interface = pp_proj.ros_nodes.ros_interface:main',
         ],
     },
 )
