@@ -6,6 +6,9 @@ gymnasium
 scipy
 tqdm
 rich
+empy==3.3.4
+catkin_pkg
+lark
 
 # To be confirmed dependencies.
 setuptools
