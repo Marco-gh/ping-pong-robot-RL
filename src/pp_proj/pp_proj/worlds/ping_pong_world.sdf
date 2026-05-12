@@ -354,6 +354,15 @@
           </surface>
         </collision>
 
+        <sensor name="ball_contact_sensor" type="contact">
+          <contact>
+            <collision>ball_collision</collision>
+            <topic>/ball/contacts</topic>
+          </contact>
+          <always_on>true</always_on>
+          <update_rate>100</update_rate>
+        </sensor>
+
         <visual name="visual">
           <geometry>
             <sphere>

@@ -55,14 +55,6 @@ def generate_launch_description():
             }.items(),
         ),
 
-        # Node(
-        #     package='pp_proj',
-        #     executable='ros_interface',
-        #     name='ros_interface',
-        #     output='screen',
-        #     # arguments=['--ros-args', '--log-level', 'debug'],
-        # ),
-
         Node(
             package='pp_proj',
             executable='simulation_manager',

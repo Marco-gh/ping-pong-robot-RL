@@ -1,19 +1,14 @@
-"""
-main_test_launches.py
+"""Entrypoint per test brevi e piccoli addestramenti in simulazione."""
 
-Esegue N lanci di prova senza alcun controllo del braccio: si guarda
-solo che il SimulationManager posizioni correttamente la pallina, la
-lanci, e termini l'episodio (palla a terra, colpo sul corpo, ecc.).
-
-Il SimulationManager viene avviato dal launch file (sim.launch.py).
-Questo script crea soltanto il RosManager (che istanzia + spinna
-RosInterface in un thread separato) e usa la sua API per resettare
-e avviare gli episodi.
-"""
-
+import argparse
 import time
-import numpy as np
+from pathlib import Path
 
+import numpy as np
+from stable_baselines3 import DDPG, PPO
+from stable_baselines3.common.noise import NormalActionNoise
+
+from pp_proj.rl_agent.environment import PingPongEnv
 from pp_proj.rl_agent.ros_manager import RosManager
 
 
@@ -98,17 +93,147 @@ def run_test_launches(
         ros.get_logger().info(f'Reward min / max:    {np.min(rewards):+.2f} / {np.max(rewards):+.2f}')
 
 
+def train_small_agent(
+    ros,
+    algo: str = 'ddpg',
+    timesteps: int = 2000,
+    control_dt: float = 0.05,
+    max_episode_steps: int = 50,
+    model_path: str = './models/ddpg_pingpong_small',
+    tensorboard_log: str = './pingpong_tensorboard/',
+):
+    """Avvia un training breve con PPO o DDPG sull'ambiente Gymnasium."""
+    ros.get_logger().info('Attendo che il SimulationManager sia online...')
+    ros.wait_for_simulation_manager(timeout=30.0)
+    ros.get_logger().info('SimulationManager pronto.')
+
+    env = PingPongEnv(
+        simulator=ros,
+        control_dt=control_dt,
+        max_episode_steps=max_episode_steps,
+    )
+
+    algo = algo.lower().strip()
+    if algo == 'ppo':
+        model = PPO(
+            'MlpPolicy',
+            env,
+            verbose=1,
+            n_steps=64,
+            batch_size=64,
+            learning_rate=3e-4,
+            tensorboard_log=tensorboard_log,
+        )
+    elif algo == 'ddpg':
+        n_actions = env.action_space.shape[-1]
+        action_noise = NormalActionNoise(
+            mean=np.zeros(n_actions),
+            sigma=0.1 * np.ones(n_actions),
+        )
+
+        model = DDPG(
+            'MlpPolicy',
+            env,
+            action_noise=action_noise,
+            verbose=1,
+            buffer_size=200000,
+            batch_size=100,
+            learning_rate=1e-3,
+            tensorboard_log=tensorboard_log,
+        )
+    else:
+        raise ValueError(f'Algoritmo non supportato: {algo}')
+
+    ros.get_logger().info(
+        f'Avvio training breve: timesteps={timesteps}, '
+        f'control_dt={control_dt}, max_episode_steps={max_episode_steps}'
+    )
+    model.learn(total_timesteps=timesteps, log_interval=1)
+
+    save_path = Path(model_path)
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    model.save(str(save_path))
+
+    ros.get_logger().info(f'Modello salvato in {save_path}.zip')
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        '--mode',
+        choices=('train', 'test'),
+        default='train',
+        help='Scegli se avviare un piccolo training o i lanci di test.',
+    )
+    parser.add_argument(
+        '--algo',
+        choices=('ddpg', 'ppo'),
+        default='ddpg',
+        help='Algoritmo da usare in modalita train.',
+    )
+    parser.add_argument(
+        '--timesteps',
+        type=int,
+        default=50000,
+        help='Numero di step totali per il training breve.',
+    )
+    parser.add_argument(
+        '--control-dt',
+        type=float,
+        default=0.05,
+        help='Tempo di controllo tra due azioni successive.',
+    )
+    parser.add_argument(
+        '--max-episode-steps',
+        type=int,
+        default=5000,
+        help='Numero massimo di step per episodio durante il training.',
+    )
+    parser.add_argument(
+        '--model-path',
+        default='./models/ddpg_pingpong_small',
+        help='Percorso base dove salvare il modello addestrato.',
+    )
+    parser.add_argument(
+        '--n-launches',
+        type=int,
+        default=10,
+        help='Numero di lanci da eseguire in modalita test.',
+    )
+    parser.add_argument(
+        '--episode-timeout',
+        type=float,
+        default=5.0,
+        help='Timeout per singolo episodio in modalita test.',
+    )
+    parser.add_argument(
+        '--inter-episode-delay',
+        type=float,
+        default=0.3,
+        help='Pausa fra due episodi in modalita test.',
+    )
+    args = parser.parse_args()
+
     ros_manager = RosManager()
     ros = ros_manager.get_node()
 
     try:
-        run_test_launches(
-            ros,
-            n_launches=10,
-            episode_timeout=5.0,
-            inter_episode_delay=0.3,
-        )
+        if args.mode == 'train':
+            train_small_agent(
+                ros,
+                algo=args.algo,
+                timesteps=args.timesteps,
+                control_dt=args.control_dt,
+                max_episode_steps=args.max_episode_steps,
+                model_path=args.model_path,
+            )
+        else:
+            run_test_launches(
+                ros,
+                n_launches=args.n_launches,
+                episode_timeout=args.episode_timeout,
+                inter_episode_delay=args.inter_episode_delay,
+            )
     except KeyboardInterrupt:
         ros.get_logger().info('Interruzione da tastiera.')
     except Exception as exc:

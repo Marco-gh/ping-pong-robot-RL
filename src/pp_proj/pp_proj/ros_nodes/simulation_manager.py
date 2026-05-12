@@ -19,18 +19,13 @@ from pp_proj.launch.config import (
     TABLETOP_HEIGHT,
     BALL_RADIUS,
     NET_HEIGHT,
+    MIN_BALL_X,
+    MAX_BALL_X,
+    MIN_BALL_Y,
+    MAX_BALL_Y,
+    MIN_BALL_Z,
+    MAX_BALL_Z
 )
-
-# ============================================================
-# Limiti campo in coordinate Gazebo.
-# Sono volutamente più larghi del tavolo.
-# ============================================================
-FIELD_X_MIN = -3.0
-FIELD_X_MAX = 3.0
-FIELD_Y_MIN = -1.5
-FIELD_Y_MAX = 1.5
-FIELD_Z_MAX = 4.0
-
 
 class SimulationManager(Node):
 
@@ -405,19 +400,23 @@ class SimulationManager(Node):
     def handle_ball_contacts(self, msg: Contacts):
         if self.phase != 'active' or self.episode_done:
             return
-
+        
         for contact in msg.contacts:
             c1 = contact.collision1.name
             c2 = contact.collision2.name
             pair = f'{c1} {c2}'
 
-            self.get_logger().debug(f'Contatto: {pair}')
-
-            if 'floor' in pair or 'ground' in pair:
-                self._terminate_episode(
-                    'Palla a terra.',
-                    terminal_reward=-25.0,
-                )
+            if 'floor' in pair or 'torso' in pair:
+                if self.has_bounced or self.racket_hit:
+                    self._terminate_episode(
+                        'Punto avversario: pallina a terra dopo rimbalzo o colpo.',
+                        terminal_reward=-25.0,
+                    )
+                else:
+                    self._terminate_episode(
+                        'Lancio sbagliato, pallina a terra.',
+                        terminal_reward=0,
+                    )
                 return
 
             if 'table_top_own_collision' in pair and not self.has_bounced:
@@ -426,8 +425,7 @@ class SimulationManager(Node):
                 self.get_logger().info('Primo rimbalzo valido nel campo robot.')
                 return
 
-            is_racket = 'racket_collision' in pair or 'handle_collision' in pair
-            if is_racket:
+            if 'racket_collision' in pair or 'handle_collision' in pair:
                 if not self.has_bounced:
                     self._terminate_episode(
                         'Fallo: colpo prima del rimbalzo.',
@@ -516,16 +514,18 @@ class SimulationManager(Node):
     def _ball_out_of_bounds(self, pos: np.ndarray):
         x, y, z = pos
 
-        if x < FIELD_X_MIN:
-            return True, f'x={x:.2f} < {FIELD_X_MIN}'
-        if x > FIELD_X_MAX:
-            return True, f'x={x:.2f} > {FIELD_X_MAX}'
-        if y < FIELD_Y_MIN:
-            return True, f'y={y:.2f} < {FIELD_Y_MIN}'
-        if y > FIELD_Y_MAX:
-            return True, f'y={y:.2f} > {FIELD_Y_MAX}'
-        if z > FIELD_Z_MAX:
-            return True, f'z={z:.2f} > {FIELD_Z_MAX}'
+        if x < MIN_BALL_X:
+            return True, f'x={x:.2f} < {MIN_BALL_X}'
+        if x > MAX_BALL_X:
+            return True, f'x={x:.2f} > {MAX_BALL_X}'
+        if y < MIN_BALL_Y:
+            return True, f'y={y:.2f} < {MIN_BALL_Y}'
+        if y > MAX_BALL_Y:
+            return True, f'y={y:.2f} > {MAX_BALL_Y}'
+        if z < MIN_BALL_Z:
+            return True, f'z={z:.2f} < {MIN_BALL_Z}'
+        if z > MAX_BALL_Z:
+            return True, f'z={z:.2f} > {MAX_BALL_Z}'
 
         return False, ''
 
@@ -680,13 +680,6 @@ class SimulationManager(Node):
         if is_oob:
             self._terminate_episode(
                 f'Pallina fuori dai limiti ({oob_reason}).',
-                terminal_reward=-25.0,
-            )
-            return -25.0
-
-        if ball_pos[2] < TABLETOP_HEIGHT - 0.05:
-            self._terminate_episode(
-                f'Pallina caduta sotto il tavolo (z={ball_pos[2]:.2f}).',
                 terminal_reward=-25.0,
             )
             return -25.0
