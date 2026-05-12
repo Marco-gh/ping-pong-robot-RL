@@ -18,6 +18,7 @@ This project has been developed and tested with:
 You'll also need additional packages that can be installed via apt (sudo apt install “package name”):
 - ros-jazzy-ros-gz-bridge
 - ros-jazzy-ros-gz
+- Python builds for ROS interface generation need Empy, so install `empy` in the active virtual environment rather than the unrelated `em` package.
 ## Getting Started
 These commands [build the ROS 2 workspace](https://docs.ros.org/en/jazzy/Tutorials/Beginner-Client-Libraries/Colcon-Tutorial.html), configure the shell environment, and start the simulation through a [Python launch](https://docs.ros.org/en/jazzy/Tutorials/Intermediate/Launch/Creating-Launch-Files.html) file:
 ```bash
