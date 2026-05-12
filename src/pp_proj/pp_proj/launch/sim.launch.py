@@ -49,8 +49,8 @@ def generate_launch_description():
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(gz_launch_path),
             launch_arguments={
-                # 'gz_args': ['-r -s ', world_path],
-                'gz_args': ['-r ', world_path],
+                'gz_args': ['-r -s ', world_path],
+                # 'gz_args': ['-r ', world_path],
                 'on_exit_shutdown': 'True',
             }.items(),
         ),

@@ -174,7 +174,7 @@ def main():
     parser.add_argument(
         '--timesteps',
         type=int,
-        default=50000,
+        default=1000,
         help='Numero di step totali per il training breve.',
     )
     parser.add_argument(
@@ -186,7 +186,7 @@ def main():
     parser.add_argument(
         '--max-episode-steps',
         type=int,
-        default=5000,
+        default=100,
         help='Numero massimo di step per episodio durante il training.',
     )
     parser.add_argument(

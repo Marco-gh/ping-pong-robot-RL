@@ -406,7 +406,7 @@ class SimulationManager(Node):
             c2 = contact.collision2.name
             pair = f'{c1} {c2}'
 
-            if 'floor' in pair or 'torso' in pair:
+            if 'ground' in pair or 'torso' in pair:
                 if self.has_bounced or self.racket_hit:
                     self._terminate_episode(
                         'Punto avversario: pallina a terra dopo rimbalzo o colpo.',
