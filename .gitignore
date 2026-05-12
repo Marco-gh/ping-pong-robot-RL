@@ -53,3 +53,6 @@ qtcreator-*
 
 # Catkin custom files
 CATKIN_IGNORE
+
+# Tensorboeard Log
+pingpong_tensorboard
