@@ -49,7 +49,7 @@ cd ~/ping-pong-robot-RL || {
 
 source /opt/ros/jazzy/setup.bash
 
-colcon build --packages-select pp_proj --symlink-install
+colcon build --symlink-install
 
 echo ""
 echo "=========================================="

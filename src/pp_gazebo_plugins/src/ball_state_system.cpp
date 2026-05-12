@@ -231,7 +231,7 @@ public:
         if (this->velocityStepsRemaining <= 0)
           this->resetPhase = ResetPhase::CLEAR_WRENCH;
       }
-servizio ROS2
+
       gzmsg << "[BallStateSystem] APPLY_VELOCITY impulse. "
             << "v_desired=[" << vWorld.X()  << ", " << vWorld.Y()  << ", " << vWorld.Z()  << "], "
             << "v_curr=["   << v_curr.X()  << ", " << v_curr.Y()  << ", " << v_curr.Z()  << "], "
