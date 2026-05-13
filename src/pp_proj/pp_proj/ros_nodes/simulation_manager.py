@@ -58,7 +58,7 @@ class SimulationManager(Node):
 
         # Se la prima posa dopo lo start è troppo lontana da p0, viene ignorata.
         # Questo evita terminazioni assurde dovute a pose vecchie/bufferizzate.
-        self.starting_pose_tolerance = 0.05
+        self.starting_pose_tolerance = 0.30
         self.ignored_starting_poses = 0
 
         # Reward
@@ -71,6 +71,11 @@ class SimulationManager(Node):
 
         # Protezione contro doppie terminazioni concorrenti
         self._terminate_lock = threading.Lock()
+
+        # Soglia temporale per filtrare pose stantie dopo il reset.
+        # Ogni pose con sim-time <= questo valore viene scartata silenziosamente
+        # durante la fase 'starting' (è un messaggio della traiettoria precedente).
+        self._reset_ball_time_threshold: float = 0.0
 
         # ============================================================
         # Stato racchetta
@@ -211,6 +216,12 @@ class SimulationManager(Node):
         self.get_logger().info('handle_reset_episode: reset in corso.')
 
         self.phase = 'resetting'
+        # Salva l'ultimo sim-time ricevuto prima del reset.
+        # Qualunque posa con timestamp <= a questo è stantia (episodio precedente)
+        # e verrà scartata silenziosamente nella fase 'starting'.
+        self._reset_ball_time_threshold = (
+            self._prev_ball_time if self._prev_ball_time is not None else 0.0
+        )
         self._reset_episode_flags()
 
         await self._pause_sim_async()
@@ -303,29 +314,27 @@ class SimulationManager(Node):
             if self.phase in ('starting', 'active'):
                 self._terminate_episode(
                     'ball_pos non finita nella callback pose.',
-                    terminal_reward=-25.0,
+                    terminal_reward=-10.0,
                 )
             return
 
         now = self._stamp_to_sec(msg.header.stamp)
 
-        # ------------------------------------------------------------
-        # Fase starting:
-        # accetto solo la prima posa vicina alla p0 del reset corrente.
-        # ------------------------------------------------------------
+        # ── Fase starting ──────────────────────────────────────────────────────
         if self.phase == 'starting':
             if self.expected_p0 is None:
                 return
 
-            dist_from_p0 = np.linalg.norm(pos - self.expected_p0)
+            # Filtro temporale: zombie pre-reset, scartati silenziosamente
+            if now <= self._reset_ball_time_threshold:
+                return
 
+            dist_from_p0 = np.linalg.norm(pos - self.expected_p0)
             if not np.isfinite(dist_from_p0):
                 return
 
             if dist_from_p0 > self.starting_pose_tolerance:
                 self.ignored_starting_poses += 1
-
-                # Log limitato per non riempire il terminale.
                 if self.ignored_starting_poses <= 5:
                     self.get_logger().warn(
                         f'Pose ignorata durante starting: '
@@ -333,10 +342,6 @@ class SimulationManager(Node):
                         f'attesa vicino a p0={np.round(self.expected_p0, 2).tolist()}, '
                         f'dist={dist_from_p0:.2f}'
                     )
-
-                # La pallina non tornerà mai vicino a p0 (velocità residua dal
-                # episodio precedente o bug del plugin SetBallState). Termina
-                # l'episodio così l'env può fare un reset pulito.
                 if self.ignored_starting_poses >= 30:
                     self.get_logger().error(
                         f'Pallina non arriva vicino a p0 dopo {self.ignored_starting_poses} '
@@ -347,37 +352,33 @@ class SimulationManager(Node):
                         'Fallimento starting: pallina non raggiunge p0.',
                         terminal_reward=0.0,
                     )
-
                 return
 
+            # Posa valida → attivazione atomica con lock
+            with self._terminate_lock:
+                if self.phase != 'starting':
+                    return  # altro thread già attivato, ignora
+                self.phase = 'active'
+                self.episode_active = True
+                self.episode_done = False
+                self.current_ball_pos = pos
+                self.current_ball_vel = np.zeros(3, dtype=np.float64)
+                self._prev_ball_pos = pos
+                self._prev_ball_time = now
+
+            # Log DOPO il lock: stampato una sola volta
             self.get_logger().info(
                 f'Prima pose valida nuovo episodio: '
                 f'pos={np.round(pos, 2).tolist()}, '
                 f'dist_da_p0={dist_from_p0:.3f}'
             )
-
-            self.phase = 'active'
-            self.episode_active = True
-            self.episode_done = False
-
-            # Questa è la prima posa valida: non calcolare velocità usando
-            # pose precedenti. Si riparte da qui.
-            self.current_ball_pos = pos
-            self.current_ball_vel = np.zeros(3, dtype=np.float64)
-            self._prev_ball_pos = pos
-            self._prev_ball_time = now
             return
 
-        # ------------------------------------------------------------
-        # Fuori dalla fase active, ignoro le pose della pallina.
-        # Questo evita dati vecchi in idle/resetting/done.
-        # ------------------------------------------------------------
+        # ── Fasi idle / resetting / done: ignora ──────────────────────────────
         if self.phase != 'active':
             return
 
-        # ------------------------------------------------------------
-        # Fase active: aggiorno posizione e velocità.
-        # ------------------------------------------------------------
+        # ── Fase active: aggiorna posizione e velocità ────────────────────────
         if self._prev_ball_pos is not None and self._prev_ball_time is not None:
             dt = now - self._prev_ball_time
             if dt > 1e-6:

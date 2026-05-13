@@ -10,7 +10,7 @@ from stable_baselines3.common.noise import NormalActionNoise
 
 from pp_proj.rl_agent.environment import PingPongEnv
 from pp_proj.rl_agent.ros_manager import RosManager
-
+from pp_proj.rl_agent.training_callback import TrainingProgressCallback
 
 def run_test_launches(
     ros,
@@ -106,6 +106,8 @@ def train_small_agent(
     model_path: str = './models/ddpg_pingpong_small',
     tensorboard_log: str = './pingpong_tensorboard/',
 ):
+    callback = TrainingProgressCallback(total_timesteps=timesteps)
+
     """Avvia un training breve con PPO o DDPG sull'ambiente Gymnasium."""
     ros.get_logger().info('Attendo che il SimulationManager sia online...')
     ros.wait_for_simulation_manager(timeout=30.0)
@@ -153,7 +155,7 @@ def train_small_agent(
         f'Avvio training breve: timesteps={timesteps}, '
         f'control_dt={control_dt}, max_episode_steps={max_episode_steps}'
     )
-    model.learn(total_timesteps=timesteps, log_interval=1)
+    model.learn(total_timesteps=timesteps, log_interval=999999, callback=callback)
 
     save_path = Path(model_path)
     save_path.parent.mkdir(parents=True, exist_ok=True)
