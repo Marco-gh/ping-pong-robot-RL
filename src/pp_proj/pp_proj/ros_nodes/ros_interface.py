@@ -15,6 +15,7 @@ from geometry_msgs.msg import PoseStamped
 from std_srvs.srv import Trigger
 from sensor_msgs.msg import JointState
 from ros_gz_interfaces.srv import ControlWorld
+from pp_proj_interfaces.srv import GetReward
 
 from scipy.spatial.transform import Rotation
 
@@ -84,12 +85,6 @@ class RosInterface(Node):
         self._racket_rpy = np.zeros(3, dtype=np.float32)
         self._joint_pos = np.zeros(self.n_joints, dtype=np.float32)
 
-        # Reward accumulata tra due env.step()
-        self._reward_acc = 0.0
-
-        # Terminazione episodio ricevuta dal SimulationManager
-        self._episode_done = False
-
         # Flag per aspettare la prima posa palla dopo start_episode()
         self._ball_received = False
 
@@ -123,20 +118,6 @@ class RosInterface(Node):
         )
 
         self.create_subscription(
-            Float64,
-            '/simulation_manager/reward',
-            self._reward_cb,
-            10,
-        )
-
-        self.create_subscription(
-            Bool,
-            '/simulation_manager/episode_done',
-            self._episode_done_cb,
-            10,
-        )
-
-        self.create_subscription(
             Bool,
             '/simulation_manager/episode_ready',
             self._episode_ready_cb,
@@ -155,6 +136,11 @@ class RosInterface(Node):
         self._start_episode_client = self.create_client(
             Trigger,
             '/simulation_manager/start_episode',
+        )
+
+        self._get_reward_client = self.create_client(
+            GetReward,
+            '/simulation_manager/get_reward',
         )
 
         self.control_world_client = self.create_client(ControlWorld, '/world/ping_pong_world/control')
@@ -282,21 +268,6 @@ class RosInterface(Node):
         with self._lock:
             self._joint_pos = q.astype(np.float32)
 
-    def _reward_cb(self, msg: Float64):
-        """
-        Accumula la reward pubblicata dal SimulationManager.
-        In questo modo l'env.step() non perde reward one-shot (bounce, hit,
-        success bonus). Nota: la dense reward viene anch'essa accumulata, quindi
-        i pesi nella reward shaping vanno scelti tenendo conto del rate di
-        pubblicazione (50 Hz lato SimulationManager).
-        """
-        with self._lock:
-            self._reward_acc += float(msg.data)
-
-    def _episode_done_cb(self, msg: Bool):
-        with self._lock:
-            self._episode_done = bool(msg.data)
-
     def _episode_ready_cb(self, msg: Bool):
         with self._lock:
             self._episode_ready = bool(msg.data)
@@ -324,29 +295,25 @@ class RosInterface(Node):
 
         return state
 
-    def get_reward(self) -> float:
+    def get_reward_and_done(self) -> tuple[float, bool]:
         """
-        Restituisce la reward accumulata dall'ultimo env.step() e poi la azzera.
+        Chiama il service get_reward del SimulationManager e restituisce
+        (reward, episode_done) calcolati sul momento, sincronizzati con lo
+        step della simulazione appena eseguito.
         """
-        with self._lock:
-            reward = self._reward_acc
-            self._reward_acc = 0.0
+        future = self._get_reward_client.call_async(GetReward.Request())
 
-        return float(reward)
+        deadline = time.time() + 5.0
+        while not future.done():
+            if time.time() > deadline:
+                raise RuntimeError('Service get_reward: timeout dopo 5s')
+            time.sleep(0.001)
 
-    def check_episode_done(self):
-        """
-        Restituisce (terminated, truncated) secondo convenzione Gymnasium.
+        result = future.result()
+        if result is None:
+            raise RuntimeError('Service get_reward: nessuna risposta')
 
-        terminated:
-            True se il SimulationManager ha concluso l'episodio.
-        truncated:
-            False qui — il limite massimo di step si gestisce dentro l'environment.
-        """
-        with self._lock:
-            terminated = self._episode_done
-
-        return bool(terminated), False
+        return float(result.reward), bool(result.episode_done)
 
     def send_command(self, target_pose: np.ndarray):
         """
@@ -410,8 +377,6 @@ class RosInterface(Node):
         che la palla sia posizionata e la sim sia in pausa pronta a partire.
         """
         with self._lock:
-            self._reward_acc = 0.0
-            self._episode_done = False
             self._episode_ready = False
             self._ball_received = False
 
@@ -432,8 +397,6 @@ class RosInterface(Node):
         Presuppone che reset_episode() sia già stato chiamato e completato.
         """
         with self._lock:
-            self._reward_acc = 0.0
-            self._episode_done = False
             self._ball_received = False
 
         self._call_trigger(
@@ -449,18 +412,17 @@ class RosInterface(Node):
         Attende che i service del SimulationManager siano disponibili.
         Da chiamare prima del primo reset.
         """
-        reset_ok = self._reset_episode_client.wait_for_service(timeout_sec=timeout)
-        start_ok = self._start_episode_client.wait_for_service(timeout_sec=timeout)
+        services = [
+            (self._reset_episode_client, 'reset_episode'),
+            (self._start_episode_client, 'start_episode'),
+            (self._get_reward_client, 'get_reward'),
+        ]
 
-        if not reset_ok:
-            raise RuntimeError(
-                f'Service reset_episode non disponibile dopo {timeout}s'
-            )
-
-        if not start_ok:
-            raise RuntimeError(
-                f'Service start_episode non disponibile dopo {timeout}s'
-            )
+        for client, name in services:
+            if not client.wait_for_service(timeout_sec=timeout):
+                raise RuntimeError(
+                    f'Service {name} non disponibile dopo {timeout}s'
+                )
 
         return True
 

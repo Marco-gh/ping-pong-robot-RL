@@ -3,16 +3,16 @@ import threading
 import numpy as np
 
 import rclpy
-from rclpy.node import Node
+from rclpy.node import Node, get_logger
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 
-from std_msgs.msg import Float64, Bool
+from std_msgs.msg import Bool
 from geometry_msgs.msg import Pose, Twist, PoseStamped
 from ros_gz_interfaces.msg import Contacts
 from ros_gz_interfaces.srv import ControlWorld
-from pp_proj_interfaces.srv import SetBallState
+from pp_proj_interfaces.srv import SetBallState, GetReward
 from std_srvs.srv import Trigger
 
 from pp_proj.launch.config import (
@@ -26,6 +26,22 @@ from pp_proj.launch.config import (
     MIN_BALL_Z,
     MAX_BALL_Z
 )
+
+RACKET_HIT_REWARD = 25.0
+POINT_SCORED_REWARD = 100.0
+POINT_LOST_REWARD = -10.0
+FAULT_REWARD = -10.0
+
+# Dense reward — scalati rispetto alle reward terminali.
+# Con max_episode_steps=100 e dist media ~1m:
+#   DIST_PENALTY_SCALE=0.1  → -10 totale  (≈ POINT_LOST_REWARD)
+#   APPROACH_REWARD_SCALE   →  +5 totale max
+#   POST_HIT_VX_SCALE       →  +5 per step max (~10 step post-hit → +50)
+#   POST_HIT_Z_REWARD       →  +1 per step    (~10 step post-hit → +10)
+DIST_PENALTY_SCALE = 0.1
+APPROACH_REWARD_SCALE = 0.05
+POST_HIT_VX_SCALE = 5.0
+POST_HIT_Z_REWARD = 1.0
 
 class SimulationManager(Node):
 
@@ -62,12 +78,8 @@ class SimulationManager(Node):
         self.ignored_starting_poses = 0
 
         # Reward
-        self.last_reward = 0.0
         self.terminal_reward = 0.0
-
-        self.bounce_bonus_pending = False
         self.hit_bonus_pending = False
-        self.success_bonus_pending = False
 
         # Protezione contro doppie terminazioni concorrenti
         self._terminate_lock = threading.Lock()
@@ -132,31 +144,20 @@ class SimulationManager(Node):
             callback_group=self._cb_group,
         )
 
+        self.get_reward_srv = self.create_service(
+            GetReward,
+            '/simulation_manager/get_reward',
+            self.handle_get_reward,
+            callback_group=self._cb_group,
+        )
+
         # ============================================================
         # Publishers verso RosInterface
         # ============================================================
-        self.reward_pub = self.create_publisher(
-            Float64,
-            '/simulation_manager/reward',
-            10,
-        )
-
-        self.episode_done_pub = self.create_publisher(
-            Bool,
-            '/simulation_manager/episode_done',
-            10,
-        )
-
         self.episode_ready_pub = self.create_publisher(
             Bool,
             '/simulation_manager/episode_ready',
             10,
-        )
-
-        self.reward_pub_timer = self.create_timer(
-            0.02,
-            self._reward_cb,
-            callback_group=self._cb_group,
         )
 
         # ============================================================
@@ -314,7 +315,7 @@ class SimulationManager(Node):
             if self.phase in ('starting', 'active'):
                 self._terminate_episode(
                     'ball_pos non finita nella callback pose.',
-                    terminal_reward=-10.0,
+                    terminal_reward=0,
                 )
             return
 
@@ -427,7 +428,7 @@ class SimulationManager(Node):
                 if self.has_bounced or self.racket_hit:
                     self._terminate_episode(
                         'Punto avversario: pallina a terra dopo rimbalzo o colpo.',
-                        terminal_reward=-25.0,
+                        terminal_reward=POINT_LOST_REWARD,
                     )
                 else:
                     self._terminate_episode(
@@ -438,7 +439,6 @@ class SimulationManager(Node):
 
             if 'table_top_own_collision' in pair and not self.has_bounced:
                 self.has_bounced = True
-                self.bounce_bonus_pending = True
                 self.get_logger().info('Primo rimbalzo valido nel campo robot.')
                 return
 
@@ -446,7 +446,7 @@ class SimulationManager(Node):
                 if not self.has_bounced:
                     self._terminate_episode(
                         'Fallo: colpo prima del rimbalzo.',
-                        terminal_reward=-25.0,
+                        terminal_reward=FAULT_REWARD,
                     )
                     return
 
@@ -463,15 +463,14 @@ class SimulationManager(Node):
             )):
                 self._terminate_episode(
                     'Fallo: palla sul corpo del robot.',
-                    terminal_reward=-25.0,
+                    terminal_reward=FAULT_REWARD,
                 )
                 return
 
             if 'table_top_opponent_collision' in pair and self.racket_hit:
-                self.success_bonus_pending = True
                 self._terminate_episode(
                     'Punto valido nel campo avversario.',
-                    terminal_reward=25.0,
+                    terminal_reward=POINT_SCORED_REWARD,
                 )
                 return
 
@@ -489,9 +488,7 @@ class SimulationManager(Node):
         self.has_bounced = False
         self.racket_hit = False
 
-        self.bounce_bonus_pending = False
         self.hit_bonus_pending = False
-        self.success_bonus_pending = False
 
         self.current_ball_pos = None
         self.current_ball_vel = np.zeros(3, dtype=np.float64)
@@ -518,14 +515,12 @@ class SimulationManager(Node):
             self.phase = 'done'
 
             self.terminal_reward = float(terminal_reward)
-            self.last_reward = float(terminal_reward)
 
         self.get_logger().info(
             f'Episodio terminato: {reason} | '
             f'terminal_reward={self.terminal_reward:+.2f}'
         )
 
-        self._publish_reward_and_done()
         self._pause_sim_nowait()
 
     def _ball_out_of_bounds(self, pos: np.ndarray):
@@ -631,22 +626,10 @@ class SimulationManager(Node):
     # Reward
     # ================================================================
 
-    def _reward_cb(self):
-        if self.episode_done:
-            self.last_reward = self.terminal_reward
-        else:
-            self.last_reward = self.get_reward()
-
-        self._publish_reward_and_done()
-
-    def _publish_reward_and_done(self):
-        reward_msg = Float64()
-        reward_msg.data = float(self.last_reward)
-        self.reward_pub.publish(reward_msg)
-
-        done_msg = Bool()
-        done_msg.data = bool(self.episode_done)
-        self.episode_done_pub.publish(done_msg)
+    def handle_get_reward(self, _request, response):
+        response.reward = self.get_reward()
+        response.episode_done = bool(self.episode_done)
+        return response
 
     def get_reward(self) -> float:
         if self.episode_done:
@@ -668,53 +651,56 @@ class SimulationManager(Node):
         if not np.all(np.isfinite(ball_pos)):
             self._terminate_episode(
                 'ball_pos non finita.',
-                terminal_reward=-25.0,
+                terminal_reward=0.0,
             )
-            return -25.0
+            return 0.0
 
         if not np.all(np.isfinite(ball_vel)):
+            self.get_logger().warn('ball_vel non finita.')
             ball_vel = np.zeros(3, dtype=np.float64)
 
         # ------------------------------------------------------------
         # Bonus eventi non terminali
         # ------------------------------------------------------------
-        if self.bounce_bonus_pending:
-            reward += 3.0
-            self.bounce_bonus_pending = False
 
         if self.hit_bonus_pending:
-            reward += 10.0
+            reward += RACKET_HIT_REWARD
             self.hit_bonus_pending = False
-
-        if self.success_bonus_pending:
-            reward += 25.0
-            self.success_bonus_pending = False
 
         # ------------------------------------------------------------
         # Terminazioni geometriche
         # ------------------------------------------------------------
         is_oob, oob_reason = self._ball_out_of_bounds(ball_pos)
         if is_oob:
-            self._terminate_episode(
-                f'Pallina fuori dai limiti ({oob_reason}).',
-                terminal_reward=-25.0,
-            )
-            return -25.0
+            if self.racket_hit:
+                self._terminate_episode(
+                    f'Punto avversario: pallina fuori dai limiti dopo il colpo ({oob_reason}).',
+                    terminal_reward=POINT_LOST_REWARD,
+                )
+                return POINT_LOST_REWARD
+            else:
+                self._terminate_episode(
+                    f'Pallina fuori dai limiti ({oob_reason}).',
+                    terminal_reward=0.0,
+                )
+                return 0.0
 
         # ------------------------------------------------------------
         # Reward denso semplice
         # ------------------------------------------------------------
         if racket_pos is None or not np.all(np.isfinite(racket_pos)):
+            self.get_logger().warn('Racket_pos non disponibile o non finita.')
             return float(reward)
 
         if not np.all(np.isfinite(racket_vel)):
+            self.get_logger().warn('Racket_vel non finita.')
             racket_vel = np.zeros(3, dtype=np.float64)
 
         if not self.racket_hit:
             dist = np.linalg.norm(racket_pos - ball_pos)
 
             if np.isfinite(dist):
-                reward += 2.0 * np.exp(-dist / 0.35)
+                reward -= DIST_PENALTY_SCALE * dist
 
             direction = ball_pos - racket_pos
             d_norm = np.linalg.norm(direction)
@@ -723,19 +709,19 @@ class SimulationManager(Node):
                 approach = np.dot(racket_vel, direction / d_norm)
 
                 if np.isfinite(approach):
-                    reward += 0.5 * np.clip(approach, -1.0, 1.0)
+                    reward += APPROACH_REWARD_SCALE * np.clip(approach, -1.0, 1.0)
 
         else:
             # Dopo il colpo, premia una pallina che va verso il campo avversario.
             vx_toward_opponent = -ball_vel[0]
 
             if np.isfinite(vx_toward_opponent):
-                reward += 5.0 * np.clip(vx_toward_opponent / 5.0, 0.0, 1.0)
+                reward += POST_HIT_VX_SCALE * np.clip(vx_toward_opponent / 5.0, 0.0, 1.0)
 
             min_safe_z = TABLETOP_HEIGHT + NET_HEIGHT + BALL_RADIUS
 
             if ball_pos[2] > min_safe_z:
-                reward += 1.0
+                reward += POST_HIT_Z_REWARD
 
         return float(reward)
 

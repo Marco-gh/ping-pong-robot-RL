@@ -54,8 +54,7 @@ class PingPongEnv(gym.Env):
 
         self._state = self.sim.get_state()
 
-        reward = self.sim.get_reward()
-        terminated, _ = self.sim.check_episode_done()
+        reward, terminated = self.sim.get_reward_and_done()
 
         truncated = self.step_count >= self.max_episode_steps
 

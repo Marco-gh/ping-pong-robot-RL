@@ -56,16 +56,15 @@ def run_test_launches(
         # We replace wall-time deadline with simulation steps limit
         max_steps = int(episode_timeout / 0.05)
         steps = 0
+        reward = 0.0
         terminated = False
 
         while steps < max_steps:
-            terminated, _ = ros.check_episode_done()
+            ros.step_simulation(0.05)
+            reward, terminated = ros.get_reward_and_done()
+            steps += 1
             if terminated:
                 break
-            ros.step_simulation(0.05)
-            steps += 1
-
-        reward = ros.get_reward()
         rewards.append(reward)
 
         if terminated:
