@@ -14,6 +14,7 @@ from std_msgs.msg import Float64, Bool
 from geometry_msgs.msg import PoseStamped
 from std_srvs.srv import Trigger
 from sensor_msgs.msg import JointState
+from ros_gz_interfaces.srv import ControlWorld
 
 from scipy.spatial.transform import Rotation
 
@@ -155,6 +156,8 @@ class RosInterface(Node):
             Trigger,
             '/simulation_manager/start_episode',
         )
+
+        self.control_world_client = self.create_client(ControlWorld, '/world/ping_pong_world/control')
 
         self.get_logger().info('RosInterface inizializzata.')
 
@@ -438,12 +441,8 @@ class RosInterface(Node):
             'start_episode',
         )
 
-        self._wait_ball(timeout=5.0)
-
-        # Evita che la reward accumulata durante il primo tick venga
-        # data interamente al primo step dell'env.
-        with self._lock:
-            self._reward_acc = 0.0
+        # Non aspettiamo la posa della pallina qui: la sim è in pausa e avanza
+        # solo tramite step_simulation(). La prima posa arriverà al prossimo step.
 
     def wait_for_simulation_manager(self, timeout: float = 60.0):
         """
@@ -545,8 +544,21 @@ class RosInterface(Node):
             raise RuntimeError(
                 f'Service {name} fallito: {result.message}'
             )
-
+        
         return result
+
+    def step_simulation(self, dt: float):
+        # Gazebo step size is 0.001
+        steps = max(1, int(dt / 0.001))
+        req = ControlWorld.Request()
+        req.world_control.multi_step = steps
+        
+        # Gym runs in main thread, ROS spins in daemon thread.
+        future = self.control_world_client.call_async(req)
+        
+        # Wait for the future to finish (since we are not in the ROS executor thread, we can block here)
+        while rclpy.ok() and not future.done():
+            time.sleep(0.001)
 
     def _clip_joints(self, q) -> np.ndarray:
         q = np.asarray(q, dtype=np.float64).reshape(self.n_joints)

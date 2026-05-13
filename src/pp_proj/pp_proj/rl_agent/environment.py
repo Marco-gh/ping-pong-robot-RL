@@ -50,7 +50,7 @@ class PingPongEnv(gym.Env):
         target_pose = self._map_action_to_sim(action)
         self.sim.send_command(target_pose)
 
-        time.sleep(self.control_dt)
+        self.sim.step_simulation(self.control_dt)
 
         self._state = self.sim.get_state()
 
@@ -77,7 +77,7 @@ class PingPongEnv(gym.Env):
         self.sim.reset_episode()
         self.sim.start_episode()
 
-        time.sleep(self.control_dt)
+        self.sim.step_simulation(self.control_dt)
 
         self._state = self.sim.get_state()
 

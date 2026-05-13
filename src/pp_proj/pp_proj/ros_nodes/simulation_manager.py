@@ -58,7 +58,7 @@ class SimulationManager(Node):
 
         # Se la prima posa dopo lo start è troppo lontana da p0, viene ignorata.
         # Questo evita terminazioni assurde dovute a pose vecchie/bufferizzate.
-        self.starting_pose_tolerance = 0.75
+        self.starting_pose_tolerance = 0.05
         self.ignored_starting_poses = 0
 
         # Reward
@@ -283,7 +283,9 @@ class SimulationManager(Node):
         self.ignored_starting_poses = 0
         self.shot_count += 1
 
-        await self._play_sim_async()
+        # We do NOT run _play_sim_async() here.
+        # Instead, the gym environment will step Gazebo synchronously using multi_step!
+        # await self._play_sim_async()
 
         response.success = True
         response.message = 'Episodio avviato.'
@@ -330,6 +332,20 @@ class SimulationManager(Node):
                         f'pos={np.round(pos, 2).tolist()}, '
                         f'attesa vicino a p0={np.round(self.expected_p0, 2).tolist()}, '
                         f'dist={dist_from_p0:.2f}'
+                    )
+
+                # La pallina non tornerà mai vicino a p0 (velocità residua dal
+                # episodio precedente o bug del plugin SetBallState). Termina
+                # l'episodio così l'env può fare un reset pulito.
+                if self.ignored_starting_poses >= 30:
+                    self.get_logger().error(
+                        f'Pallina non arriva vicino a p0 dopo {self.ignored_starting_poses} '
+                        f'pose ignorate (dist attuale={dist_from_p0:.2f}m). '
+                        f'Forzo terminazione per reset.'
+                    )
+                    self._terminate_episode(
+                        'Fallimento starting: pallina non raggiunge p0.',
+                        terminal_reward=0.0,
                     )
 
                 return

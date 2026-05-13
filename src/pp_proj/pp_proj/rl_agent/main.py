@@ -48,18 +48,22 @@ def run_test_launches(
             ros.start_episode()
         except RuntimeError as exc:
             ros.get_logger().error(f'Errore avvio episodio: {exc}')
-            time.sleep(inter_episode_delay)
+            # We step simulation slightly if there was an error to allow state updates
+            ros.step_simulation(inter_episode_delay)
             continue
 
         # Attendi che il SimulationManager segnali done (o timeout).
-        deadline = time.time() + episode_timeout
+        # We replace wall-time deadline with simulation steps limit
+        max_steps = int(episode_timeout / 0.05)
+        steps = 0
         terminated = False
 
-        while time.time() < deadline:
+        while steps < max_steps:
             terminated, _ = ros.check_episode_done()
             if terminated:
                 break
-            time.sleep(0.05)
+            ros.step_simulation(0.05)
+            steps += 1
 
         reward = ros.get_reward()
         rewards.append(reward)
@@ -78,7 +82,7 @@ def run_test_launches(
             f'ball_pos finale={np.round(ball_pos, 2).tolist()}'
         )
 
-        time.sleep(inter_episode_delay)
+        ros.step_simulation(inter_episode_delay)
 
     # =====================================================================
     # Riassunto
@@ -140,6 +144,7 @@ def train_small_agent(
             batch_size=100,
             learning_rate=1e-3,
             tensorboard_log=tensorboard_log,
+            device='cuda'
         )
     else:
         raise ValueError(f'Algoritmo non supportato: {algo}')

@@ -47,11 +47,11 @@
             name="gz::sim::systems::JointPositionController">
             <joint_name>x_wrist_joint</joint_name>
             <topic>/arm/x_wrist_joint/cmd_pos</topic>
-            <p_gain>1200.0</p_gain>
-            <i_gain>0.5</i_gain>
-            <d_gain>40.0</d_gain>
-            <cmd_max>1000</cmd_max>
-            <cmd_min>-1000</cmd_min>
+            <p_gain>50</p_gain>
+            <i_gain>0.05</i_gain>
+            <d_gain>8</d_gain>
+            <cmd_max>100</cmd_max>
+            <cmd_min>-100</cmd_min>
         </plugin>
 
         <plugin
@@ -59,11 +59,11 @@
             name="gz::sim::systems::JointPositionController">
             <joint_name>y_wrist_joint</joint_name>
             <topic>/arm/y_wrist_joint/cmd_pos</topic>
-            <p_gain>1200.0</p_gain>
-            <i_gain>0.5</i_gain>
-            <d_gain>40.0</d_gain>
-            <cmd_max>1000</cmd_max>
-            <cmd_min>-1000</cmd_min>
+            <p_gain>50</p_gain>
+            <i_gain>0.05</i_gain>
+            <d_gain>8</d_gain>
+            <cmd_max>100</cmd_max>
+            <cmd_min>-100</cmd_min>
         </plugin>
 
         <plugin
@@ -71,11 +71,11 @@
             name="gz::sim::systems::JointPositionController">
             <joint_name>z_wrist_joint</joint_name>
             <topic>/arm/z_wrist_joint/cmd_pos</topic>
-            <p_gain>1200.0</p_gain>
-            <i_gain>0.5</i_gain>
-            <d_gain>40.0</d_gain>
-            <cmd_max>1000</cmd_max>
-            <cmd_min>-1000</cmd_min>
+            <p_gain>50</p_gain>
+            <i_gain>0.05</i_gain>
+            <d_gain>8</d_gain>
+            <cmd_max>100</cmd_max>
+            <cmd_min>-100</cmd_min>
         </plugin>
 
         <plugin
@@ -367,11 +367,11 @@
             <pose>1.40 0 1.60 0 0 0</pose>
             <inertial>
             <pose>0 0 0 0 0 0</pose>
-            <mass>0.1</mass>
+            <mass>0.01</mass>
             <inertia>
-                <ixx>0.0000000001</ixx>
-                <iyy>.0000000001</iyy>
-                <izz>.0000000001</izz>
+                <ixx>0.0001</ixx>
+                <iyy>0.0001</iyy>
+                <izz>0.0001</izz>
             </inertia>
             </inertial>
         </link>
@@ -399,11 +399,11 @@
             <pose>1.40 0 1.60 0 0 0</pose>
             <inertial>
             <pose>0 0 0 0 0 0</pose>
-            <mass>0.1</mass>
+            <mass>0.01</mass>
             <inertia>
-                <ixx>0.0000000001</ixx>
-                <iyy>.0000000001</iyy>
-                <izz>.0000000001</izz>
+                <ixx>0.0001</ixx>
+                <iyy>0.0001</iyy>
+                <izz>0.0001</izz>
             </inertia>
             </inertial>
         </link>
