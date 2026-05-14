@@ -38,8 +38,9 @@ class PingPongEnv(gym.Env):
             dtype=np.float32
         )
 
-        # Inizializzazione stato interno
         self._state = np.zeros(9, dtype=np.float32) # [ball_x, ball_y, ball_z, racket_x, racket_y, racket_z, racket_roll, racket_pitch, racket_yaw]
+        self._episode_reward = 0.0
+        self._episode_count = 0
 
     def step(self, action: np.ndarray):
         self.step_count += 1
@@ -56,6 +57,7 @@ class PingPongEnv(gym.Env):
 
         reward, terminated = self.sim.get_reward_and_done()
 
+        self._episode_reward += float(reward)
         truncated = self.step_count >= self.max_episode_steps
 
         obs = self._get_obs()
@@ -66,12 +68,22 @@ class PingPongEnv(gym.Env):
             "step_count": self.step_count,
         }
 
+        if terminated or truncated:
+            print(
+                f'[Ep {self._episode_count}] '
+                f'steps={self.step_count} | '
+                f'reward={self._episode_reward:+.2f} | '
+                f'{"terminated" if terminated else "truncated"}'
+            )
+
         return obs, float(reward), bool(terminated), bool(truncated), info
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
 
         self.step_count = 0
+        self._episode_reward = 0.0
+        self._episode_count += 1
 
         self.sim.reset_episode()
         self.sim.start_episode()
