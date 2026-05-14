@@ -11,7 +11,10 @@
 #include <gz/sim/Model.hh>
 #include <gz/sim/Link.hh>
 #include <gz/sim/EntityComponentManager.hh>
+
 #include <gz/sim/components/PoseCmd.hh>
+#include <gz/sim/components/LinearVelocityCmd.hh>
+#include <gz/sim/components/AngularVelocityCmd.hh>
 #include <gz/sim/components/ExternalWorldWrenchCmd.hh>
 
 #include <gz/math/Pose3.hh>
@@ -41,6 +44,7 @@ public:
     gz::sim::EventManager &) override
   {
     this->model = gz::sim::Model(_entity);
+
     if (!this->model.Valid(_ecm))
     {
       gzerr << "[BallStateSystem] Plugin must be attached to a model.\n";
@@ -49,56 +53,93 @@ public:
 
     this->linkName = "ball_link";
     if (_sdf->HasElement("link_name"))
+    {
       this->linkName = _sdf->Get<std::string>("link_name");
+    }
 
     this->serviceName = "/simulation_manager/set_ball_state";
     if (_sdf->HasElement("service_name"))
+    {
       this->serviceName = _sdf->Get<std::string>("service_name");
+    }
 
     this->linkEntity = this->model.LinkByName(_ecm, this->linkName);
+
     if (this->linkEntity == gz::sim::kNullEntity)
     {
-      gzerr << "[BallStateSystem] Link not found: " << this->linkName << "\n";
+      gzerr << "[BallStateSystem] Link not found: "
+            << this->linkName << "\n";
       return;
     }
 
     this->link = gz::sim::Link(this->linkEntity);
 
-    // Abilita lettura velocità dal link (necessario per leggere v_current)
+    // Non serve per comandare la velocità, ma è utile se vuoi leggerla
+    // in debug da Gazebo.
     this->link.EnableVelocityChecks(_ecm, true);
 
     if (!rclcpp::ok())
     {
-      int argc = 0; char **argv = nullptr;
+      int argc = 0;
+      char **argv = nullptr;
       rclcpp::init(argc, argv);
       this->ownsRclcpp = true;
     }
 
     this->rosNode = std::make_shared<rclcpp::Node>("ball_state_system");
+
     this->service =
       this->rosNode->create_service<pp_proj_interfaces::srv::SetBallState>(
         this->serviceName,
-        std::bind(&BallStateSystem::OnSetBallState, this,
-          std::placeholders::_1, std::placeholders::_2)
+        std::bind(
+          &BallStateSystem::OnSetBallState,
+          this,
+          std::placeholders::_1,
+          std::placeholders::_2
+        )
       );
+
     this->executor =
       std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
-    this->executor->add_node(this->rosNode);
-    this->spinThread = std::thread([this]() { this->executor->spin(); });
 
-    gzmsg << "[BallStateSystem] Ready. Service: " << this->serviceName << "\n";
+    this->executor->add_node(this->rosNode);
+
+    this->spinThread = std::thread(
+      [this]()
+      {
+        this->executor->spin();
+      }
+    );
+
+    gzmsg << "[BallStateSystem] Ready. Service: "
+          << this->serviceName << "\n";
   }
 
   ~BallStateSystem() override
   {
-    if (this->executor) this->executor->cancel();
-    if (this->spinThread.joinable()) this->spinThread.join();
+    if (this->executor)
+    {
+      this->executor->cancel();
+    }
+
+    if (this->spinThread.joinable())
+    {
+      this->spinThread.join();
+    }
+
     if (this->executor && this->rosNode)
+    {
       this->executor->remove_node(this->rosNode);
+    }
+
     this->service.reset();
     this->rosNode.reset();
     this->executor.reset();
-    if (this->ownsRclcpp && rclcpp::ok()) rclcpp::shutdown();
+
+    if (this->ownsRclcpp && rclcpp::ok())
+    {
+      rclcpp::shutdown();
+    }
   }
 
   void PreUpdate(
@@ -107,154 +148,132 @@ public:
   {
     ResetPhase phase;
     BallCommand cmd;
+
     {
       std::lock_guard<std::mutex> lock(this->mutex);
+
       phase = this->resetPhase;
-      if (phase == ResetPhase::IDLE) return;
+
+      if (phase == ResetPhase::IDLE)
+      {
+        return;
+      }
+
       cmd = this->command;
     }
 
-    const double mass = 0.0027;  // kg — deve corrispondere al SDF
-    const double dt   = 0.001;   // s  — deve corrispondere a max_step_size nel SDF
-    const double g    = 9.81;    // m/s²
+    const gz::math::Pose3d pose(
+      cmd.x,
+      cmd.y,
+      cmd.z,
+      cmd.roll,
+      cmd.pitch,
+      cmd.yaw
+    );
 
-    gz::math::Pose3d pose(cmd.x, cmd.y, cmd.z, cmd.roll, cmd.pitch, cmd.yaw);
-    gz::math::Vector3d vWorld(cmd.vx, cmd.vy, cmd.vz);
+    const gz::math::Vector3d linearVel(
+      cmd.vx,
+      cmd.vy,
+      cmd.vz
+    );
 
-    // Helper: scrive o aggiorna ExternalWorldWrenchCmd sul link
-    auto setWrench = [&](double fx, double fy, double fz)
-    {
-      gz::msgs::Wrench w;
-      w.mutable_force()->set_x(fx);
-      w.mutable_force()->set_y(fy);
-      w.mutable_force()->set_z(fz);
-      w.mutable_torque()->set_x(0.0);
-      w.mutable_torque()->set_y(0.0);
-      w.mutable_torque()->set_z(0.0);
-      auto* comp = _ecm.Component<gz::sim::components::ExternalWorldWrenchCmd>(
-        this->linkEntity);
-      if (comp)
-        comp->Data() = w;
-      else
-        _ecm.CreateComponent(this->linkEntity,
-          gz::sim::components::ExternalWorldWrenchCmd(w));
-    };
+    const gz::math::Vector3d angularVel(
+      cmd.wx,
+      cmd.wy,
+      cmd.wz
+    );
 
-    // Helper: rimuove il componente wrench dall'ECM
-    auto removeWrench = [&]()
-    {
-      if (_ecm.Component<gz::sim::components::ExternalWorldWrenchCmd>(
-            this->linkEntity))
-      {
-        _ecm.RemoveComponent<gz::sim::components::ExternalWorldWrenchCmd>(
-          this->linkEntity);
-      }
-    };
-
-    // ------------------------------------------------------------------
-    // FASE 1 — APPLY_POSE  (50 step = 50 ms a 1 kHz)
+    // ================================================================
+    // FASE 1 — HOLD_ZERO
     //
-    // Ogni step:
-    //   1. Teleport del modello in p0.
-    //   2. Legge la velocità corrente del link.
-    //   3. Applica una forza che AZZERA quella velocità in questo step:
-    //      F_cancel = -m * v_current / dt
-    //   4. Compensa la gravità per non far scendere la pallina:
-    //      F_total_z += m * g
+    // Per alcuni step:
+    // - porta la pallina in p0;
+    // - impone velocità lineare zero;
+    // - impone velocità angolare zero;
+    // - rimuove eventuali wrench residue.
     //
-    // Dopo il primo step la velocità è già ~0.
-    // I 49 step successivi mantengono la pallina ferma in p0.
-    // ------------------------------------------------------------------
-    if (phase == ResetPhase::APPLY_POSE)
+    // Nessuna forza impulsiva viene applicata.
+    // ================================================================
+    if (phase == ResetPhase::HOLD_ZERO)
     {
-      // Teleport
-      _ecm.SetComponentData<gz::sim::components::WorldPoseCmd>(
-        this->model.Entity(), pose);
+      this->SetWorldPoseCmd(_ecm, pose);
+      this->SetLinearVelocityCmd(_ecm, gz::math::Vector3d::Zero);
+      this->SetAngularVelocityCmd(_ecm, gz::math::Vector3d::Zero);
+      this->RemoveExternalWrenchCmd(_ecm);
 
-      // Leggi velocità corrente (aggiornata dalla fisica al passo precedente)
-      auto vel_opt = this->link.WorldLinearVelocity(_ecm);
-      gz::math::Vector3d v_curr = vel_opt.has_value()
-        ? vel_opt.value()
-        : gz::math::Vector3d::Zero;
-
-      // Forza che azzera la velocità corrente + compensa gravità
-      setWrench(
-        -mass * v_curr.X() / dt,
-        -mass * v_curr.Y() / dt,
-        -mass * v_curr.Z() / dt + mass * g
-      );
+      bool goToLaunch = false;
+      int remaining = 0;
 
       {
         std::lock_guard<std::mutex> lock(this->mutex);
-        this->poseStepsRemaining--;
-        if (this->poseStepsRemaining <= 0)
-          this->resetPhase = ResetPhase::APPLY_VELOCITY;
+
+        this->holdStepsRemaining--;
+        remaining = this->holdStepsRemaining;
+
+        if (this->holdStepsRemaining <= 0)
+        {
+          this->resetPhase = ResetPhase::APPLY_LAUNCH;
+          goToLaunch = true;
+        }
       }
 
-      gzmsg << "[BallStateSystem] APPLY_POSE step "
-            << (50 - this->poseStepsRemaining) << "/50. "
-            << "v_curr=[" << v_curr.X() << ", "
-                          << v_curr.Y() << ", "
-                          << v_curr.Z() << "]\n";
+      if (goToLaunch)
+      {
+        gzmsg << "[BallStateSystem] HOLD_ZERO done. Applying launch velocity next step.\n";
+      }
+
       return;
     }
 
-    // ------------------------------------------------------------------
-    // FASE 2 — APPLY_VELOCITY  (1 step impulsivo)
+    // ================================================================
+    // FASE 2 — APPLY_LAUNCH
     //
-    // La velocità corrente è ~0 dopo APPLY_POSE.
-    // Calcola il delta da applicare:
-    //   v_delta = v_desired - v_current  (≈ v_desired)
-    //   F = m * v_delta / dt + m * g    (impulso + compensazione gravità)
+    // In un solo step:
+    // - mantiene la posa p0;
+    // - impone la velocità desiderata v0;
+    // - impone la velocità angolare richiesta, di solito zero.
     //
-    // In questo modo la velocità finale è esattamente v_desired
-    // indipendentemente da eventuali residui numerici.
-    // ------------------------------------------------------------------
-    if (phase == ResetPhase::APPLY_VELOCITY)
+    // Anche qui: nessuna forza, nessun impulso.
+    // ================================================================
+    if (phase == ResetPhase::APPLY_LAUNCH)
     {
-      auto vel_opt = this->link.WorldLinearVelocity(_ecm);
-      gz::math::Vector3d v_curr = vel_opt.has_value()
-        ? vel_opt.value()
-        : gz::math::Vector3d::Zero;
-
-      gz::math::Vector3d v_delta = vWorld - v_curr;
-
-      setWrench(
-        mass * v_delta.X() / dt,
-        mass * v_delta.Y() / dt,
-        mass * v_delta.Z() / dt + mass * g
-      );
+      this->SetWorldPoseCmd(_ecm, pose);
+      this->SetLinearVelocityCmd(_ecm, linearVel);
+      this->SetAngularVelocityCmd(_ecm, angularVel);
+      this->RemoveExternalWrenchCmd(_ecm);
 
       {
         std::lock_guard<std::mutex> lock(this->mutex);
-        this->velocityStepsRemaining--;
-        if (this->velocityStepsRemaining <= 0)
-          this->resetPhase = ResetPhase::CLEAR_WRENCH;
+        this->resetPhase = ResetPhase::CLEAR_COMMANDS;
       }
 
-      gzmsg << "[BallStateSystem] APPLY_VELOCITY impulse. "
-            << "v_desired=[" << vWorld.X()  << ", " << vWorld.Y()  << ", " << vWorld.Z()  << "], "
-            << "v_curr=["   << v_curr.X()  << ", " << v_curr.Y()  << ", " << v_curr.Z()  << "], "
-            << "v_delta=["  << v_delta.X() << ", " << v_delta.Y() << ", " << v_delta.Z() << "]\n";
+      gzmsg << "[BallStateSystem] Launch command applied. "
+            << "pose=[" << cmd.x << ", " << cmd.y << ", " << cmd.z << "], "
+            << "v=[" << cmd.vx << ", " << cmd.vy << ", " << cmd.vz << "], "
+            << "w=[" << cmd.wx << ", " << cmd.wy << ", " << cmd.wz << "]\n";
+
       return;
     }
 
-    // ------------------------------------------------------------------
-    // FASE 3 — CLEAR_WRENCH  (1 step)
+    // ================================================================
+    // FASE 3 — CLEAR_COMMANDS
     //
-    // Rimuove il componente wrench dall'ECM.
-    // DartSim non applicherà nessuna forza nei step successivi.
-    // ------------------------------------------------------------------
-    if (phase == ResetPhase::CLEAR_WRENCH)
+    // Rimuove i comandi temporanei.
+    // Da qui in poi la pallina è in volo libero sotto la fisica.
+    // ================================================================
+    if (phase == ResetPhase::CLEAR_COMMANDS)
     {
-      removeWrench();
+      this->RemoveWorldPoseCmd(_ecm);
+      this->RemoveLinearVelocityCmd(_ecm);
+      this->RemoveAngularVelocityCmd(_ecm);
+      this->RemoveExternalWrenchCmd(_ecm);
 
       {
         std::lock_guard<std::mutex> lock(this->mutex);
         this->resetPhase = ResetPhase::IDLE;
       }
 
-      gzmsg << "[BallStateSystem] Wrench removed. Ball in free flight.\n";
+      gzmsg << "[BallStateSystem] Reset complete. Ball in free flight.\n";
       return;
     }
   }
@@ -262,22 +281,40 @@ public:
 private:
   struct BallCommand
   {
-    double x{0.0}, y{0.0}, z{0.0};
-    double roll{0.0}, pitch{0.0}, yaw{0.0};
-    double vx{0.0}, vy{0.0}, vz{0.0};
-    double wx{0.0}, wy{0.0}, wz{0.0};
+    double x{0.0};
+    double y{0.0};
+    double z{0.0};
+
+    double roll{0.0};
+    double pitch{0.0};
+    double yaw{0.0};
+
+    double vx{0.0};
+    double vy{0.0};
+    double vz{0.0};
+
+    double wx{0.0};
+    double wy{0.0};
+    double wz{0.0};
   };
 
-  enum class ResetPhase { IDLE, APPLY_POSE, APPLY_VELOCITY, CLEAR_WRENCH };
+  enum class ResetPhase
+  {
+    IDLE,
+    HOLD_ZERO,
+    APPLY_LAUNCH,
+    CLEAR_COMMANDS
+  };
 
   void OnSetBallState(
     const std::shared_ptr<pp_proj_interfaces::srv::SetBallState::Request> request,
     std::shared_ptr<pp_proj_interfaces::srv::SetBallState::Response> response)
   {
     BallCommand cmd;
-    cmd.x  = request->pose.position.x;
-    cmd.y  = request->pose.position.y;
-    cmd.z  = request->pose.position.z;
+
+    cmd.x = request->pose.position.x;
+    cmd.y = request->pose.position.y;
+    cmd.z = request->pose.position.z;
 
     gz::math::Quaterniond q(
       request->pose.orientation.w,
@@ -285,32 +322,153 @@ private:
       request->pose.orientation.y,
       request->pose.orientation.z
     );
-    cmd.roll  = q.Roll();
+
+    cmd.roll = q.Roll();
     cmd.pitch = q.Pitch();
-    cmd.yaw   = q.Yaw();
+    cmd.yaw = q.Yaw();
 
     cmd.vx = request->twist.linear.x;
     cmd.vy = request->twist.linear.y;
     cmd.vz = request->twist.linear.z;
+
     cmd.wx = request->twist.angular.x;
     cmd.wy = request->twist.angular.y;
     cmd.wz = request->twist.angular.z;
 
     {
       std::lock_guard<std::mutex> lock(this->mutex);
-      this->command                = cmd;
-      this->poseStepsRemaining     = 50;  // 50 ms a 1 kHz: azzera velocità e stabilizza
-      this->velocityStepsRemaining = 1;   // 1 step impulsivo preciso
-      this->resetPhase             = ResetPhase::APPLY_POSE;
+
+      this->command = cmd;
+
+      // Pochi step bastano. Non serve tenere ferma la pallina 50 ms.
+      // Se max_step_size = 0.001, 5 step = 5 ms.
+      this->holdStepsRemaining = 5;
+
+      this->resetPhase = ResetPhase::HOLD_ZERO;
     }
 
     response->success = true;
     response->message = "Ball state command queued.";
   }
 
-  gz::sim::Model  model{gz::sim::kNullEntity};
+  // ================================================================
+  // Component helpers
+  // ================================================================
+
+  void SetWorldPoseCmd(
+    gz::sim::EntityComponentManager &_ecm,
+    const gz::math::Pose3d &_pose)
+  {
+    auto *comp =
+      _ecm.Component<gz::sim::components::WorldPoseCmd>(
+        this->model.Entity()
+      );
+
+    if (comp)
+    {
+      comp->Data() = _pose;
+    }
+    else
+    {
+      _ecm.CreateComponent(
+        this->model.Entity(),
+        gz::sim::components::WorldPoseCmd(_pose)
+      );
+    }
+  }
+
+  void RemoveWorldPoseCmd(
+    gz::sim::EntityComponentManager &_ecm)
+  {
+    if (_ecm.Component<gz::sim::components::WorldPoseCmd>(
+          this->model.Entity()))
+    {
+      _ecm.RemoveComponent<gz::sim::components::WorldPoseCmd>(
+        this->model.Entity());
+    }
+  }
+
+  void SetLinearVelocityCmd(
+    gz::sim::EntityComponentManager &_ecm,
+    const gz::math::Vector3d &_vel)
+  {
+    auto *comp =
+      _ecm.Component<gz::sim::components::LinearVelocityCmd>(
+        this->linkEntity
+      );
+
+    if (comp)
+    {
+      comp->Data() = _vel;
+    }
+    else
+    {
+      _ecm.CreateComponent(
+        this->linkEntity,
+        gz::sim::components::LinearVelocityCmd(_vel)
+      );
+    }
+  }
+
+  void RemoveLinearVelocityCmd(
+    gz::sim::EntityComponentManager &_ecm)
+  {
+    if (_ecm.Component<gz::sim::components::LinearVelocityCmd>(
+          this->linkEntity))
+    {
+      _ecm.RemoveComponent<gz::sim::components::LinearVelocityCmd>(
+        this->linkEntity);
+    }
+  }
+
+  void SetAngularVelocityCmd(
+    gz::sim::EntityComponentManager &_ecm,
+    const gz::math::Vector3d &_vel)
+  {
+    auto *comp =
+      _ecm.Component<gz::sim::components::AngularVelocityCmd>(
+        this->linkEntity
+      );
+
+    if (comp)
+    {
+      comp->Data() = _vel;
+    }
+    else
+    {
+      _ecm.CreateComponent(
+        this->linkEntity,
+        gz::sim::components::AngularVelocityCmd(_vel)
+      );
+    }
+  }
+
+  void RemoveAngularVelocityCmd(
+    gz::sim::EntityComponentManager &_ecm)
+  {
+    if (_ecm.Component<gz::sim::components::AngularVelocityCmd>(
+          this->linkEntity))
+    {
+      _ecm.RemoveComponent<gz::sim::components::AngularVelocityCmd>(
+        this->linkEntity);
+    }
+  }
+
+  void RemoveExternalWrenchCmd(
+    gz::sim::EntityComponentManager &_ecm)
+  {
+    if (_ecm.Component<gz::sim::components::ExternalWorldWrenchCmd>(
+          this->linkEntity))
+    {
+      _ecm.RemoveComponent<gz::sim::components::ExternalWorldWrenchCmd>(
+        this->linkEntity);
+    }
+  }
+
+private:
+  gz::sim::Model model{gz::sim::kNullEntity};
   gz::sim::Entity linkEntity{gz::sim::kNullEntity};
-  gz::sim::Link   link{gz::sim::kNullEntity};
+  gz::sim::Link link{gz::sim::kNullEntity};
 
   std::string linkName;
   std::string serviceName;
@@ -321,11 +479,12 @@ private:
   std::thread spinThread;
 
   bool ownsRclcpp{false};
+
   std::mutex mutex;
 
   ResetPhase resetPhase{ResetPhase::IDLE};
-  int poseStepsRemaining{0};
-  int velocityStepsRemaining{0};
+  int holdStepsRemaining{0};
+
   BallCommand command;
 };
 

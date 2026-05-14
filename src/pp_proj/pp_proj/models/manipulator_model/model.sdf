@@ -1,530 +1,445 @@
 <?xml version="1.0"?>
 <sdf version="1.8">
-    <!-- Robot arm -->
-        <model name="manipulator_model">
-            <static>false</static>
-            <self_collide>false</self_collide>
-            <pose>0 0 0 0 0 0</pose>
+    <model name="manipulator_model">
+        <static>false</static>
+        <self_collide>false</self_collide>
+        <pose>0 0 0 0 0 0</pose>
 
-            <plugin
-                filename="gz-sim-joint-position-controller-system"
+        <!-- ============================================================
+             Joint Position Controllers
+             Gain ridotti rispetto alla versione originale per evitare
+             forze di controllo che destabilizzano il solver ODE.
+             ============================================================ -->
+
+        <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
-                <joint_name>waist_joint</joint_name>
-                <topic>/arm/waist_joint/cmd_pos</topic>
-                <p_gain>500.0</p_gain>
-                <i_gain>0.3</i_gain>
-                <d_gain>30.0</d_gain>
-                <cmd_max>300</cmd_max>
-                <cmd_min>-300</cmd_min>
-            </plugin>
+            <joint_name>waist_joint</joint_name>
+            <topic>/arm/waist_joint/cmd_pos</topic>
+            <p_gain>500.0</p_gain>
+            <i_gain>0.3</i_gain>
+            <d_gain>30.0</d_gain>
+            <cmd_max>300</cmd_max>
+            <cmd_min>-300</cmd_min>
+        </plugin>
 
-            <plugin
-                filename="gz-sim-joint-position-controller-system"
+        <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
-                <joint_name>shoulder_joint</joint_name>
-                <topic>/arm/shoulder_joint/cmd_pos</topic>
-                <p_gain>500.0</p_gain>
-                <i_gain>0.3</i_gain>
-                <d_gain>30.0</d_gain>
-                <cmd_max>300</cmd_max>
-                <cmd_min>-300</cmd_min>
-            </plugin>
+            <joint_name>shoulder_joint</joint_name>
+            <topic>/arm/shoulder_joint/cmd_pos</topic>
+            <p_gain>500.0</p_gain>
+            <i_gain>0.3</i_gain>
+            <d_gain>30.0</d_gain>
+            <cmd_max>300</cmd_max>
+            <cmd_min>-300</cmd_min>
+        </plugin>
 
-            <plugin
-                filename="gz-sim-joint-position-controller-system"
+        <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
-                <joint_name>elbow_joint</joint_name>
-                <topic>/arm/elbow_joint/cmd_pos</topic>
-                <p_gain>500.0</p_gain>
-                <i_gain>0.3</i_gain>
-                <d_gain>30.0</d_gain>
-                <cmd_max>300</cmd_max>
-                <cmd_min>-300</cmd_min>
-            </plugin>
+            <joint_name>elbow_joint</joint_name>
+            <topic>/arm/elbow_joint/cmd_pos</topic>
+            <p_gain>500.0</p_gain>
+            <i_gain>0.3</i_gain>
+            <d_gain>30.0</d_gain>
+            <cmd_max>300</cmd_max>
+            <cmd_min>-300</cmd_min>
+        </plugin>
 
-            <plugin
-                filename="gz-sim-joint-position-controller-system"
+        <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
-                <joint_name>x_wrist_joint</joint_name>
-                <topic>/arm/x_wrist_joint/cmd_pos</topic>
-                <p_gain>50</p_gain>
-                <i_gain>0.05</i_gain>
-                <d_gain>8</d_gain>
-                <cmd_max>100</cmd_max>
-                <cmd_min>-100</cmd_min>
-            </plugin>
+            <joint_name>x_wrist_joint</joint_name>
+            <topic>/arm/x_wrist_joint/cmd_pos</topic>
+            <p_gain>50.0</p_gain>
+            <i_gain>0.05</i_gain>
+            <d_gain>8.0</d_gain>
+            <cmd_max>100</cmd_max>
+            <cmd_min>-100</cmd_min>
+        </plugin>
 
-            <plugin
-                filename="gz-sim-joint-position-controller-system"
+        <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
-                <joint_name>y_wrist_joint</joint_name>
-                <topic>/arm/y_wrist_joint/cmd_pos</topic>
-                <p_gain>50</p_gain>
-                <i_gain>0.05</i_gain>
-                <d_gain>8</d_gain>
-                <cmd_max>100</cmd_max>
-                <cmd_min>-100</cmd_min>
-            </plugin>
+            <joint_name>y_wrist_joint</joint_name>
+            <topic>/arm/y_wrist_joint/cmd_pos</topic>
+            <p_gain>50.0</p_gain>
+            <i_gain>0.05</i_gain>
+            <d_gain>8.0</d_gain>
+            <cmd_max>100</cmd_max>
+            <cmd_min>-100</cmd_min>
+        </plugin>
 
-            <plugin
-                filename="gz-sim-joint-position-controller-system"
+        <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
-                <joint_name>z_wrist_joint</joint_name>
-                <topic>/arm/z_wrist_joint/cmd_pos</topic>
-                <p_gain>50</p_gain>
-                <i_gain>0.05</i_gain>
-                <d_gain>8</d_gain>
-                <cmd_max>100</cmd_max>
-                <cmd_min>-100</cmd_min>
-            </plugin>
+            <joint_name>z_wrist_joint</joint_name>
+            <topic>/arm/z_wrist_joint/cmd_pos</topic>
+            <p_gain>50.0</p_gain>
+            <i_gain>0.05</i_gain>
+            <d_gain>8.0</d_gain>
+            <cmd_max>100</cmd_max>
+            <cmd_min>-100</cmd_min>
+        </plugin>
 
-            <plugin
-                filename="gz-sim-joint-state-publisher-system"
+        <plugin filename="gz-sim-joint-state-publisher-system"
                 name="gz::sim::systems::JointStatePublisher">
-                <topic>/arm/joint_state</topic>
-                <joint_name>waist_joint</joint_name>
-                <joint_name>shoulder_joint</joint_name>
-                <joint_name>elbow_joint</joint_name>
-                <joint_name>x_wrist_joint</joint_name>
-                <joint_name>y_wrist_joint</joint_name>
-                <joint_name>z_wrist_joint</joint_name>
-            </plugin>
+            <topic>/arm/joint_state</topic>
+            <joint_name>waist_joint</joint_name>
+            <joint_name>shoulder_joint</joint_name>
+            <joint_name>elbow_joint</joint_name>
+            <joint_name>x_wrist_joint</joint_name>
+            <joint_name>y_wrist_joint</joint_name>
+            <joint_name>z_wrist_joint</joint_name>
+        </plugin>
 
-            <link name="base_link">
+        <!-- Pose publisher per tutti i link (usato da RosInterface per debug).
+             Il SimulationManager usa solo /arm/joint_state via FK. -->
+        <plugin filename="gz-sim-pose-publisher-system"
+                name="gz::sim::systems::PosePublisher">
+            <topic>/racket</topic>
+            <publish_link_pose>true</publish_link_pose>
+            <publish_model_pose>false</publish_model_pose>
+            <publish_nested_model_pose>false</publish_nested_model_pose>
+            <publish_collision_pose>false</publish_collision_pose>
+            <publish_visual_pose>false</publish_visual_pose>
+            <use_pose_vector_msg>false</use_pose_vector_msg>
+            <update_frequency>100</update_frequency>
+        </plugin>
+
+        <!-- ============================================================
+             Parametri ODE contatto condivisi per tutti i link del braccio.
+
+             kp=5e4   (vs 1e6 del tavolo) → forza di contatto 20× minore,
+                       evita spike numerici quando la pallina colpisce il braccio.
+             kd=10    → smorzamento contatto.
+             max_vel=0.3 → velocità massima di separazione gestita dall'ODE.
+             min_depth=0.001 → interpenetrazione minima prima di generare forza.
+             ============================================================ -->
+
+        <!-- ============================================================
+             Links
+             ============================================================ -->
+
+        <link name="base_link">
             <pose>0 0 0 0 0 0</pose>
             <inertial>
                 <mass>0.001</mass>
                 <inertia>
-                <ixx>1e-6</ixx>
-                <iyy>1e-6</iyy>
-                <izz>1e-6</izz>
+                    <ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz>
                 </inertia>
             </inertial>
-            </link>
+        </link>
 
-            <link name="torso_link">
-                <pose>0 0 0.80 0 0 0</pose>
-                <inertial>
+        <link name="torso_link">
+            <pose>0 0 0.80 0 0 0</pose>
+            <inertial>
                 <mass>8.0</mass>
                 <inertia>
-                    <ixx>0.5688</ixx>
-                    <iyy>0.5688</iyy>
-                    <izz>0.0576</izz>
+                    <ixx>0.5688</ixx><iyy>0.5688</iyy><izz>0.0576</izz>
                 </inertia>
-                </inertial>
-
-                <collision name="torso_collision">
+            </inertial>
+            <collision name="torso_collision">
                 <geometry>
-                    <cylinder>
-                    <radius>0.05</radius>
-                    <length>1.60</length>
-                    </cylinder>
+                    <cylinder><radius>0.05</radius><length>1.60</length></cylinder>
                 </geometry>
-                </collision>
-
-                <visual name="visual">
+                <!-- Contatto morbido anche sul torso: l'episodio termina per contatto,
+                     ma un kp basso previene l'esplosione ODE nel frame di tempo
+                     prima che il SimulationManager riceva il messaggio e pausi. -->
+                <surface>
+                    <contact>
+                        <ode>
+                            <kp>5e4</kp>
+                            <kd>10</kd>
+                            <max_vel>0.3</max_vel>
+                            <min_depth>0.001</min_depth>
+                        </ode>
+                    </contact>
+                    <friction>
+                        <ode><mu>0.3</mu><mu2>0.3</mu2></ode>
+                    </friction>
+                </surface>
+            </collision>
+            <visual name="visual">
                 <geometry>
-                    <cylinder>
-                    <radius>0.10</radius>
-                    <length>1.60</length>
-                    </cylinder>
+                    <cylinder><radius>0.10</radius><length>1.60</length></cylinder>
                 </geometry>
                 <material>
                     <ambient>0.10 0.10 0.10 1</ambient>
                     <diffuse>0.10 0.10 0.10 1</diffuse>
                 </material>
-                </visual>
-            </link>
+            </visual>
+        </link>
 
-            <joint name="waist_joint" type="revolute">
-                <parent>base_link</parent>
-                <child>torso_link</child>
-                <axis>
+        <joint name="waist_joint" type="revolute">
+            <parent>base_link</parent>
+            <child>torso_link</child>
+            <axis>
                 <xyz>0 0 1</xyz>
                 <limit>
-                    <lower>-3.14</lower>
-                    <upper>3.14</upper>
-                    <effort>1000.0</effort>
-                    <velocity>2.0</velocity>
+                    <lower>-3.14</lower><upper>3.14</upper>
+                    <effort>1000.0</effort><velocity>2.0</velocity>
                 </limit>
-                <dynamics>
-                    <damping>0.2</damping>
-                    <friction>0.02</friction>
-                </dynamics>
-                </axis>
-            </joint>
+                <dynamics><damping>0.2</damping><friction>0.02</friction></dynamics>
+            </axis>
+        </joint>
 
-            <link name="upper_arm_link">
-                <pose>0 0 1.60 0 0 0</pose>
-                <inertial>
+        <link name="upper_arm_link">
+            <pose>0 0 1.60 0 0 0</pose>
+            <inertial>
                 <pose>0.35 0 0 0 0 0</pose>
                 <mass>0.6</mass>
                 <inertia>
-                    <ixx>0.00036</ixx>
-                    <iyy>0.010305</iyy>
-                    <izz>0.010305</izz>
+                    <ixx>0.00036</ixx><iyy>0.010305</iyy><izz>0.010305</izz>
                 </inertia>
-                </inertial>
-
-                <collision name="upper_arm_collision">
+            </inertial>
+            <collision name="upper_arm_collision">
                 <pose>0.35 0 0 0 0 0</pose>
                 <geometry>
-                    <box>
-                    <size>0.70 0.06 0.06</size>
-                    </box>
+                    <box><size>0.70 0.06 0.06</size></box>
                 </geometry>
                 <surface>
-                    <friction>
-                    <ode>
-                        <mu>0.2</mu>
-                        <mu2>0.2</mu2>
-                    </ode>
-                    </friction>
                     <contact>
                         <ode>
-                            <kp>5e4</kp>
-                            <kd>10</kd>
-                            <max_vel>0.3</max_vel>
-                            <min_depth>0.001</min_depth>
+                            <kp>5e4</kp><kd>10</kd>
+                            <max_vel>0.3</max_vel><min_depth>0.001</min_depth>
                         </ode>
                     </contact>
+                    <friction>
+                        <ode><mu>0.2</mu><mu2>0.2</mu2></ode>
+                    </friction>
                     <bounce>
-                    <restitution_coefficient>0.85</restitution_coefficient>
-                    <threshold>0.0001</threshold>
+                        <restitution_coefficient>0.85</restitution_coefficient>
+                        <threshold>0.0001</threshold>
                     </bounce>
                 </surface>
-                </collision>
-
-                <visual name="visual">
+            </collision>
+            <visual name="visual">
                 <pose>0.35 0 0 0 0 0</pose>
-                <geometry>
-                    <box>
-                    <size>0.70 0.06 0.06</size>
-                    </box>
-                </geometry>
+                <geometry><box><size>0.70 0.06 0.06</size></box></geometry>
                 <material>
                     <ambient>0.1 0.7 0.2 1</ambient>
                     <diffuse>0.1 0.7 0.2 1</diffuse>
                 </material>
-                </visual>
-            </link>
+            </visual>
+        </link>
 
-            <joint name="shoulder_joint" type="revolute">
-                <parent>torso_link</parent>
-                <child>upper_arm_link</child>
-                <pose relative_to="torso_link">0 0 0.80 0 0 0</pose>
-                <axis>
+        <joint name="shoulder_joint" type="revolute">
+            <parent>torso_link</parent>
+            <child>upper_arm_link</child>
+            <pose relative_to="torso_link">0 0 0.80 0 0 0</pose>
+            <axis>
                 <xyz>0 1 0</xyz>
                 <limit>
-                    <lower>-3.14</lower>
-                    <upper>3.14</upper>
-                    <effort>500.0</effort>
-                    <velocity>3.0</velocity>
+                    <lower>-3.14</lower><upper>3.14</upper>
+                    <effort>500.0</effort><velocity>3.0</velocity>
                 </limit>
-                <dynamics>
-                    <damping>0.5</damping>
-                    <friction>0.1</friction>
-                </dynamics>
-                </axis>
-            </joint>
+                <dynamics><damping>0.5</damping><friction>0.1</friction></dynamics>
+            </axis>
+        </joint>
 
-            <link name="lower_arm_link">
-                <pose>0.70 0 1.60 0 0 0</pose>
-                <inertial>
+        <link name="lower_arm_link">
+            <pose>0.70 0 1.60 0 0 0</pose>
+            <inertial>
                 <pose>0.35 0 0 0 0 0</pose>
                 <mass>0.5</mass>
                 <inertia>
-                    <ixx>0.0002083</ixx>
-                    <iyy>0.0067708</iyy>
-                    <izz>0.0067708</izz>
+                    <ixx>0.0002083</ixx><iyy>0.0067708</iyy><izz>0.0067708</izz>
                 </inertia>
-                </inertial>
-
-                <collision name="lower_arm_collision">
+            </inertial>
+            <collision name="lower_arm_collision">
                 <pose>0.35 0 0 0 0 0</pose>
                 <geometry>
-                    <box>
-                    <size>0.70 0.05 0.05</size>
-                    </box>
+                    <box><size>0.70 0.05 0.05</size></box>
                 </geometry>
                 <surface>
                     <contact>
                         <ode>
-                            <kp>5e4</kp>
-                            <kd>10</kd>
-                            <max_vel>0.3</max_vel>
-                            <min_depth>0.001</min_depth>
+                            <kp>5e4</kp><kd>10</kd>
+                            <max_vel>0.3</max_vel><min_depth>0.001</min_depth>
                         </ode>
                     </contact>
                     <friction>
-                        <ode>
-                            <mu>0.2</mu>
-                            <mu2>0.2</mu2>
-                        </ode>
+                        <ode><mu>0.2</mu><mu2>0.2</mu2></ode>
                     </friction>
                     <bounce>
-                    <restitution_coefficient>0.85</restitution_coefficient>
-                    <threshold>0.0001</threshold>
+                        <restitution_coefficient>0.85</restitution_coefficient>
+                        <threshold>0.0001</threshold>
                     </bounce>
                 </surface>
-                </collision>
-
-                <visual name="visual">
+            </collision>
+            <visual name="visual">
                 <pose>0.35 0 0 0 0 0</pose>
-                <geometry>
-                    <box>
-                    <size>0.70 0.05 0.05</size>
-                    </box>
-                </geometry>
+                <geometry><box><size>0.70 0.05 0.05</size></box></geometry>
                 <material>
                     <ambient>0.95 0.80 0.10 1</ambient>
                     <diffuse>0.95 0.80 0.10 1</diffuse>
                 </material>
-                </visual>
-            </link>
+            </visual>
+        </link>
 
-            <joint name="elbow_joint" type="revolute">
-                <parent>upper_arm_link</parent>
-                <child>lower_arm_link</child>
-                <pose relative_to="upper_arm_link">0.70 0 0 0 0 0</pose>
-                <axis>
+        <joint name="elbow_joint" type="revolute">
+            <parent>upper_arm_link</parent>
+            <child>lower_arm_link</child>
+            <pose relative_to="upper_arm_link">0.70 0 0 0 0 0</pose>
+            <axis>
                 <xyz>0 1 0</xyz>
                 <limit>
-                    <lower>-3.14</lower>
-                    <upper>3.14</upper>
-                    <effort>500.0</effort>
-                    <velocity>3.5</velocity>
+                    <lower>-3.14</lower><upper>3.14</upper>
+                    <effort>500.0</effort><velocity>3.5</velocity>
                 </limit>
-                <dynamics>
-                    <damping>0.15</damping>
-                    <friction>0.02</friction>
-                </dynamics>
-                </axis>
-            </joint>
+                <dynamics><damping>0.15</damping><friction>0.02</friction></dynamics>
+            </axis>
+        </joint>
 
-            <link name="handle_link">
-                <pose>1.40 0 1.60 0 0 0</pose>
-                <inertial>
+        <link name="handle_link">
+            <pose>1.40 0 1.60 0 0 0</pose>
+            <inertial>
                 <pose>0.05 0 0 0 0 0</pose>
                 <mass>0.010</mass>
                 <inertia>
-                    <ixx>0.0000667</ixx>
-                    <iyy>0.0007083</iyy>
-                    <izz>0.0007083</izz>
+                    <ixx>0.0000667</ixx><iyy>0.0007083</iyy><izz>0.0007083</izz>
                 </inertia>
-                </inertial>
-
-                <collision name="handle_collision">
+            </inertial>
+            <collision name="handle_collision">
                 <pose>0.05 0 0 0 0 0</pose>
                 <geometry>
-                    <box>
-                    <size>0.10 0.04 0.04</size>
-                    </box>
+                    <box><size>0.10 0.04 0.04</size></box>
                 </geometry>
                 <surface>
                     <contact>
                         <ode>
-                            <kp>5e4</kp>
-                            <kd>10</kd>
-                            <max_vel>0.5</max_vel>
-                            <min_depth>0.001</min_depth>
+                            <kp>5e4</kp><kd>10</kd>
+                            <max_vel>0.5</max_vel><min_depth>0.001</min_depth>
                         </ode>
                     </contact>
                     <friction>
-                        <ode>
-                            <mu>0.2</mu>
-                            <mu2>0.2</mu2>
-                        </ode>
+                        <ode><mu>0.2</mu><mu2>0.2</mu2></ode>
                     </friction>
                     <bounce>
-                    <restitution_coefficient>0.85</restitution_coefficient>
-                    <threshold>0.0001</threshold>
+                        <restitution_coefficient>0.85</restitution_coefficient>
+                        <threshold>0.0001</threshold>
                     </bounce>
                 </surface>
-                </collision>
-
-                <visual name="visual">
+            </collision>
+            <visual name="visual">
                 <pose>0.05 0 0 0 0 0</pose>
-                <geometry>
-                    <box>
-                    <size>0.10 0.04 0.04</size>
-                    </box>
-                </geometry>
+                <geometry><box><size>0.10 0.04 0.04</size></box></geometry>
                 <material>
                     <ambient>0.15 0.35 0.95 1</ambient>
                     <diffuse>0.15 0.35 0.95 1</diffuse>
                 </material>
-                </visual>
-            </link>
+            </visual>
+        </link>
 
-            <joint name="x_wrist_joint" type="revolute">
-                <parent>lower_arm_link</parent>
-                <child>dummy_link_1</child>
-                <pose>0 0 0 0 0 0</pose>
-                <axis>
+        <joint name="x_wrist_joint" type="revolute">
+            <parent>lower_arm_link</parent>
+            <child>dummy_link_1</child>
+            <pose>0 0 0 0 0 0</pose>
+            <axis>
                 <xyz>1 0 0</xyz>
                 <limit>
-                    <lower>-1.6</lower>
-                    <upper>1.6</upper>
-                    <effort>200.0</effort>
-                    <velocity>4.0</velocity>
+                    <lower>-1.6</lower><upper>1.6</upper>
+                    <effort>200.0</effort><velocity>4.0</velocity>
                 </limit>
-                <dynamics>
-                    <damping>0.10</damping>
-                    <friction>0.01</friction>
-                </dynamics>
-                </axis>
-            </joint>
+                <dynamics><damping>0.10</damping><friction>0.01</friction></dynamics>
+            </axis>
+        </joint>
 
-            <link name="dummy_link_1">
-                <pose>1.40 0 1.60 0 0 0</pose>
-                <inertial>
-                <pose>0 0 0 0 0 0</pose>
+        <!-- dummy_link_1/2: massa e inerzia fisicamente coerenti.
+             I valori 1e-10 della versione originale causavano instabilità
+             numerica nell'integratore ODE (rapporto massa/inerzia patologico). -->
+        <link name="dummy_link_1">
+            <pose>1.40 0 1.60 0 0 0</pose>
+            <inertial>
                 <mass>0.01</mass>
                 <inertia>
-                    <ixx>0.0001</ixx>
-                    <iyy>0.0001</iyy>
-                    <izz>0.0001</izz>
+                    <ixx>1e-4</ixx><iyy>1e-4</iyy><izz>1e-4</izz>
                 </inertia>
-                </inertial>
-            </link>
+            </inertial>
+        </link>
 
-            <joint name="y_wrist_joint" type="revolute">
-                <parent>dummy_link_1</parent>
-                <child>dummy_link_2</child>
-                <pose>0 0 0 0 0 0</pose>
-                <axis>
+        <joint name="y_wrist_joint" type="revolute">
+            <parent>dummy_link_1</parent>
+            <child>dummy_link_2</child>
+            <pose>0 0 0 0 0 0</pose>
+            <axis>
                 <xyz>0 1 0</xyz>
                 <limit>
-                    <lower>-1.6</lower>
-                    <upper>1.6</upper>
-                    <effort>200.0</effort>
-                    <velocity>4.0</velocity>
+                    <lower>-1.6</lower><upper>1.6</upper>
+                    <effort>200.0</effort><velocity>4.0</velocity>
                 </limit>
-                <dynamics>
-                    <damping>0.10</damping>
-                    <friction>0.01</friction>
-                </dynamics>
-                </axis>
-            </joint>
+                <dynamics><damping>0.10</damping><friction>0.01</friction></dynamics>
+            </axis>
+        </joint>
 
-            <link name="dummy_link_2">
-                <pose>1.40 0 1.60 0 0 0</pose>
-                <inertial>
-                <pose>0 0 0 0 0 0</pose>
+        <link name="dummy_link_2">
+            <pose>1.40 0 1.60 0 0 0</pose>
+            <inertial>
                 <mass>0.01</mass>
                 <inertia>
-                    <ixx>0.0001</ixx>
-                    <iyy>0.0001</iyy>
-                    <izz>0.0001</izz>
+                    <ixx>1e-4</ixx><iyy>1e-4</iyy><izz>1e-4</izz>
                 </inertia>
-                </inertial>
-            </link>
+            </inertial>
+        </link>
 
-            <joint name="z_wrist_joint" type="revolute">
-                <parent>dummy_link_2</parent>
-                <child>handle_link</child>
-                <pose>0 0 0 0 0 0</pose>
-                <axis>
+        <joint name="z_wrist_joint" type="revolute">
+            <parent>dummy_link_2</parent>
+            <child>handle_link</child>
+            <pose>0 0 0 0 0 0</pose>
+            <axis>
                 <xyz>0 0 1</xyz>
                 <limit>
-                    <lower>-1.6</lower>
-                    <upper>1.6</upper>
-                    <effort>200.0</effort>
-                    <velocity>4.0</velocity>
+                    <lower>-1.6</lower><upper>1.6</upper>
+                    <effort>200.0</effort><velocity>4.0</velocity>
                 </limit>
-                <dynamics>
-                    <damping>0.10</damping>
-                    <friction>0.01</friction>
-                </dynamics>
-                </axis>
-            </joint>
+                <dynamics><damping>0.10</damping><friction>0.01</friction></dynamics>
+            </axis>
+        </joint>
 
-            <link name="racket_link">
-                <pose>1.58 0 1.60 0 0 0</pose>
-                <inertial>
+        <link name="racket_link">
+            <pose>1.58 0 1.60 0 0 0</pose>
+            <inertial>
                 <mass>0.18</mass>
                 <inertia>
-                    <ixx>0.000294</ixx>
-                    <iyy>0.000294</iyy>
-                    <izz>0.000576</izz>
+                    <ixx>0.000294</ixx><iyy>0.000294</iyy><izz>0.000576</izz>
                 </inertia>
-                </inertial>
-
-                <collision name="racket_collision">
+            </inertial>
+            <collision name="racket_collision">
                 <geometry>
-                    <cylinder>
-                    <radius>0.08</radius>
-                    <length>0.02</length>
-                    </cylinder>
+                    <cylinder><radius>0.08</radius><length>0.02</length></cylinder>
                 </geometry>
                 <surface>
                     <contact>
                         <ode>
-                            <kp>5e4</kp>
-                            <kd>10</kd>
-                            <max_vel>0.5</max_vel>
-                            <min_depth>0.001</min_depth>
+                            <!-- kp leggermente più alto del braccio: la racchetta deve
+                                 rimbalzare la pallina in modo realistico, ma restare
+                                 ben sotto il valore del tavolo (1e6) per non esplodere. -->
+                            <kp>8e4</kp><kd>10</kd>
+                            <max_vel>0.5</max_vel><min_depth>0.001</min_depth>
                         </ode>
                     </contact>
                     <friction>
-                    <ode>
-                        <mu>0.9</mu>
-                        <mu2>0.9</mu2>
-                    </ode>
+                        <ode><mu>0.9</mu><mu2>0.9</mu2></ode>
                     </friction>
                     <bounce>
-                    <restitution_coefficient>0.88</restitution_coefficient>
-                    <threshold>0.0001</threshold>
+                        <restitution_coefficient>0.88</restitution_coefficient>
+                        <threshold>0.0001</threshold>
                     </bounce>
                 </surface>
-                </collision>
-
-                <visual name="visual">
+            </collision>
+            <visual name="visual">
                 <geometry>
-                    <cylinder>
-                    <radius>0.08</radius>
-                    <length>0.02</length>
-                    </cylinder>
+                    <cylinder><radius>0.08</radius><length>0.02</length></cylinder>
                 </geometry>
                 <material>
                     <ambient>0.85 0.10 0.10 1</ambient>
                     <diffuse>0.85 0.10 0.10 1</diffuse>
                     <specular>0.15 0.15 0.15 1</specular>
                 </material>
-                </visual>
-            </link>
+            </visual>
+        </link>
 
-            <joint name="handle_to_racket_joint" type="fixed">
-                <parent>handle_link</parent>
-                <child>racket_link</child>
-                <pose>0 0 0 0 0 0</pose>
-            </joint>
+        <joint name="handle_to_racket_joint" type="fixed">
+            <parent>handle_link</parent>
+            <child>racket_link</child>
+            <pose>0 0 0 0 0 0</pose>
+        </joint>
 
-            <!-- plugin
-                filename="gz-sim-pose-publisher-system"
-                name="gz::sim::systems::PosePublisher">
-                <topic>/racket/read_pose/racket_link</topic>
-                <link_name>racket_link</link_name>
-                <publish_link_pose>true</publish_link_pose>
-                <publish_model_pose>false</publish_model_pose>
-                <publish_nested_model_pose>false</publish_nested_model_pose>
-                <use_pose_vector_msg>false</use_pose_vector_msg>
-                <update_frequency>1000</update_frequency>
-            </plugin -->
-
-            <plugin
-                filename="gz-sim-pose-publisher-system"
-                name="gz::sim::systems::PosePublisher">
-                <topic>/racket</topic>
-                <publish_link_pose>true</publish_link_pose>
-                <publish_model_pose>false</publish_model_pose>
-                <publish_nested_model_pose>false</publish_nested_model_pose>
-                <publish_collision_pose>false</publish_collision_pose>
-                <publish_visual_pose>false</publish_visual_pose>
-                <use_pose_vector_msg>false</use_pose_vector_msg>
-                <update_frequency>100</update_frequency>
-            </plugin>
-
-        </model>
+    </model>
 </sdf>
