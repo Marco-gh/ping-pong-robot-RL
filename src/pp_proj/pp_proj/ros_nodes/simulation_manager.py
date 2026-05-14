@@ -8,12 +8,15 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 
+from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool
 from geometry_msgs.msg import Pose, Twist, PoseStamped
 from ros_gz_interfaces.msg import Contacts
 from ros_gz_interfaces.srv import ControlWorld
 from pp_proj_interfaces.srv import SetBallState, GetReward
 from std_srvs.srv import Trigger
+
+from pp_proj.ros_nodes.kinematic import forward_kinematics
 
 from pp_proj.launch.config import (
     TABLETOP_HEIGHT,
@@ -24,7 +27,9 @@ from pp_proj.launch.config import (
     MIN_BALL_Y,
     MAX_BALL_Y,
     MIN_BALL_Z,
-    MAX_BALL_Z
+    MAX_BALL_Z,
+    RACKET_LINK_RADIUS,
+    PHYSICS_EXPLOSION_LIMIT,
 )
 
 RACKET_HIT_REWARD = 25.0
@@ -88,6 +93,11 @@ class SimulationManager(Node):
         # Ogni pose con sim-time <= questo valore viene scartata silenziosamente
         # durante la fase 'starting' (è un messaggio della traiettoria precedente).
         self._reset_ball_time_threshold: float = 0.0
+
+        self._JOINT_ORDER = [
+            'waist_joint', 'shoulder_joint', 'elbow_joint',
+            'x_wrist_joint', 'y_wrist_joint', 'z_wrist_joint',
+        ]
 
         # ============================================================
         # Stato racchetta
@@ -184,11 +194,14 @@ class SimulationManager(Node):
             callback_group=self._cb_group,
         )
 
-        self.racket_pose_sub = self.create_subscription(
-            PoseStamped,
-            '/model/manipulator_model/link/racket_link/pose',
-            self._racket_pose_callback,
-            pose_qos,
+
+        self._joint_positions: dict = {}
+
+        self.joint_state_sub = self.create_subscription(
+            JointState,
+            '/arm/joint_state',
+            self._joint_state_callback,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
             callback_group=self._cb_group,
         )
 
@@ -315,9 +328,24 @@ class SimulationManager(Node):
             if self.phase in ('starting', 'active'):
                 self._terminate_episode(
                     'ball_pos non finita nella callback pose.',
-                    terminal_reward=0,
+                    terminal_reward=0.0,
                 )
             return
+        
+        pos_norm = np.linalg.norm(pos)
+        if pos_norm > PHYSICS_EXPLOSION_LIMIT:
+            if self.phase in ('starting', 'active'):
+                self.get_logger().warn(
+                    f'Posa ODE esplosa scartata: |pos|={pos_norm:.1f}m',
+                    throttle_duration_sec=1.0,
+                )
+            # In fase active, forza terminazione senza penalty
+            if self.phase == 'active':
+                self._terminate_episode(
+                    f'Esplosione numerica ODE: |pos|={pos_norm:.1f}m',
+                    terminal_reward=0.0,
+                )
+            return  # NON incrementa ignored_starting_poses
 
         now = self._stamp_to_sec(msg.header.stamp)
 
@@ -334,26 +362,26 @@ class SimulationManager(Node):
             if not np.isfinite(dist_from_p0):
                 return
 
-            if dist_from_p0 > self.starting_pose_tolerance:
-                self.ignored_starting_poses += 1
-                if self.ignored_starting_poses <= 5:
-                    self.get_logger().warn(
-                        f'Pose ignorata durante starting: '
-                        f'pos={np.round(pos, 2).tolist()}, '
-                        f'attesa vicino a p0={np.round(self.expected_p0, 2).tolist()}, '
-                        f'dist={dist_from_p0:.2f}'
-                    )
-                if self.ignored_starting_poses >= 30:
-                    self.get_logger().error(
-                        f'Pallina non arriva vicino a p0 dopo {self.ignored_starting_poses} '
-                        f'pose ignorate (dist attuale={dist_from_p0:.2f}m). '
-                        f'Forzo terminazione per reset.'
-                    )
-                    self._terminate_episode(
-                        'Fallimento starting: pallina non raggiunge p0.',
-                        terminal_reward=0.0,
-                    )
-                return
+            # if dist_from_p0 > self.starting_pose_tolerance:
+            #     self.ignored_starting_poses += 1
+            #     if self.ignored_starting_poses <= 5:
+            #         self.get_logger().warn(
+            #             f'Pose ignorata durante starting: '
+            #             f'pos={np.round(pos, 2).tolist()}, '
+            #             f'attesa vicino a p0={np.round(self.expected_p0, 2).tolist()}, '
+            #             f'dist={dist_from_p0:.2f}'
+            #         )
+            #     if self.ignored_starting_poses >= 30:
+            #         self.get_logger().error(
+            #             f'Pallina non arriva vicino a p0 dopo {self.ignored_starting_poses} '
+            #             f'pose ignorate (dist attuale={dist_from_p0:.2f}m). '
+            #             f'Forzo terminazione per reset.'
+            #         )
+            #         self._terminate_episode(
+            #             'Fallimento starting: pallina non raggiunge p0.',
+            #             terminal_reward=0.0,
+            #         )
+            #     return
 
             # Posa valida → attivazione atomica con lock
             with self._terminate_lock:
@@ -391,24 +419,40 @@ class SimulationManager(Node):
         self._prev_ball_pos = pos
         self._prev_ball_time = now
 
-    def _racket_pose_callback(self, msg: PoseStamped):
-        p = msg.pose.position
-        pos = np.array([p.x, p.y, p.z], dtype=np.float64)
+    def _joint_state_callback(self, msg: JointState):
+        for name, pos in zip(msg.name, msg.position):
+            self._joint_positions[name] = float(pos)
 
-        if not np.all(np.isfinite(pos)):
+        if not all(k in self._joint_positions for k in self._JOINT_ORDER):
+            return  # joint state ancora incompleto
+
+        q = [self._joint_positions[k] for k in self._JOINT_ORDER]
+
+        # FK in frame braccio (wrist→tip = L4 = 0.10m)
+        pos_arm, R06 = forward_kinematics(q)
+
+        # Correzione: il centro della racket_link è a RACKET_LINK_RADIUS = 0.08m
+        # oltre il tip dell'handle, lungo l'asse di approccio n = R06[:,0]
+        n = R06[:, 0]
+        pos_arm = pos_arm + RACKET_LINK_RADIUS * n
+
+        # Trasformazione frame braccio → world
+        # Base: (1.60, 0, 0), Rz(π) → x_w = 1.60 - x_arm, y_w = -y_arm, z_w = z_arm
+        pos_world = np.array([1.60 - pos_arm[0], -pos_arm[1], pos_arm[2]])
+
+        if not np.all(np.isfinite(pos_world)):
             return
 
         now = self._stamp_to_sec(msg.header.stamp)
-
         if self._prev_racket_pos is not None and self._prev_racket_time is not None:
             dt = now - self._prev_racket_time
             if dt > 1e-6:
-                vel = (pos - self._prev_racket_pos) / dt
+                vel = (pos_world - self._prev_racket_pos) / dt
                 if np.all(np.isfinite(vel)):
                     self.current_racket_vel = vel
 
-        self.current_racket_pos = pos
-        self._prev_racket_pos = pos
+        self.current_racket_pos = pos_world
+        self._prev_racket_pos = pos_world
         self._prev_racket_time = now
 
     # ================================================================
