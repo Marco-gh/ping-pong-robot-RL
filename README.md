@@ -14,7 +14,7 @@ This project has been developed and tested with:
 
 ## Installation
 - You need to install ROS 2 Jazzy Jalisco from [this link](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
-- The correct version of Gazebo is available [here](https://gazebosim.org/docs/latest/ros_installation/) \
+- The correct version of Gazebo is available [here](https://gazebosim.org/docs/harmonic/install_ubuntu/#binary-installation-on-ubuntu) \
 You'll also need additional packages that can be installed via apt (sudo apt install “package name”):
 - ros-jazzy-ros-gz-bridge
 - ros-jazzy-ros-gz
