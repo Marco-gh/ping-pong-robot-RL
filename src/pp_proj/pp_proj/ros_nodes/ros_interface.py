@@ -14,8 +14,7 @@ from std_msgs.msg import Float64, Bool
 from geometry_msgs.msg import PoseStamped
 from std_srvs.srv import Trigger
 from sensor_msgs.msg import JointState
-from ros_gz_interfaces.srv import ControlWorld
-from pp_proj_interfaces.srv import GetReward
+from pp_proj_interfaces.srv import StepSim
 
 from scipy.spatial.transform import Rotation
 
@@ -92,6 +91,15 @@ class RosInterface(Node):
         # (palla posizionata, sim in pausa pronta a partire).
         self._episode_ready = False
 
+        # Velocità pallina calcolata numericamente dalle pose consecutive
+        self._ball_vel = np.zeros(3, dtype=np.float32)
+        self._prev_ball_pos_ros = None
+        self._prev_ball_time_ros = None
+
+        # Contatore aggiornamenti posa: usato da step_simulation per sincronizzarsi
+        # con i callback ROS dopo che Gazebo ha completato i suoi step.
+        self._ball_update_count = 0
+
         # ============================================================
         # Subscribers
         # ============================================================
@@ -138,12 +146,17 @@ class RosInterface(Node):
             '/simulation_manager/start_episode',
         )
 
-        self._get_reward_client = self.create_client(
-            GetReward,
-            '/simulation_manager/get_reward',
+        # step_sim: avanza Gazebo di N step e restituisce reward+done in
+        # modo sincrono rispetto ai callback del SimulationManager.
+        # Sostituisce la vecchia coppia (ControlWorld + GetReward).
+        self._step_sim_client = self.create_client(
+            StepSim,
+            '/simulation_manager/step_sim',
         )
 
-        self.control_world_client = self.create_client(ControlWorld, '/world/ping_pong_world/control')
+        # Cache dell'ultimo risultato di step_sim, letta da get_reward_and_done()
+        self._last_reward: float = 0.0
+        self._last_episode_done: bool = False
 
         self.get_logger().info('RosInterface inizializzata.')
 
@@ -171,9 +184,21 @@ class RosInterface(Node):
         # La terminazione fisica vera viene gestita nel SimulationManager.
         ball_pos = np.clip(ball_pos, [-10.0, -10.0, -2.0], [10.0, 10.0, 5.0])
 
+        now = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+
         with self._lock:
+            if self._prev_ball_pos_ros is not None and self._prev_ball_time_ros is not None:
+                dt = now - self._prev_ball_time_ros
+                if dt > 1e-6:
+                    vel = (ball_pos - self._prev_ball_pos_ros) / dt
+                    if np.all(np.isfinite(vel)) and np.linalg.norm(vel) < 50.0:
+                        self._ball_vel = vel.astype(np.float32)
+
             self._ball_pos = ball_pos.astype(np.float32)
+            self._prev_ball_pos_ros = ball_pos.copy()
+            self._prev_ball_time_ros = now
             self._ball_received = True
+            self._ball_update_count += 1
 
     def _racket_cb(self, msg: PoseStamped):
         racket_pos = np.array(
@@ -297,23 +322,14 @@ class RosInterface(Node):
 
     def get_reward_and_done(self) -> tuple[float, bool]:
         """
-        Chiama il service get_reward del SimulationManager e restituisce
-        (reward, episode_done) calcolati sul momento, sincronizzati con lo
-        step della simulazione appena eseguito.
+        Restituisce (reward, episode_done) dalla cache dell'ultimo step_sim.
+
+        I valori sono già sincronizzati con i callback del SimulationManager:
+        step_simulation() aspetta che handle_step_sim risponda solo dopo aver
+        elaborato contact e posa dello step.
         """
-        future = self._get_reward_client.call_async(GetReward.Request())
-
-        deadline = time.time() + 5.0
-        while not future.done():
-            if time.time() > deadline:
-                raise RuntimeError('Service get_reward: timeout dopo 5s')
-            time.sleep(0.001)
-
-        result = future.result()
-        if result is None:
-            raise RuntimeError('Service get_reward: nessuna risposta')
-
-        return float(result.reward), bool(result.episode_done)
+        with self._lock:
+            return self._last_reward, self._last_episode_done
 
     def send_command(self, target_pose: np.ndarray):
         """
@@ -415,7 +431,7 @@ class RosInterface(Node):
         services = [
             (self._reset_episode_client, 'reset_episode'),
             (self._start_episode_client, 'start_episode'),
-            (self._get_reward_client, 'get_reward'),
+            (self._step_sim_client, 'step_sim'),
         ]
 
         for client, name in services:
@@ -510,17 +526,35 @@ class RosInterface(Node):
         return result
 
     def step_simulation(self, dt: float):
-        # Gazebo step size is 0.001
+        """
+        Avanza la simulazione di dt secondi.
+
+        Chiama il service step_sim del SimulationManager, che:
+          1. Fa avanzare Gazebo di n_steps.
+          2. Aspetta internamente che contact + posa siano processati (FIFO).
+          3. Risponde con reward e done già coerenti con lo step.
+
+        Il risultato è messo in cache e letto da get_reward_and_done().
+        """
         steps = max(1, int(dt / 0.001))
-        req = ControlWorld.Request()
-        req.world_control.multi_step = steps
-        
-        # Gym runs in main thread, ROS spins in daemon thread.
-        future = self.control_world_client.call_async(req)
-        
-        # Wait for the future to finish (since we are not in the ROS executor thread, we can block here)
+        req = StepSim.Request()
+        req.n_steps = steps
+
+        future = self._step_sim_client.call_async(req)
+
+        deadline = time.time() + 10.0
         while rclpy.ok() and not future.done():
+            if time.time() > deadline:
+                raise RuntimeError('step_sim: timeout dopo 10s')
             time.sleep(0.001)
+
+        result = future.result()
+        if result is None:
+            raise RuntimeError('step_sim: nessuna risposta')
+
+        with self._lock:
+            self._last_reward = float(result.reward)
+            self._last_episode_done = bool(result.episode_done)
 
     def _clip_joints(self, q) -> np.ndarray:
         q = np.asarray(q, dtype=np.float64).reshape(self.n_joints)

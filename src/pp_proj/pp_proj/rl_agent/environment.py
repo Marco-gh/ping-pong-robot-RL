@@ -30,7 +30,7 @@ class PingPongEnv(gym.Env):
         self.desired_racket_state = np.zeros(6, dtype=np.float32)
 
         # Observation space
-        # Racket actual state (position + orientation, 6 DoF) + Ball State (position, 3 DoF)
+        # Ball State (position, 3 DoF) + Racket actual state (position + orientation, 6 DoF)
         self.observation_space = gym.spaces.Box(
             low=-np.inf,
             high=np.inf,
@@ -70,7 +70,7 @@ class PingPongEnv(gym.Env):
 
         if terminated or truncated:
             print(
-                f'[Ep {self._episode_count}] '
+                f'[________________EP {self._episode_count}]________________'
                 f'steps={self.step_count} | '
                 f'reward={self._episode_reward:+.2f} | '
                 f'{"terminated" if terminated else "truncated"}'
@@ -85,12 +85,16 @@ class PingPongEnv(gym.Env):
         self._episode_reward = 0.0
         self._episode_count += 1
 
-        self.sim.reset_episode()
-        self.sim.start_episode()
-
-        self.sim.step_simulation(self.control_dt)
-
-        self._state = self.sim.get_state()
+        for attempt in range(5):
+            self.sim.reset_episode()
+            self.sim.start_episode()
+            self.sim.step_simulation(self.control_dt)
+            self._state = self.sim.get_state()
+            _, episode_done = self.sim.get_reward_and_done()
+            if not episode_done:
+                break
+            if attempt < 4:
+                print(f'[Reset] Episodio già terminato prima del primo step (tentativo {attempt+1}/5), riprovo.')
 
         return self._get_obs(), {}
     
@@ -114,12 +118,11 @@ class PingPongEnv(gym.Env):
         racket_roll = np.interp(racket_position[3], [MIN_RACKET_ROLL, MAX_RACKET_ROLL], [-1, 1])
         racket_pitch = np.interp(racket_position[4], [MIN_RACKET_PITCH, MAX_RACKET_PITCH], [-1, 1])
         racket_yaw = np.interp(racket_position[5], [MIN_RACKET_YAW, MAX_RACKET_YAW], [-1, 1])
-        return np.array([ball_x, ball_y, ball_z, racket_x, racket_y, racket_z, racket_roll, racket_pitch, racket_yaw], dtype=np.float32)
+        return np.array([ball_x, ball_y, ball_z, racket_x, racket_y, racket_z,
+                         racket_roll, racket_pitch, racket_yaw], dtype=np.float32)
 
     def _get_obs(self):
         state = np.asarray(self._state, dtype=np.float32).reshape(9)
-
         ball_position = state[0:3]
         racket_state = state[3:9]
-
         return self._map_sim_to_state(ball_position, racket_state)

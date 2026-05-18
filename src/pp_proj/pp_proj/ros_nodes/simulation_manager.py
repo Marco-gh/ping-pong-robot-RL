@@ -1,11 +1,12 @@
 import threading
+import time
 
 import numpy as np
 
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 
 from sensor_msgs.msg import JointState
@@ -13,7 +14,7 @@ from std_msgs.msg import Bool
 from geometry_msgs.msg import Pose, Twist, PoseStamped
 from ros_gz_interfaces.msg import Contacts
 from ros_gz_interfaces.srv import ControlWorld
-from pp_proj_interfaces.srv import SetBallState, GetReward
+from pp_proj_interfaces.srv import SetBallState, GetReward, StepSim
 from std_srvs.srv import Trigger
 
 from pp_proj.ros_nodes.kinematic import forward_kinematics
@@ -35,13 +36,13 @@ from pp_proj.launch.config import (
 
 RACKET_HIT_REWARD = 25.0
 POINT_SCORED_REWARD = 100.0
-POINT_LOST_REWARD = -10.0
-FAULT_REWARD = -10.0
+POINT_LOST_REWARD = 0.0 # 10.0
+FAULT_REWARD = 0.0 # 10.0
 
 DIST_PENALTY_SCALE = 0.1
 APPROACH_REWARD_SCALE = 0.05
-POST_HIT_VX_SCALE = 5.0
-POST_HIT_Z_REWARD = 1.0
+POST_HIT_VX_SCALE = 0.0 # 5.0
+POST_HIT_Z_REWARD = 0.0 # 1.0
 
 # Fase starting: pose esplose tollerate prima di forzare reset.
 _MAX_EXPLODED_STARTING_POSES = 200
@@ -131,9 +132,15 @@ class SimulationManager(Node):
         self._prev_ball_time = None
 
         # ============================================================
-        # Callback group
+        # Callback groups
         # ============================================================
+        # Service handlers e client: possono girare in parallelo tra loro.
         self._cb_group = ReentrantCallbackGroup()
+
+        # Subscriber di stato (contact, posa pallina, joint): esecuzione
+        # sequenziale (FIFO). Garantisce che quando la posa di uno step è
+        # processata, tutti i contact dello stesso batch siano già elaborati.
+        self._cb_group_state = MutuallyExclusiveCallbackGroup()
 
         # ============================================================
         # Service clients
@@ -174,6 +181,16 @@ class SimulationManager(Node):
             callback_group=self._cb_group,
         )
 
+        # Sostituisce la coppia (ControlWorld + GetReward) chiamata dal
+        # RosInterface: avanza la sim di N step e risponde con reward+done
+        # solo dopo aver processato tutti i callback dello step.
+        self.step_sim_srv = self.create_service(
+            StepSim,
+            '/simulation_manager/step_sim',
+            self.handle_step_sim,
+            callback_group=self._cb_group,
+        )
+
         # ============================================================
         # Publisher verso RosInterface
         # ============================================================
@@ -184,14 +201,14 @@ class SimulationManager(Node):
         )
 
         # ============================================================
-        # Subscriber da Gazebo
+        # Subscriber da Gazebo  (MutuallyExclusive → esecuzione FIFO)
         # ============================================================
         self.ball_contacts_sub = self.create_subscription(
             Contacts,
             '/ball/contacts',
             self.handle_ball_contacts,
             10,
-            callback_group=self._cb_group,
+            callback_group=self._cb_group_state,
         )
 
         pose_qos = QoSProfile(
@@ -204,7 +221,7 @@ class SimulationManager(Node):
             '/model/ping_pong_ball/pose',
             self._handle_ball_pose,
             pose_qos,
-            callback_group=self._cb_group,
+            callback_group=self._cb_group_state,
         )
 
         self._joint_positions = {}
@@ -214,7 +231,7 @@ class SimulationManager(Node):
             '/arm/joint_state',
             self._joint_state_callback,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
-            callback_group=self._cb_group,
+            callback_group=self._cb_group_state,
         )
 
         self._wait_for_services()
@@ -283,27 +300,37 @@ class SimulationManager(Node):
         # Serve per far eseguire il comando al plugin prima di dire "ready".
         await self._step_sim_async(POST_RESET_SETTLE_STEPS)
 
-        # Verifica leggera: se abbiamo ricevuto una posa post-reset,
-        # deve essere ragionevolmente vicina a p0.
-        if self.current_ball_pos is not None:
-            dist = np.linalg.norm(self.current_ball_pos - p0)
+        # Verifica post-reset con retry: se la pallina è lontana da p0,
+        # il plugin potrebbe non aver applicato il comando. Ritentiamo.
+        _MAX_RESET_RETRIES = 3
+        for retry in range(_MAX_RESET_RETRIES):
+            if self.current_ball_pos is not None:
+                dist = np.linalg.norm(self.current_ball_pos - p0)
 
-            self.get_logger().info(
-                f'Verifica post-reset: '
-                f'ball_pos={np.round(self.current_ball_pos, 3).tolist()}, '
-                f'p0={np.round(p0, 3).tolist()}, '
-                f'dist={dist:.3f}m'
-            )
-
-            if np.isfinite(dist) and dist > POST_RESET_MAX_DIST:
-                self.get_logger().warn(
-                    f'Reset sospetto: pallina lontana da p0 dopo set_ball_state '
-                    f'(dist={dist:.2f}m). Provo comunque il lancio.'
+                self.get_logger().info(
+                    f'Verifica post-reset (tentativo {retry+1}): '
+                    f'ball_pos={np.round(self.current_ball_pos, 3).tolist()}, '
+                    f'p0={np.round(p0, 3).tolist()}, '
+                    f'dist={dist:.3f}m'
                 )
-        else:
-            self.get_logger().warn(
-                'Verifica post-reset non disponibile: nessuna posa pallina ricevuta.'
-            )
+
+                if not np.isfinite(dist) or dist <= POST_RESET_MAX_DIST:
+                    break
+
+                self.get_logger().warn(
+                    f'Reset sospetto (dist={dist:.2f}m), riprovo set_ball_state '
+                    f'(tentativo {retry+1}/{_MAX_RESET_RETRIES}).'
+                )
+            else:
+                self.get_logger().warn(
+                    f'Verifica post-reset: nessuna posa ricevuta (tentativo {retry+1}).'
+                )
+
+            if retry < _MAX_RESET_RETRIES - 1:
+                ok = await self._set_ball_state_async(p0, v0)
+                if not ok:
+                    break
+                await self._step_sim_async(POST_RESET_SETTLE_STEPS)
 
         self.phase = 'idle'
 
@@ -682,8 +709,6 @@ class SimulationManager(Node):
             f'terminal_reward={self.terminal_reward:+.2f}'
         )
 
-        self._pause_sim_nowait()
-
     def _ball_out_of_bounds(self, pos: np.ndarray):
         x, y, z = pos
 
@@ -797,6 +822,39 @@ class SimulationManager(Node):
         response.episode_done = bool(self.episode_done)
         return response
 
+    async def handle_step_sim(self, request, response):
+        """
+        Service sincrono per l'agente RL: avanza Gazebo di n_steps, poi
+        aspetta che i callback di stato (contact + posa) siano elaborati
+        prima di rispondere con reward e done.
+
+        Garanzia di ordine:
+          - contact e posa condividono _cb_group_state (MutuallyExclusive)
+            → vengono eseguiti uno alla volta in ordine FIFO.
+          - Gazebo pubblica contact durante la fisica e posa alla fine dello
+            step, quindi il contact arriva prima nel buffer.
+          - Aspettando che _prev_ball_time cambi (posa processata), tutti i
+            contact dello stesso batch sono già stati elaborati.
+        """
+        n_steps = max(1, int(request.n_steps))
+        prev_ball_time = self._prev_ball_time
+
+        await self._step_sim_async(n_steps)
+
+        # Attendi che la posa del ball si aggiorni: significa che tutti i
+        # contact dello stesso batch (processati prima, stesso gruppo FIFO)
+        # sono già stati elaborati.
+        for _ in range(500):
+            time.sleep(0.001)
+            if self._prev_ball_time != prev_ball_time:
+                break
+
+        response.reward = self.get_reward()
+        response.episode_done = bool(self.episode_done)
+        response.success = True
+        response.message = ''
+        return response
+
     def get_reward(self) -> float:
         # Reward terminale mantenuta fino al reset successivo.
         if self.episode_done:
@@ -845,7 +903,6 @@ class SimulationManager(Node):
 
             return terminal
 
-        # Reward denso.
         if racket_pos is None or not np.all(np.isfinite(racket_pos)):
             return float(reward)
 
