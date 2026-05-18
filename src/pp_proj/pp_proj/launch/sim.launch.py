@@ -83,6 +83,7 @@ def generate_launch_description():
 
                 # Pose pallina: Gazebo -> ROS
                 '/model/ping_pong_ball/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose',
+
             ],
         ),
     ])

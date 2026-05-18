@@ -69,6 +69,7 @@ class SimulationManager(Node):
 
         self.world_name = 'ping_pong_world'
         self.shot_count = 0
+        self._ep_step_count = 0
 
         # ============================================================
         # Stato episodio
@@ -374,6 +375,13 @@ class SimulationManager(Node):
 
         self.phase = 'starting'
         self.shot_count += 1
+        self._ep_step_count = 0
+
+        self.get_logger().info(
+            f'[EP START shot={self.shot_count}] '
+            f'p0={np.round(self.expected_p0, 3).tolist()} '
+            f'v0={np.round(self.expected_v0, 3).tolist()}'
+        )
 
         response.success = True
         response.message = 'Episodio avviato.'
@@ -705,8 +713,10 @@ class SimulationManager(Node):
             self.terminal_reward = float(terminal_reward)
 
         self.get_logger().info(
-            f'Episodio terminato: {reason} | '
-            f'terminal_reward={self.terminal_reward:+.2f}'
+            f'[EP END shot={self.shot_count} step={self._ep_step_count}] '
+            f'{reason} | '
+            f'bounced={self.has_bounced} hit={self.racket_hit} '
+            f'reward={self.terminal_reward:+.2f}'
         )
 
     def _ball_out_of_bounds(self, pos: np.ndarray):
@@ -837,6 +847,7 @@ class SimulationManager(Node):
             contact dello stesso batch sono già stati elaborati.
         """
         n_steps = max(1, int(request.n_steps))
+        self._ep_step_count += 1
         prev_ball_time = self._prev_ball_time
 
         await self._step_sim_async(n_steps)
@@ -853,6 +864,21 @@ class SimulationManager(Node):
         response.episode_done = bool(self.episode_done)
         response.success = True
         response.message = ''
+
+        if self._ep_step_count % 5 == 0 or response.episode_done:
+            ball_str = (np.round(self.current_ball_pos, 3).tolist()
+                        if self.current_ball_pos is not None else 'N/A')
+            vel_str = (np.round(self.current_ball_vel, 3).tolist()
+                       if self.current_ball_vel is not None else 'N/A')
+            racket_str = (np.round(self.current_racket_pos, 3).tolist()
+                          if self.current_racket_pos is not None else 'N/A')
+            self.get_logger().info(
+                f'[S{self.shot_count} step da sim={self._ep_step_count:3d}] '
+                f'ball da sim={ball_str} vel da sim={vel_str} '
+                f'racket da sim={racket_str} '
+                f'reward da sim={response.reward:+.4f} done={response.episode_done}'
+            )
+
         return response
 
     def get_reward(self) -> float:

@@ -19,6 +19,7 @@ from pp_proj_interfaces.srv import StepSim
 from scipy.spatial.transform import Rotation
 
 import pp_proj.ros_nodes.kinematic as kin
+from pp_proj.launch.config import RACKET_LINK_RADIUS
 
 
 class RosInterface(Node):
@@ -112,13 +113,6 @@ class RosInterface(Node):
         )
 
         self.create_subscription(
-            PoseStamped,
-            '/model/manipulator_model/link/racket_link/pose',
-            self._racket_cb,
-            qos_sensor,
-        )
-
-        self.create_subscription(
             JointState,
             '/arm/joint_state',
             self._joint_cb,
@@ -157,6 +151,9 @@ class RosInterface(Node):
         # Cache dell'ultimo risultato di step_sim, letta da get_reward_and_done()
         self._last_reward: float = 0.0
         self._last_episode_done: bool = False
+
+        # Contatore globale comandi inviati (throttle log)
+        self._cmd_count = 0
 
         self.get_logger().info('RosInterface inizializzata.')
 
@@ -293,6 +290,24 @@ class RosInterface(Node):
         with self._lock:
             self._joint_pos = q.astype(np.float32)
 
+        try:
+            pos_arm, R06 = kin.forward_kinematics(q.tolist())
+            n = R06[:, 0]
+            pos_arm = pos_arm + RACKET_LINK_RADIUS * n
+            pos_world = np.array([
+                1.60 - pos_arm[0],
+                -pos_arm[1],
+                pos_arm[2],
+            ], dtype=np.float64)
+            if np.all(np.isfinite(pos_world)):
+                rpy = Rotation.from_matrix(R06).as_euler('xyz', degrees=False).astype(np.float32)
+                with self._lock:
+                    self._racket_pos = pos_world.astype(np.float32)
+                    if np.all(np.isfinite(rpy)):
+                        self._racket_rpy = rpy
+        except Exception:
+            pass
+
     def _episode_ready_cb(self, msg: Bool):
         with self._lock:
             self._episode_ready = bool(msg.data)
@@ -382,6 +397,15 @@ class RosInterface(Node):
             )
             return
 
+        self._cmd_count += 1
+        if self._cmd_count % 10 == 1:
+            self.get_logger().info(
+                f'[CMD #{self._cmd_count}] '
+                f'target xyz=[{target_pose[0]:.3f} {target_pose[1]:.3f} {target_pose[2]:.3f}] '
+                f'rpy=[{target_pose[3]:.3f} {target_pose[4]:.3f} {target_pose[5]:.3f}] '
+                f'q={np.round(q_cmd, 3).tolist()}'
+            )
+
         for i, pub in enumerate(self.joint_cmd_pubs):
             msg = Float64()
             msg.data = float(q_cmd[i])
@@ -392,9 +416,12 @@ class RosInterface(Node):
         Chiama il service reset_episode del SimulationManager e aspetta
         che la palla sia posizionata e la sim sia in pausa pronta a partire.
         """
+        self.get_logger().info('[RESET] reset_episode chiamato.')
+
         with self._lock:
             self._episode_ready = False
             self._ball_received = False
+            self._cmd_count = 0
 
         self._call_trigger(
             self._reset_episode_client,
@@ -404,6 +431,7 @@ class RosInterface(Node):
         # Aspetta che il SimulationManager segnali che l'episodio è pronto
         # (palla posizionata + sim in pausa).
         self._wait_episode_ready(timeout=5.0)
+        self.get_logger().info('[RESET] Episodio pronto, sim in pausa.')
 
     def start_episode(self):
         """
@@ -412,6 +440,8 @@ class RosInterface(Node):
 
         Presuppone che reset_episode() sia già stato chiamato e completato.
         """
+        self.get_logger().info('[START] start_episode chiamato.')
+
         with self._lock:
             self._ball_received = False
 
@@ -555,6 +585,11 @@ class RosInterface(Node):
         with self._lock:
             self._last_reward = float(result.reward)
             self._last_episode_done = bool(result.episode_done)
+
+        if result.episode_done:
+            self.get_logger().info(
+                f'[STEP] episode_done=True reward={result.reward:+.4f}'
+            )
 
     def _clip_joints(self, q) -> np.ndarray:
         q = np.asarray(q, dtype=np.float64).reshape(self.n_joints)

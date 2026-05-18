@@ -99,7 +99,7 @@ def run_test_launches(
 def train_small_agent(
     ros,
     algo: str = 'ddpg',
-    timesteps: int = 10000,
+    timesteps: int = 50000,
     control_dt: float = 0.05,
     max_episode_steps: int = 100,
     model_path: str = './models/ddpg_pingpong_small',
@@ -180,7 +180,7 @@ def main():
     parser.add_argument(
         '--timesteps',
         type=int,
-        default=10000,
+        default=50000,
         help='Numero di step totali per il training breve.',
     )
     parser.add_argument(

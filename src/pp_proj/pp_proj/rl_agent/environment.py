@@ -68,12 +68,25 @@ class PingPongEnv(gym.Env):
             "step_count": self.step_count,
         }
 
+        if self.step_count % 10 == 1:
+            b = self._state
+            print(
+                f'[EP {self._episode_count:4d} step {self.step_count:3d} '
+                f'ball da env=[{b[0]:+.3f} {b[1]:+.3f} {b[2]:+.3f}] '
+                f'racket da env=[{b[3]:+.3f} {b[4]:+.3f} {b[5]:+.3f} '
+                f'rpy da env={b[6]:+.3f} {b[7]:+.3f} {b[8]:+.3f}] '
+                f'action da env=[{" ".join(f"{a:+.2f}" for a in action)}] '
+                f'target da env=[{target_pose[0]:.3f} {target_pose[1]:.3f} {target_pose[2]:.3f}] '
+                f'reward da env={reward:+.4f}]'
+            )
+
         if terminated or truncated:
             print(
-                f'[________________EP {self._episode_count}]________________'
-                f'steps={self.step_count} | '
-                f'reward={self._episode_reward:+.2f} | '
-                f'{"terminated" if terminated else "truncated"}'
+                f'\n>>> EP {self._episode_count:4d} {"TERM" if terminated else "TRUNC":5s} | '
+                f'steps={self.step_count:4d} | '
+                f'reward_tot={self._episode_reward:+8.2f} | '
+                f'ball da env=[{self._state[0]:+.3f} {self._state[1]:+.3f} {self._state[2]:+.3f}] '
+                f'racket da env=[{self._state[3]:+.3f} {self._state[4]:+.3f} {self._state[5]:+.3f}]\n'
             )
 
         return obs, float(reward), bool(terminated), bool(truncated), info
@@ -84,6 +97,8 @@ class PingPongEnv(gym.Env):
         self.step_count = 0
         self._episode_reward = 0.0
         self._episode_count += 1
+
+        print(f'\n--- RESET ep={self._episode_count} ---')
 
         for attempt in range(5):
             self.sim.reset_episode()
