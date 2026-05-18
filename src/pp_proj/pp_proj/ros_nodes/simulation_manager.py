@@ -36,13 +36,17 @@ from pp_proj.launch.config import (
 
 RACKET_HIT_REWARD = 25.0
 POINT_SCORED_REWARD = 100.0
-POINT_LOST_REWARD = 0.0 # 10.0
-FAULT_REWARD = 0.0 # 10.0
+POINT_LOST_REWARD = -10.0
+FAULT_REWARD = -5.0
 
-DIST_PENALTY_SCALE = 0.1
-APPROACH_REWARD_SCALE = 0.05
-POST_HIT_VX_SCALE = 0.0 # 5.0
-POST_HIT_Z_REWARD = 0.0 # 1.0
+DIST_SHAPING_SCALE = 3.0          # era 2.0
+APPROACH_REWARD_SCALE = 0.25      # era 0.05 — segnale di velocità troppo debole
+BALL_PREDICT_DT = 0.10            # look-ahead pre-rimbalzo
+BALL_PREDICT_DT_POST = 0.35       # look-ahead post-rimbalzo (orizzonte più lungo)
+BOUNCE_URGENCY = 3.0              # moltiplicatore shaping dopo il rimbalzo
+
+POST_HIT_VX_SCALE = 0.5           # era 0.0 — abilitato
+POST_HIT_Z_REWARD = 0.1           # era 0.0 — abilitato
 
 # Fase starting: pose esplose tollerate prima di forzare reset.
 _MAX_EXPLODED_STARTING_POSES = 200
@@ -94,6 +98,8 @@ class SimulationManager(Node):
         # Reward
         self.terminal_reward = 0.0
         self.hit_bonus_pending = False
+        self._prev_dist = None
+        self._was_bounced = False
 
         # Protezione contro doppie terminazioni e transizioni concorrenti.
         self._terminate_lock = threading.Lock()
@@ -682,6 +688,7 @@ class SimulationManager(Node):
         self.hit_bonus_pending = False
 
         self.terminal_reward = 0.0
+        self._prev_dist = None
 
         self.expected_p0 = None
         self.expected_v0 = None
@@ -857,7 +864,7 @@ class SimulationManager(Node):
         # sono già stati elaborati.
         for _ in range(500):
             time.sleep(0.001)
-            if self._prev_ball_time != prev_ball_time:
+            if self._prev_ball_time != prev_ball_time or self.episode_done:
                 break
 
         response.reward = self.get_reward()
@@ -906,7 +913,6 @@ class SimulationManager(Node):
             return 0.0
 
         if not np.all(np.isfinite(ball_vel)):
-            self.get_logger().warn('ball_vel non finita.')
             ball_vel = np.zeros(3, dtype=np.float64)
 
         reward = 0.0
@@ -918,15 +924,12 @@ class SimulationManager(Node):
 
         # Terminazioni geometriche.
         is_oob, oob_reason = self._ball_out_of_bounds(ball_pos)
-
         if is_oob:
             terminal = POINT_LOST_REWARD if self.racket_hit else 0.0
-
             self._terminate_episode(
                 f'Pallina fuori dai limiti ({oob_reason}).',
                 terminal_reward=terminal,
             )
-
             return terminal
 
         if racket_pos is None or not np.all(np.isfinite(racket_pos)):
@@ -936,36 +939,48 @@ class SimulationManager(Node):
             racket_vel = np.zeros(3, dtype=np.float64)
 
         if not self.racket_hit:
-            dist = np.linalg.norm(racket_pos - ball_pos)
+            # Rilevamento transizione pre → post rimbalzo.
+            # Reset _prev_dist: il target cambia, evita un picco spazzatura nel potential.
+            if self.has_bounced and not self._was_bounced:
+                self._was_bounced = True
+                self._prev_dist = None
+
+            urgency = BOUNCE_URGENCY if self.has_bounced else 1.0
+
+            # Target: posizione futura della palla con correzione gravità.
+            # Post-rimbalzo: orizzonte più lungo per anticipare il punto di impatto.
+            dt = BALL_PREDICT_DT_POST if self.has_bounced else BALL_PREDICT_DT
+            target = np.array([
+                ball_pos[0] + ball_vel[0] * dt,
+                ball_pos[1] + ball_vel[1] * dt,
+                ball_pos[2] + ball_vel[2] * dt - 0.5 * 9.81 * dt * dt,
+            ])
+
+            dist = np.linalg.norm(racket_pos - target)
 
             if np.isfinite(dist):
-                reward -= DIST_PENALTY_SCALE * dist
+                # Potential-based: reward positiva se ci avviciniamo al target.
+                if self._prev_dist is not None and np.isfinite(self._prev_dist):
+                    reward += urgency * DIST_SHAPING_SCALE * (self._prev_dist - dist)
+                self._prev_dist = dist
 
-            direction = ball_pos - racket_pos
+            # Componente di velocità del racket verso il target futuro.
+            direction = target - racket_pos
             d_norm = np.linalg.norm(direction)
-
             if np.isfinite(d_norm) and d_norm > 1e-6:
                 approach = np.dot(racket_vel, direction / d_norm)
-
                 if np.isfinite(approach):
-                    reward += APPROACH_REWARD_SCALE * np.clip(
-                        approach,
-                        -1.0,
-                        1.0,
+                    reward += urgency * APPROACH_REWARD_SCALE * np.clip(
+                        approach, -1.0, 1.0,
                     )
 
         else:
+            # Post-colpo: guida la palla verso il campo avversario.
             vx_toward = -ball_vel[0]
-
             if np.isfinite(vx_toward):
-                reward += POST_HIT_VX_SCALE * np.clip(
-                    vx_toward / 5.0,
-                    0.0,
-                    1.0,
-                )
+                reward += POST_HIT_VX_SCALE * np.clip(vx_toward / 5.0, 0.0, 1.0)
 
             min_safe_z = TABLETOP_HEIGHT + NET_HEIGHT + BALL_RADIUS
-
             if ball_pos[2] > min_safe_z:
                 reward += POST_HIT_Z_REWARD
 

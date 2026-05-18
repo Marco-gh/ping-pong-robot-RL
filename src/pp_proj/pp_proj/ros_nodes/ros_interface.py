@@ -566,7 +566,7 @@ class RosInterface(Node):
 
         Il risultato è messo in cache e letto da get_reward_and_done().
         """
-        steps = max(1, int(dt / 0.001))
+        steps = max(1, int(dt / 0.002))
         req = StepSim.Request()
         req.n_steps = steps
 
