@@ -9,6 +9,7 @@ rich
 empy==3.3.4
 catkin_pkg
 lark
+tensorboard
 
 # To be confirmed dependencies.
 setuptools
