@@ -17,6 +17,8 @@ from ros_gz_interfaces.srv import ControlWorld
 from pp_proj_interfaces.srv import SetBallState, GetReward, StepSim
 from std_srvs.srv import Trigger
 
+from scipy.spatial.transform import Rotation 
+
 from pp_proj.ros_nodes.kinematic import forward_kinematics
 
 from pp_proj.launch.config import (
@@ -123,11 +125,9 @@ class SimulationManager(Node):
         # ============================================================
         # Stato racchetta
         # ============================================================
-        self.current_racket_pos = None
+        self.racket_pos = None
+        self.racket_rpy = None
         self.current_racket_vel = np.zeros(3, dtype=np.float64)
-
-        self._prev_racket_pos = None
-        self._prev_racket_time = None
 
         # ============================================================
         # Stato pallina
@@ -231,14 +231,16 @@ class SimulationManager(Node):
             callback_group=self._cb_group_state,
         )
 
-        self._joint_positions = {}
+        qos_best_effort = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+        )
 
-        self.joint_state_sub = self.create_subscription(
-            JointState,
-            '/arm/joint_state',
-            self._joint_state_callback,
-            QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
-            callback_group=self._cb_group_state,
+        self.create_subscription(
+            PoseStamped,
+            '/model/ping_pong_racket/pose',
+            self._racket_cb,
+            qos_best_effort,
         )
 
         self._wait_for_services()
@@ -560,48 +562,44 @@ class SimulationManager(Node):
         self._prev_ball_time = now
 
     # ================================================================
-    # Joint state callback
+    # Racket pose callback
     # ================================================================
 
-    def _joint_state_callback(self, msg: JointState):
-        for name, pos in zip(msg.name, msg.position):
-            self._joint_positions[name] = float(pos)
+    def _racket_cb(self, msg: PoseStamped):
+        """Updates racket position and orientation (as RPY) from the pose message."""
 
-        if not all(k in self._joint_positions for k in self._JOINT_ORDER):
+        racket_pos = np.array(
+            [
+                msg.pose.position.x,
+                msg.pose.position.y,
+                msg.pose.position.z,
+            ],
+            dtype=np.float64,
+        )
+
+        if not np.all(np.isfinite(racket_pos)):
+            self.get_logger().warning(f'Racket Pose invalid: {racket_pos}.')
             return
 
-        q = [self._joint_positions[k] for k in self._JOINT_ORDER]
+        quat = np.array(
+            [
+                msg.pose.orientation.x,
+                msg.pose.orientation.y,
+                msg.pose.orientation.z,
+                msg.pose.orientation.w,
+            ],
+            dtype=np.float64,
+        )
 
-        pos_arm, R06 = forward_kinematics(q)
-
-        # Offset dalla cinematica al centro/frontale racchetta.
-        n = R06[:, 0]
-        pos_arm = pos_arm + RACKET_LINK_RADIUS * n
-
-        # Frame braccio → world: base a (1.60, 0, 0), rotazione Rz(pi).
-        pos_world = np.array([
-            1.60 - pos_arm[0],
-            -pos_arm[1],
-            pos_arm[2],
-        ], dtype=np.float64)
-
-        if not np.all(np.isfinite(pos_world)):
+        if not np.all(np.isfinite(quat)) or np.linalg.norm(quat) < 1e-8:
+            self.get_logger().warning(f'Racket quaternion invalid: {quat}.')
             return
+        
+        racket_rpy = Rotation.from_quat(quat).as_euler('xyz', degrees=False)
 
-        now = self._stamp_to_sec(msg.header.stamp)
-
-        if self._prev_racket_pos is not None and self._prev_racket_time is not None:
-            dt = now - self._prev_racket_time
-
-            if dt > 1e-6:
-                vel = (pos_world - self._prev_racket_pos) / dt
-
-                if np.all(np.isfinite(vel)):
-                    self.current_racket_vel = vel
-
-        self.current_racket_pos = pos_world
-        self._prev_racket_pos = pos_world
-        self._prev_racket_time = now
+        with self._lock:
+            self._racket_pos = racket_pos.astype(np.float32)
+            self._racket_rpy = racket_rpy.astype(np.float32)
 
     # ================================================================
     # Contact handler
@@ -877,8 +875,8 @@ class SimulationManager(Node):
                         if self.current_ball_pos is not None else 'N/A')
             vel_str = (np.round(self.current_ball_vel, 3).tolist()
                        if self.current_ball_vel is not None else 'N/A')
-            racket_str = (np.round(self.current_racket_pos, 3).tolist()
-                          if self.current_racket_pos is not None else 'N/A')
+            racket_str = (np.round(self.racket_pos, 3).tolist()
+                          if self.racket_pos is not None else 'N/A')
             self.get_logger().info(
                 f'[S{self.shot_count} step da sim={self._ep_step_count:3d}] '
                 f'ball da sim={ball_str} vel da sim={vel_str} '
@@ -899,7 +897,7 @@ class SimulationManager(Node):
 
         ball_pos = self.current_ball_pos
         ball_vel = self.current_ball_vel
-        racket_pos = self.current_racket_pos
+        racket_pos = self.racket_pos
         racket_vel = self.current_racket_vel
 
         if ball_pos is None:

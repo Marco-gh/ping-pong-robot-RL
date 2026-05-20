@@ -1,5 +1,7 @@
 from math import pi
 
+import numpy as np
+
 TABLETOP_LENGTH = 2.74
 TABLETOP_WIDTH = 1.525
 TABLETOP_HEIGHT = 0.76
@@ -15,6 +17,15 @@ NET_HEIGHT = 0.1525
 TABLETOP_OWN_RANGE_X = [0.0, TABLETOP_LENGTH / 2] # metà del tavolo
 TABLETOP_OPPONENT_RANGE_X = [0.0, - TABLETOP_LENGTH / 2] # metà del tavolo
 TABLETOP_RANGE_Y = [-TABLETOP_WIDTH / 2, TABLETOP_WIDTH / 2] # tutta la larghezza del tavolo
+
+ROBOT_BASE_X = 1.60
+ROBOT_BASE_Y = 0.0
+ROBOT_BASE_Z = 0.0
+ROBOT_BASE_ROTATION = np.array([
+                                [-1, 0, 0],
+                                [0, -1, 0],
+                                [0, 0, 1]
+                            ]) # 180° around Z
 
 TORSO_LINK_LENGTH = 1.60
 UPPER_ARM_LINK_LENGTH = 0.70
@@ -46,10 +57,32 @@ MIN_BALL_Z = 0.0
 MAX_BALL_Z = 5.0
 
 
+# Joint names for topic directory (defined in the SDF file)
+JOINT_NAMES = [
+    "waist_joint",
+    "shoulder_joint",
+    "elbow_joint",
+    "x_wrist_joint",
+    "y_wrist_joint",
+    "z_wrist_joint",
+]
+# Joint limits (defined in the SDF file)
+JOINT_LIMITS = {
+    "waist_joint": (-pi/2, pi/2),
+    "shoulder_joint": (-pi/2, pi/2),
+    "elbow_joint": (-pi/2, pi/2),
+    "x_wrist_joint": (-pi/2, pi/2),
+    "y_wrist_joint": (-pi/2, pi/2),
+    "z_wrist_joint": (-pi/2, pi/2)
+}
+
 # For ball launching
 MIN_FLIGHT_TIME = 0.25
 MAX_FLIGHT_TIME = 1
 
 PHYSICS_EXPLOSION_LIMIT = 8.0  # nessuna pallina valida supera 8m dall'origine
+
+# Simulation step size in seconds (defined in the SDF file)
+SIMULATION_STEP_SIZE = 0.002
 
 G = 9.81

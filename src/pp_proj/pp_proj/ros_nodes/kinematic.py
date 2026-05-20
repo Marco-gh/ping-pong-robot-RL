@@ -1,8 +1,11 @@
-import numpy as np
 import time
 from pp_proj.launch.config import TORSO_LINK_LENGTH as L1, UPPER_ARM_LINK_LENGTH as L2, LOWER_ARM_LINK_LENGTH as L3, HANDLE_LINK_LENGTH as L4
+from pp_proj.launch.config import ROBOT_BASE_X, ROBOT_BASE_Y, ROBOT_BASE_Z, ROBOT_BASE_ROTATION
 
-def inverse_kinematics_pingpong(target_pos, target_orientation=None):
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+def inverse_kinematics_pingpong(target_pos, target_orientation=None) -> tuple[list, float]:
     """
         args:
             target_pos: desired position of the racket as [x, y, z] in meters
@@ -90,7 +93,7 @@ def inverse_kinematics_pingpong(target_pos, target_orientation=None):
     return [(q + np.pi) % (2 * np.pi) - np.pi for q in q_out], computation_time
 
 
-def forward_kinematics(q):
+def forward_kinematics(q, world_frame=False):
     """
     Calcola la posa (posizione + rotazione) della racchetta partendo dagli angoli.
     q: lista/array di 6 angoli [waist, shoulder, elbow, q4, q5, q6] (in radianti Gazebo)
@@ -134,6 +137,15 @@ def forward_kinematics(q):
     # è calcolata partendo dalla posizione del polso (pos_wrist) e aggiungendo la lunghezza
     # della racchetta (L4) lungo l'asse di approccio (x_axis).
     x_axis = R06[:, 0]
-    pos_racket = pos_wrist + L4 * x_axis
+    racket_pose = pos_wrist + L4 * x_axis
 
-    return pos_racket, R06
+    if world_frame:
+        # Robot to world frame traslation
+        racket_pose = racket_pose + np.array([ROBOT_BASE_X, ROBOT_BASE_Y, ROBOT_BASE_Z])
+        # Robot to world frame rotation
+        R06 = R06 @ ROBOT_BASE_ROTATION
+
+    # Racket orientation in Roll-Pitch-Yaw angles
+    racket_orientation = Rotation.from_matrix(R06).as_euler('xyz', degrees=False).astype(np.float32)
+        
+    return racket_pose, racket_orientation

@@ -361,7 +361,7 @@
             <axis>
                 <xyz>0 1 0</xyz>
                 <limit>
-                    <lower>-1.6</lower><upper>1.6</upper>
+                    <lower>-3.14</lower><upper>3.14</upper>
                     <effort>200.0</effort><velocity>4.0</velocity>
                 </limit>
                 <dynamics><damping>0.10</damping><friction>0.01</friction></dynamics>
@@ -385,7 +385,7 @@
             <axis>
                 <xyz>0 0 1</xyz>
                 <limit>
-                    <lower>-1.6</lower><upper>1.6</upper>
+                    <lower>-3.14</lower><upper>3.14</upper>
                     <effort>200.0</effort><velocity>4.0</velocity>
                 </limit>
                 <dynamics><damping>0.10</damping><friction>0.01</friction></dynamics>

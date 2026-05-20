@@ -19,8 +19,13 @@ from pp_proj_interfaces.srv import StepSim
 from scipy.spatial.transform import Rotation
 
 import pp_proj.ros_nodes.kinematic as kin
-from pp_proj.launch.config import RACKET_LINK_RADIUS
+from pp_proj.launch.config import *
 
+RESET_EPISODE_WAIT_DEADLINE = 5
+RESET_EPISODE_WAIT_POLLING_TIME = 0.001
+
+STEP_SIMULATION_WAIT_DEADLINE = 1
+STEP_SIMULATION_WAIT_POLLING_TIME = 0.001
 
 class RosInterface(Node):
 
@@ -34,100 +39,66 @@ class RosInterface(Node):
         self._lock = threading.Lock()
 
         # ============================================================
-        # Robot joints
+        # QoS
         # ============================================================
 
-        self.joint_names = [
-            'waist_joint',
-            'shoulder_joint',
-            'elbow_joint',
-            'x_wrist_joint',
-            'y_wrist_joint',
-            'z_wrist_joint',
-        ]
-
-        self.n_joints = len(self.joint_names)
-
-        self.q_min = np.array(
-            [-3.14, -3.14, -3.14, -1.6, -1.6, -1.6],
-            dtype=np.float32,
+        qos_best_effort = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
         )
 
-        self.q_max = np.array(
-            [3.14, 3.14, 3.14, 1.6, 1.6, 1.6],
-            dtype=np.float32,
+        qos_reliable = QoSProfile(
+            depth=10,
+            reliability=ReliabilityPolicy.RELIABLE,
         )
+
+        # ============================================================
+        # Publishers to Gazebo:
+        #  - joint commands
+        # ============================================================
 
         self.joint_cmd_pubs = [
             self.create_publisher(
                 Float64,
                 f'/arm/{name}/cmd_pos',
-                10,
+                qos_reliable,
             )
-            for name in self.joint_names
+            for name in JOINT_NAMES
         ]
 
         # ============================================================
-        # QoS
-        # ============================================================
-
-        qos_sensor = QoSProfile(
-            depth=1,
-            reliability=ReliabilityPolicy.BEST_EFFORT,
-        )
-
-        # ============================================================
-        # Stato interno
-        # ============================================================
-
-        self._ball_pos = np.zeros(3, dtype=np.float32)
-        self._racket_pos = np.zeros(3, dtype=np.float32)
-        self._racket_rpy = np.zeros(3, dtype=np.float32)
-        self._joint_pos = np.zeros(self.n_joints, dtype=np.float32)
-
-        # Flag per aspettare la prima posa palla dopo start_episode()
-        self._ball_received = False
-
-        # Segnalato dal SimulationManager quando reset_episode è completato
-        # (palla posizionata, sim in pausa pronta a partire).
-        self._episode_ready = False
-
-        # Velocità pallina calcolata numericamente dalle pose consecutive
-        self._ball_vel = np.zeros(3, dtype=np.float32)
-        self._prev_ball_pos_ros = None
-        self._prev_ball_time_ros = None
-
-        # Contatore aggiornamenti posa: usato da step_simulation per sincronizzarsi
-        # con i callback ROS dopo che Gazebo ha completato i suoi step.
-        self._ball_update_count = 0
-
-        # ============================================================
-        # Subscribers
+        # Subscribers from Gazebo:
+        #  - ball pose
+        #  - racket pose
+        #  - episode ready flag
         # ============================================================
 
         self.create_subscription(
             PoseStamped,
             '/model/ping_pong_ball/pose',
             self._ball_cb,
-            qos_sensor,
+            qos_best_effort,
         )
 
         self.create_subscription(
-            JointState,
-            '/arm/joint_state',
-            self._joint_cb,
-            qos_sensor,
+            PoseStamped,
+            '/model/ping_pong_racket/pose',
+            self._racket_cb,
+            qos_best_effort,
         )
 
         self.create_subscription(
             Bool,
             '/simulation_manager/episode_ready',
             self._episode_ready_cb,
-            10,
+            qos_reliable,
         )
 
         # ============================================================
-        # Service clients
+        # Service clients:
+        #  - reset_episode
+        #  - start_episode
+        #  - step_sim
         # ============================================================
 
         self._reset_episode_client = self.create_client(
@@ -140,28 +111,50 @@ class RosInterface(Node):
             '/simulation_manager/start_episode',
         )
 
-        # step_sim: avanza Gazebo di N step e restituisce reward+done in
-        # modo sincrono rispetto ai callback del SimulationManager.
-        # Sostituisce la vecchia coppia (ControlWorld + GetReward).
         self._step_sim_client = self.create_client(
             StepSim,
             '/simulation_manager/step_sim',
         )
 
+        # ============================================================
+        # Internal variables:
+        #  - ball pose
+        #  - racket pose + rpy
+        #  - monitor racket pose + rpy from FK
+        # ============================================================
+
+        self._ball_pos = np.zeros(3, dtype=np.float32)
+        self._racket_pos = np.zeros(3, dtype=np.float32)
+        self._racket_rpy = np.zeros(3, dtype=np.float32)
+
+        # Racket position and orientation calculate from joint positions using FK and 
+        # used to monitor the difference with the desired pose from the agent.
+        self._racket_pos_monitor = np.zeros(3, dtype=np.float32)
+        self._racket_rpy_monitor = np.zeros(3, dtype=np.float32)
+
+
+
+
+        # Segnalato dal SimulationManager quando reset_episode è completato
+        # (palla posizionata, sim in pausa pronta a partire).
+        self._episode_ready = False
+
         # Cache dell'ultimo risultato di step_sim, letta da get_reward_and_done()
         self._last_reward: float = 0.0
         self._last_episode_done: bool = False
 
-        # Contatore globale comandi inviati (throttle log)
-        self._cmd_count = 0
-
-        self.get_logger().info('RosInterface inizializzata.')
+        # ====== END OF INIT ============================================================
 
     # ============================================================
-    # Callbacks
+    # Callbacks: 
+    #  - ball pose callback
+    #  - racket pose callback
+    #  - episode ready flag callback
     # ============================================================
 
     def _ball_cb(self, msg: PoseStamped):
+        """Updates ball position from the pose message."""
+
         ball_pos = np.array(
             [
                 msg.pose.position.x,
@@ -172,32 +165,15 @@ class RosInterface(Node):
         )
 
         if not np.all(np.isfinite(ball_pos)):
-            self.get_logger().warning(
-                f'Posizione pallina non valida ricevuta: {ball_pos}. Messaggio ignorato.'
-            )
+            self.get_logger().warning(f'Ball Pose invalid: {ball_pos}.')
             return
 
-        # Clipping per evitare osservazioni numericamente ingestibili lato RL.
-        # La terminazione fisica vera viene gestita nel SimulationManager.
-        ball_pos = np.clip(ball_pos, [-10.0, -10.0, -2.0], [10.0, 10.0, 5.0])
-
-        now = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-
         with self._lock:
-            if self._prev_ball_pos_ros is not None and self._prev_ball_time_ros is not None:
-                dt = now - self._prev_ball_time_ros
-                if dt > 1e-6:
-                    vel = (ball_pos - self._prev_ball_pos_ros) / dt
-                    if np.all(np.isfinite(vel)) and np.linalg.norm(vel) < 50.0:
-                        self._ball_vel = vel.astype(np.float32)
-
             self._ball_pos = ball_pos.astype(np.float32)
-            self._prev_ball_pos_ros = ball_pos.copy()
-            self._prev_ball_time_ros = now
-            self._ball_received = True
-            self._ball_update_count += 1
 
     def _racket_cb(self, msg: PoseStamped):
+        """Updates racket position and orientation (as RPY) from the pose message."""
+
         racket_pos = np.array(
             [
                 msg.pose.position.x,
@@ -208,9 +184,7 @@ class RosInterface(Node):
         )
 
         if not np.all(np.isfinite(racket_pos)):
-            self.get_logger().warning(
-                f'Posizione racchetta non valida ricevuta: {racket_pos}. Messaggio ignorato.'
-            )
+            self.get_logger().warning(f'Racket Pose invalid: {racket_pos}.')
             return
 
         quat = np.array(
@@ -224,106 +198,33 @@ class RosInterface(Node):
         )
 
         if not np.all(np.isfinite(quat)) or np.linalg.norm(quat) < 1e-8:
-            self.get_logger().warning(
-                f'Quaternion racchetta non valido ricevuto: {quat}. Messaggio ignorato.'
-            )
+            self.get_logger().warning(f'Racket quaternion invalid: {quat}.')
             return
-
-        try:
-            racket_rpy = Rotation.from_quat(quat).as_euler(
-                'xyz',
-                degrees=False,
-            ).astype(np.float32)
-        except Exception as exc:
-            self.get_logger().warning(
-                f'Errore conversione quaternion racchetta: {exc}. Messaggio ignorato.'
-            )
-            return
+        
+        racket_rpy = Rotation.from_quat(quat).as_euler('xyz', degrees=False)
 
         with self._lock:
             self._racket_pos = racket_pos.astype(np.float32)
-            self._racket_rpy = racket_rpy
-
-    def _joint_cb(self, msg: JointState):
-        """
-        Aggiorna le posizioni giunto rispettando l'ordine self.joint_names.
-        Scarta NaN/inf e valori numericamente esplosi.
-        """
-        with self._lock:
-            q = self._joint_pos.copy()
-
-        if msg.name:
-            for i, joint_name in enumerate(self.joint_names):
-                if joint_name in msg.name:
-                    idx = msg.name.index(joint_name)
-
-                    if idx < len(msg.position):
-                        value = float(msg.position[idx])
-
-                        if np.isfinite(value):
-                            q[i] = np.clip(
-                                value,
-                                self.q_min[i],
-                                self.q_max[i],
-                            )
-                        else:
-                            self.get_logger().warning(
-                                f'Joint {joint_name} non valido: {value}. Valore ignorato.'
-                            )
-        else:
-            n = min(self.n_joints, len(msg.position))
-
-            for i in range(n):
-                value = float(msg.position[i])
-
-                if np.isfinite(value):
-                    q[i] = np.clip(
-                        value,
-                        self.q_min[i],
-                        self.q_max[i],
-                    )
-                else:
-                    self.get_logger().warning(
-                        f'Joint index {i} non valido: {value}. Valore ignorato.'
-                    )
-
-        with self._lock:
-            self._joint_pos = q.astype(np.float32)
-
-        try:
-            pos_arm, R06 = kin.forward_kinematics(q.tolist())
-
-            # Trasformazione dal frame locale del modello manipulator_model al frame world di Gazebo.
-            # Nel world il modello è incluso con posa:
-            # translation = [1.60, 0, 0], yaw = pi.
-            pos_world = np.array([
-                1.60 - pos_arm[0],
-                -pos_arm[1],
-                pos_arm[2],
-            ], dtype=np.float64)
-            if np.all(np.isfinite(pos_world)):
-                # Trasformazione della matrice di rotazione dal sistema del braccio a quello globale
-                R_model_world = Rotation.from_euler('z', np.pi).as_matrix()
-                R_world = R_model_world @ R06
-                rpy = Rotation.from_matrix(R_world).as_euler('xyz', degrees=False).astype(np.float32)
-                with self._lock:
-                    self._racket_pos = pos_world.astype(np.float32)
-                    if np.all(np.isfinite(rpy)):
-                        self._racket_rpy = rpy
-        except Exception:
-            pass
+            self._racket_rpy = racket_rpy.astype(np.float32)
 
     def _episode_ready_cb(self, msg: Bool):
         with self._lock:
             self._episode_ready = bool(msg.data)
 
     # ============================================================
-    # API esposta all'environment
+    # API exposed to the RL scripts:
+    #  - get_state
+    #  - get_reward_and_done
+    #  - send_command
+    #  - reset_episode
+    #  - start_episode
+    #  - step_simulation
+    #  - wait_for_simulation_manager
     # ============================================================
 
     def get_state(self) -> np.ndarray:
         """
-        Restituisce lo stato come array piatto (9,):
+            Returns ball position and racket pose (position + orientation) as a single array:
 
             [ball_x, ball_y, ball_z,
              racket_x, racket_y, racket_z,
@@ -340,153 +241,63 @@ class RosInterface(Node):
 
         return state
 
+
     def get_reward_and_done(self) -> tuple[float, bool]:
         """
-        Restituisce (reward, episode_done) dalla cache dell'ultimo step_sim.
-
-        I valori sono già sincronizzati con i callback del SimulationManager:
-        step_simulation() aspetta che handle_step_sim risponda solo dopo aver
-        elaborato contact e posa dello step.
+            Returns reward and episode done flag.
         """
         with self._lock:
             return self._last_reward, self._last_episode_done
 
+
     def send_command(self, target_pose: np.ndarray):
         """
-        Converte target_pose [x, y, z, roll, pitch, yaw] in posizioni giunti
-        tramite IK e pubblica i comandi sui topic /arm/<joint>/cmd_pos.
-
-        Protegge Gazebo da NaN/Inf o comandi fuori scala prodotti dall'agente.
+            Converts the desired racket pose (position + orientation) into joint commands via inverse kinematics 
+            and sends them to Gazebo.
         """
         target_pose = np.asarray(target_pose, dtype=np.float64).reshape(6)
 
         if not np.all(np.isfinite(target_pose)):
             self.get_logger().warning(
-                f'Comando target_pose non valido: {target_pose}. Comando ignorato.'
+                f'Target pose invalid: {target_pose}. Command ignored.'
             )
             return
 
-        # Limiti di sicurezza sul workspace operativo della racchetta.
-        target_pose[0] = np.clip(target_pose[0], -0.2, 1.6)
-        target_pose[1] = np.clip(target_pose[1], -0.9, 0.9)
-        target_pose[2] = np.clip(target_pose[2], 0.6, 1.6)
-
-        target_pose[3] = np.clip(target_pose[3], -1.57, 1.57)
-        target_pose[4] = np.clip(target_pose[4], -1.57, 1.57)
-        target_pose[5] = np.clip(target_pose[5], -3.14, 3.14)
-
         try:
-            joint_action, _ = .inverse_ematics_pingpong(
+            joint_action, _ = kin.inverse_kinematics_pingpong(
                 target_pose[:3],
                 target_pose[3:],
             )
         except Exception as exc:
             self.get_logger().warning(
-                f'IK fallita per target_pose={target_pose}: {exc}. Comando ignorato.'
+                f'IK failed for target_pose={target_pose}: {exc}. Command ignored.'
             )
             return
 
-        joint_action = np.asarray(joint_action, dtype=np.float64).reshape(self.n_joints)
-
-        if not np.all(np.isfinite(joint_action)):
-            self.get_logger().warning(
-                f'IK ha prodotto joint non validi: {joint_action}. Comando ignorato.'
-            )
-            return
+        joint_action = np.asarray(joint_action, dtype=np.float64).reshape(len(JOINT_NAMES))
 
         q_cmd = self._clip_joints(joint_action)
-
-        if not np.all(np.isfinite(q_cmd)):
-            self.get_logger().warning(
-                f'Comando giunti non valido dopo clipping: {q_cmd}. Comando ignorato.'
-            )
-            return
-
-        self._cmd_count += 1
-        if self._cmd_count % 10 == 1:
-            self.get_logger().info(
-                f'[CMD #{self._cmd_count}] '
-                f'target xyz=[{target_pose[0]:.3f} {target_pose[1]:.3f} {target_pose[2]:.3f}] '
-                f'rpy=[{target_pose[3]:.3f} {target_pose[4]:.3f} {target_pose[5]:.3f}] '
-                f'q={np.round(q_cmd, 3).tolist()}'
-            )
 
         for i, pub in enumerate(self.joint_cmd_pubs):
             msg = Float64()
             msg.data = float(q_cmd[i])
             pub.publish(msg)
 
+
     def reset_episode(self):
         """
-        Chiama il service reset_episode del SimulationManager e aspetta
-        che la palla sia posizionata e la sim sia in pausa pronta a partire.
+            Calls the reset_episode service of the SimulationManager and waits
+            for the ball to be positioned and the simulation to be paused and ready to start.
         """
-        self.get_logger().info('[RESET] reset_episode chiamato.')
-
         with self._lock:
             self._episode_ready = False
-            self._ball_received = False
-            self._cmd_count = 0
 
-        self._call_trigger(
+        self._call_trigger_service(
             self._reset_episode_client,
             'reset_episode',
         )
 
-        # Aspetta che il SimulationManager segnali che l'episodio è pronto
-        # (palla posizionata + sim in pausa).
-        self._wait_episode_ready(timeout=5.0)
-        self.get_logger().info('[RESET] Episodio pronto, sim in pausa.')
-
-    def start_episode(self):
-        """
-        Chiama il service start_episode (toglie la pausa alla simulazione)
-        e aspetta che la palla inizi a essere pubblicata.
-
-        Presuppone che reset_episode() sia già stato chiamato e completato.
-        """
-        self.get_logger().info('[START] start_episode chiamato.')
-
-        with self._lock:
-            self._ball_received = False
-
-        self._call_trigger(
-            self._start_episode_client,
-            'start_episode',
-        )
-
-        # Non aspettiamo la posa della pallina qui: la sim è in pausa e avanza
-        # solo tramite step_simulation(). La prima posa arriverà al prossimo step.
-
-    def wait_for_simulation_manager(self, timeout: float = 60.0):
-        """
-        Attende che i service del SimulationManager siano disponibili.
-        Da chiamare prima del primo reset.
-        """
-        services = [
-            (self._reset_episode_client, 'reset_episode'),
-            (self._start_episode_client, 'start_episode'),
-            (self._step_sim_client, 'step_sim'),
-        ]
-
-        for client, name in services:
-            if not client.wait_for_service(timeout_sec=timeout):
-                raise RuntimeError(
-                    f'Service {name} non disponibile dopo {timeout}s'
-                )
-
-        return True
-
-    # ============================================================
-    # Helpers privati
-    # ============================================================
-
-    def _wait_episode_ready(self, timeout: float = 5.0, poll: float = 0.05):
-        """
-        Blocca finché il SimulationManager non segnala
-        /simulation_manager/episode_ready = True.
-        """
-        deadline = time.time() + timeout
+        deadline = time.time() + RESET_EPISODE_WAIT_DEADLINE
 
         while True:
             with self._lock:
@@ -497,41 +308,81 @@ class RosInterface(Node):
 
             if time.time() > deadline:
                 raise RuntimeError(
-                    'Timeout: episodio non pronto dopo reset_episode'
+                    'Timeout: episode not ready after reset_episode'
                 )
 
-            time.sleep(poll)
+            time.sleep(RESET_EPISODE_WAIT_POLLING_TIME)
 
-    def _wait_ball(self, timeout: float = 5.0, poll: float = 0.05):
+    def start_episode(self):
         """
-        Blocca finché non arriva almeno una posa della palla dopo lo start.
+            Calls the start_episode service (unpauses the simulation)
+            Must be called after reset_episode.
         """
-        deadline = time.time() + timeout
+        self._call_trigger_service(
+            self._start_episode_client,
+            'start_episode',
+        )
 
-        while True:
-            with self._lock:
-                ball_received = self._ball_received
+    def step_simulation(self, dt: float):
+        """
+            Calls the step_sim service to advance the simulation by dt seconds.
+            Waits for the service response and updates the cached reward and done flag.
+        """
+        steps = max(1, int(dt / SIMULATION_STEP_SIZE))
+        req = StepSim.Request()
+        req.n_steps = steps
 
-            if ball_received:
-                return
+        future = self._step_sim_client.call_async(req)
 
+        deadline = time.time() + STEP_SIMULATION_WAIT_DEADLINE
+        while rclpy.ok() and not future.done():
             if time.time() > deadline:
+                raise RuntimeError(f'step_sim: timeout dopo {STEP_SIMULATION_WAIT_DEADLINE}s')
+            time.sleep(STEP_SIMULATION_WAIT_POLLING_TIME)
+
+        result = future.result()
+        if result is None:
+            raise RuntimeError('step_sim: nessuna risposta')
+
+        with self._lock:
+            self._last_reward = float(result.reward)
+            self._last_episode_done = bool(result.episode_done)
+
+    def wait_for_simulation_manager(self, timeout: float = 60.0):
+        """
+            Waits for the SimulationManager services to be available.
+            Must be called before the first reset.
+        """
+        services = [
+            (self._reset_episode_client, 'reset_episode'),
+            (self._start_episode_client, 'start_episode'),
+            (self._step_sim_client, 'step_sim'),
+        ]
+
+        for client, name in services:
+            if not client.wait_for_service(timeout_sec=timeout):
                 raise RuntimeError(
-                    'Timeout: nessuna posa palla ricevuta dopo start_episode'
+                    f'Service {name} not available after {timeout}s'
                 )
 
-            time.sleep(poll)
+        return True
 
-    def _call_trigger(self, client, name: str, timeout: float = 10.0):
+    # ============================================================
+    # Utility methods:
+    #  - _call_trigger_service
+    #  - _clip_joints
+    # ============================================================
+
+    def _call_trigger_service(self, client, name: str, timeout: float = 1.0):
         """
-        Chiama un service Trigger in modo bloccante.
+            Calls a Trigger service in a blocking manner.
 
-        Funziona se RosInterface viene spinnata in un thread separato
-        dal RosManager.
+            Works if RosInterface is spun in a separate thread
+            from the RosManager.
         """
         if not client.wait_for_service(timeout_sec=timeout):
             raise RuntimeError(
-                f'Service {name} non disponibile dopo {timeout}s'
+                f'Service {name} not available after {timeout}s'
             )
 
         future = client.call_async(Trigger.Request())
@@ -560,56 +411,24 @@ class RosInterface(Node):
         
         return result
 
-    def step_simulation(self, dt: float):
+    def _clip_joints(self, q: np.ndarray) -> np.ndarray:
         """
-        Avanza la simulazione di dt secondi.
-
-        Chiama il service step_sim del SimulationManager, che:
-          1. Fa avanzare Gazebo di n_steps.
-          2. Aspetta internamente che contact + posa siano processati (FIFO).
-          3. Risponde con reward e done già coerenti con lo step.
-
-        Il risultato è messo in cache e letto da get_reward_and_done().
+        Clips the joint angles to their limits defined in JOINT_LIMITS.
         """
-        steps = max(1, int(dt / 0.002))
-        req = StepSim.Request()
-        req.n_steps = steps
 
-        future = self._step_sim_client.call_async(req)
-
-        deadline = time.time() + 10.0
-        while rclpy.ok() and not future.done():
-            if time.time() > deadline:
-                raise RuntimeError('step_sim: timeout dopo 10s')
-            time.sleep(0.001)
-
-        result = future.result()
-        if result is None:
-            raise RuntimeError('step_sim: nessuna risposta')
-
-        with self._lock:
-            self._last_reward = float(result.reward)
-            self._last_episode_done = bool(result.episode_done)
-
-        if result.episode_done:
-            self.get_logger().info(
-                f'[STEP] episode_done=True reward={result.reward:+.4f}'
-            )
-
-    def _clip_joints(self, q) -> np.ndarray:
-        q = np.asarray(q, dtype=np.float64).reshape(self.n_joints)
-
-        q = np.nan_to_num(
-            q,
-            nan=0.0,
-            posinf=0.0,
-            neginf=0.0,
+        q_min = np.array(
+            [JOINT_LIMITS[name][0] for name in JOINT_NAMES],
+            dtype=np.float64,
+        )
+        q_max = np.array(
+            [JOINT_LIMITS[name][1] for name in JOINT_NAMES],
+            dtype=np.float64,
         )
 
         q = np.clip(
             q,
-            self.q_min.astype(np.float64),
-            self.q_max.astype(np.float64),
+            q_min,
+            q_max,
         )
 
         return q.astype(np.float32)
