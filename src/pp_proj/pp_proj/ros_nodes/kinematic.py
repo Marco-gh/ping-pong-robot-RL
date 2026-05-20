@@ -128,8 +128,12 @@ def forward_kinematics(q):
     R36 = Rx @ Ry @ Rz
 
     R06 = R03 @ R36
-
-    n_vector = R06[:, 0]
-    pos_racket = pos_wrist + L4 * n_vector
+    
+    # x_axis rappresenta l'asse x locale della base della racchetta nel sistema
+    # di riferimento globale, che è anche l'asse di approccio. La posizione della racchetta
+    # è calcolata partendo dalla posizione del polso (pos_wrist) e aggiungendo la lunghezza
+    # della racchetta (L4) lungo l'asse di approccio (x_axis).
+    x_axis = R06[:, 0]
+    pos_racket = pos_wrist + L4 * x_axis
 
     return pos_racket, R06

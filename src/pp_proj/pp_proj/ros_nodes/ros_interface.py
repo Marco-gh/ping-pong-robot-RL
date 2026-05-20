@@ -292,15 +292,20 @@ class RosInterface(Node):
 
         try:
             pos_arm, R06 = kin.forward_kinematics(q.tolist())
-            n = R06[:, 0]
-            pos_arm = pos_arm + RACKET_LINK_RADIUS * n
+
+            # Trasformazione dal frame locale del modello manipulator_model al frame world di Gazebo.
+            # Nel world il modello è incluso con posa:
+            # translation = [1.60, 0, 0], yaw = pi.
             pos_world = np.array([
                 1.60 - pos_arm[0],
                 -pos_arm[1],
                 pos_arm[2],
             ], dtype=np.float64)
             if np.all(np.isfinite(pos_world)):
-                rpy = Rotation.from_matrix(R06).as_euler('xyz', degrees=False).astype(np.float32)
+                # Trasformazione della matrice di rotazione dal sistema del braccio a quello globale
+                R_model_world = Rotation.from_euler('z', np.pi).as_matrix()
+                R_world = R_model_world @ R06
+                rpy = Rotation.from_matrix(R_world).as_euler('xyz', degrees=False).astype(np.float32)
                 with self._lock:
                     self._racket_pos = pos_world.astype(np.float32)
                     if np.all(np.isfinite(rpy)):
@@ -371,7 +376,7 @@ class RosInterface(Node):
         target_pose[5] = np.clip(target_pose[5], -3.14, 3.14)
 
         try:
-            joint_action, _ = kin.inverse_kinematics_pingpong(
+            joint_action, _ = .inverse_ematics_pingpong(
                 target_pose[:3],
                 target_pose[3:],
             )
