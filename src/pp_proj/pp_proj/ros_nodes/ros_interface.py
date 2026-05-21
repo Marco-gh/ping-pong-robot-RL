@@ -1,23 +1,14 @@
-# ============================================================
-# ros_interface.py
-# ============================================================
-
 import time
 import threading
 import numpy as np
-
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
-
 from std_msgs.msg import Float64, Bool
 from geometry_msgs.msg import PoseStamped
 from std_srvs.srv import Trigger
-from sensor_msgs.msg import JointState
+from tf2_msgs.msg import TFMessage
 from pp_proj_interfaces.srv import StepSim
-
 from scipy.spatial.transform import Rotation
-
 import pp_proj.ros_nodes.kinematic as kin
 from pp_proj.launch.config import *
 
@@ -37,20 +28,6 @@ class RosInterface(Node):
         # ============================================================
 
         self._lock = threading.Lock()
-
-        # ============================================================
-        # QoS
-        # ============================================================
-
-        qos_best_effort = QoSProfile(
-            depth=1,
-            reliability=ReliabilityPolicy.BEST_EFFORT,
-        )
-
-        qos_reliable = QoSProfile(
-            depth=10,
-            reliability=ReliabilityPolicy.RELIABLE,
-        )
 
         # ============================================================
         # Publishers to Gazebo:
@@ -81,9 +58,9 @@ class RosInterface(Node):
         )
 
         self.create_subscription(
-            PoseStamped,
-            '/model/ping_pong_racket/pose',
-            self._racket_cb,
+            TFMessage,
+            '/world/ping_pong_world/dynamic_pose/info',
+            self._dynamic_pose_cb,
             qos_best_effort,
         )
 
@@ -132,9 +109,6 @@ class RosInterface(Node):
         self._racket_pos_monitor = np.zeros(3, dtype=np.float32)
         self._racket_rpy_monitor = np.zeros(3, dtype=np.float32)
 
-
-
-
         # Segnalato dal SimulationManager quando reset_episode è completato
         # (palla posizionata, sim in pausa pronta a partire).
         self._episode_ready = False
@@ -171,38 +145,22 @@ class RosInterface(Node):
         with self._lock:
             self._ball_pos = ball_pos.astype(np.float32)
 
-    def _racket_cb(self, msg: PoseStamped):
-        """Updates racket position and orientation (as RPY) from the pose message."""
-
-        racket_pos = np.array(
-            [
-                msg.pose.position.x,
-                msg.pose.position.y,
-                msg.pose.position.z,
-            ],
-            dtype=np.float64,
-        )
-
+    def _dynamic_pose_cb(self, msg: TFMessage):
+        """Extracts racket_link pose from the world dynamic_pose/info TFMessage.
+        racket_link is always the last transform (child_frame_id is empty in this topic).
+        """
+        if not msg.transforms:
+            return
+        tf = msg.transforms[-1]
+        t = tf.transform.translation
+        r = tf.transform.rotation
+        racket_pos = np.array([t.x, t.y, t.z], dtype=np.float64)
+        quat = np.array([r.x, r.y, r.z, r.w], dtype=np.float64)
         if not np.all(np.isfinite(racket_pos)):
-            self.get_logger().warning(f'Racket Pose invalid: {racket_pos}.')
             return
-
-        quat = np.array(
-            [
-                msg.pose.orientation.x,
-                msg.pose.orientation.y,
-                msg.pose.orientation.z,
-                msg.pose.orientation.w,
-            ],
-            dtype=np.float64,
-        )
-
         if not np.all(np.isfinite(quat)) or np.linalg.norm(quat) < 1e-8:
-            self.get_logger().warning(f'Racket quaternion invalid: {quat}.')
             return
-        
         racket_rpy = Rotation.from_quat(quat).as_euler('xyz', degrees=False)
-
         with self._lock:
             self._racket_pos = racket_pos.astype(np.float32)
             self._racket_rpy = racket_rpy.astype(np.float32)

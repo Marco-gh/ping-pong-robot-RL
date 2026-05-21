@@ -9,32 +9,17 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 
-from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool
 from geometry_msgs.msg import Pose, Twist, PoseStamped
+from tf2_msgs.msg import TFMessage
 from ros_gz_interfaces.msg import Contacts
 from ros_gz_interfaces.srv import ControlWorld
-from pp_proj_interfaces.srv import SetBallState, GetReward, StepSim
+from pp_proj_interfaces.srv import SetBallState, StepSim
 from std_srvs.srv import Trigger
 
 from scipy.spatial.transform import Rotation 
 
-from pp_proj.ros_nodes.kinematic import forward_kinematics
-
-from pp_proj.launch.config import (
-    TABLETOP_HEIGHT,
-    BALL_RADIUS,
-    NET_HEIGHT,
-    MIN_BALL_X,
-    MAX_BALL_X,
-    MIN_BALL_Y,
-    MAX_BALL_Y,
-    MIN_BALL_Z,
-    MAX_BALL_Z,
-    RACKET_LINK_RADIUS,
-    PHYSICS_EXPLOSION_LIMIT,
-)
-
+from pp_proj.launch.config import *
 
 RACKET_HIT_REWARD = 25.0
 POINT_SCORED_REWARD = 100.0
@@ -105,6 +90,7 @@ class SimulationManager(Node):
 
         # Protezione contro doppie terminazioni e transizioni concorrenti.
         self._terminate_lock = threading.Lock()
+        self._lock = threading.Lock()
 
         # Pose con sim-time <= questa soglia sono vecchie.
         self._reset_ball_time_threshold = 0.0
@@ -113,21 +99,13 @@ class SimulationManager(Node):
         self._starting_exploded_count = 0
         self._starting_far_pose_count = 0
 
-        self._JOINT_ORDER = [
-            'waist_joint',
-            'shoulder_joint',
-            'elbow_joint',
-            'x_wrist_joint',
-            'y_wrist_joint',
-            'z_wrist_joint',
-        ]
-
         # ============================================================
         # Stato racchetta
         # ============================================================
-        self.racket_pos = None
-        self.racket_rpy = None
-        self.current_racket_vel = np.zeros(3, dtype=np.float64)
+        self._racket_pos = None
+        self._racket_rpy = None
+        self._prev_racket_pos = None
+        self._prev_racket_time = None
 
         # ============================================================
         # Stato pallina
@@ -181,13 +159,6 @@ class SimulationManager(Node):
             callback_group=self._cb_group,
         )
 
-        self.get_reward_srv = self.create_service(
-            GetReward,
-            '/simulation_manager/get_reward',
-            self.handle_get_reward,
-            callback_group=self._cb_group,
-        )
-
         # Sostituisce la coppia (ControlWorld + GetReward) chiamata dal
         # RosInterface: avanza la sim di N step e risponde con reward+done
         # solo dopo aver processato tutti i callback dello step.
@@ -237,8 +208,8 @@ class SimulationManager(Node):
         )
 
         self.create_subscription(
-            PoseStamped,
-            '/model/ping_pong_racket/pose',
+            TFMessage,
+            '/world/ping_pong_world/dynamic_pose/info',
             self._racket_cb,
             qos_best_effort,
         )
@@ -565,37 +536,35 @@ class SimulationManager(Node):
     # Racket pose callback
     # ================================================================
 
-    def _racket_cb(self, msg: PoseStamped):
-        """Updates racket position and orientation (as RPY) from the pose message."""
-
-        racket_pos = np.array(
-            [
-                msg.pose.position.x,
-                msg.pose.position.y,
-                msg.pose.position.z,
-            ],
-            dtype=np.float64,
-        )
-
+    def _racket_cb(self, msg: TFMessage):
+        """Extracts racket_link pose from the world dynamic_pose/info TFMessage.
+        racket_link is always the last transform (child_frame_id is empty in this topic).
+        """
+        if not msg.transforms:
+            return
+        tf = msg.transforms[-1]
+        t = tf.transform.translation
+        r = tf.transform.rotation
+        racket_pos = np.array([t.x, t.y, t.z], dtype=np.float64)
+        quat = np.array([r.x, r.y, r.z, r.w], dtype=np.float64)
         if not np.all(np.isfinite(racket_pos)):
-            self.get_logger().warning(f'Racket Pose invalid: {racket_pos}.')
             return
-
-        quat = np.array(
-            [
-                msg.pose.orientation.x,
-                msg.pose.orientation.y,
-                msg.pose.orientation.z,
-                msg.pose.orientation.w,
-            ],
-            dtype=np.float64,
-        )
-
         if not np.all(np.isfinite(quat)) or np.linalg.norm(quat) < 1e-8:
-            self.get_logger().warning(f'Racket quaternion invalid: {quat}.')
             return
-        
         racket_rpy = Rotation.from_quat(quat).as_euler('xyz', degrees=False)
+
+        now = self._prev_ball_time
+        if (self._prev_racket_pos is not None
+                and self._prev_racket_time is not None
+                and now is not None):
+            dt = now - self._prev_racket_time
+            if dt > 1e-6:
+                vel = (racket_pos - self._prev_racket_pos) / dt
+                if np.all(np.isfinite(vel)):
+                    self.current_racket_vel = vel
+
+        self._prev_racket_pos = racket_pos
+        self._prev_racket_time = now
 
         with self._lock:
             self._racket_pos = racket_pos.astype(np.float32)
@@ -696,6 +665,10 @@ class SimulationManager(Node):
         self._prev_ball_pos = None
         self._prev_ball_time = None
 
+        self.current_racket_vel = np.zeros(3, dtype=np.float64)
+        self._prev_racket_pos = None
+        self._prev_racket_time = None
+
         self._starting_exploded_count = 0
         self._starting_far_pose_count = 0
 
@@ -746,19 +719,9 @@ class SimulationManager(Node):
     # Sim control
     # ================================================================
 
-    def _pause_sim_nowait(self):
-        req = ControlWorld.Request()
-        req.world_control.pause = True
-        self.control_world_client.call_async(req)
-
     async def _pause_sim_async(self):
         req = ControlWorld.Request()
         req.world_control.pause = True
-        await self.control_world_client.call_async(req)
-
-    async def _play_sim_async(self):
-        req = ControlWorld.Request()
-        req.world_control.pause = False
         await self.control_world_client.call_async(req)
 
     async def _step_sim_async(self, steps: int = 1):
@@ -832,11 +795,6 @@ class SimulationManager(Node):
     # Reward
     # ================================================================
 
-    def handle_get_reward(self, _request, response):
-        response.reward = self.get_reward()
-        response.episode_done = bool(self.episode_done)
-        return response
-
     async def handle_step_sim(self, request, response):
         """
         Service sincrono per l'agente RL: avanza Gazebo di n_steps, poi
@@ -875,8 +833,8 @@ class SimulationManager(Node):
                         if self.current_ball_pos is not None else 'N/A')
             vel_str = (np.round(self.current_ball_vel, 3).tolist()
                        if self.current_ball_vel is not None else 'N/A')
-            racket_str = (np.round(self.racket_pos, 3).tolist()
-                          if self.racket_pos is not None else 'N/A')
+            racket_str = (np.round(self._racket_pos, 3).tolist()
+                          if self._racket_pos is not None else 'N/A')
             self.get_logger().info(
                 f'[S{self.shot_count} step da sim={self._ep_step_count:3d}] '
                 f'ball da sim={ball_str} vel da sim={vel_str} '
@@ -897,7 +855,7 @@ class SimulationManager(Node):
 
         ball_pos = self.current_ball_pos
         ball_vel = self.current_ball_vel
-        racket_pos = self.racket_pos
+        racket_pos = self._racket_pos
         racket_vel = self.current_racket_vel
 
         if ball_pos is None:

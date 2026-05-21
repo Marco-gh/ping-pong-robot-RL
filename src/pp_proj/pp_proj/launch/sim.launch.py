@@ -85,6 +85,9 @@ def generate_launch_description():
                 # Pose pallina: Gazebo -> ROS
                 '/model/ping_pong_ball/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose',
 
+                # Pose racchetta: Gazebo -> ROS (dynamic_pose/info contiene racket_link)
+                '/world/ping_pong_world/dynamic_pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
+
             ],
         ),
     ])

@@ -1,6 +1,5 @@
-from math import pi
-
 import numpy as np
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 
 TABLETOP_LENGTH = 2.74
 TABLETOP_WIDTH = 1.525
@@ -39,12 +38,12 @@ MIN_RACKET_Y = -1.0 # 1m from the table center
 MAX_RACKET_Y = 1.0 # 1m from the table center
 MIN_RACKET_Z = TABLETOP_HEIGHT # floor level
 MAX_RACKET_Z = TORSO_LINK_LENGTH + UPPER_ARM_LINK_LENGTH + LOWER_ARM_LINK_LENGTH + HANDLE_LINK_LENGTH # max reach of the racket
-MAX_RACKET_YAW = pi / 4 # radians
-MIN_RACKET_YAW = -pi / 4 # radians
-MAX_RACKET_ROLL = 165.0 * pi / 180 # radians
-MIN_RACKET_ROLL = -165.0 * pi / 180 # radians
-MAX_RACKET_PITCH = pi / 4 # radians
-MIN_RACKET_PITCH = -pi / 4 # radians
+MAX_RACKET_YAW = np.pi / 4 # radians
+MIN_RACKET_YAW = -np.pi / 4 # radians
+MAX_RACKET_ROLL = 165.0 * np.pi / 180 # radians
+MIN_RACKET_ROLL = -165.0 * np.pi / 180 # radians
+MAX_RACKET_PITCH = np.pi / 4 # radians
+MIN_RACKET_PITCH = -np.pi / 4 # radians
 
 BALL_RADIUS = 0.02
 BALL_MASS = 0.0027
@@ -68,12 +67,12 @@ JOINT_NAMES = [
 ]
 # Joint limits (defined in the SDF file)
 JOINT_LIMITS = {
-    "waist_joint": (-pi/2, pi/2),
-    "shoulder_joint": (-pi/2, pi/2),
-    "elbow_joint": (-pi/2, pi/2),
-    "x_wrist_joint": (-pi/2, pi/2),
-    "y_wrist_joint": (-pi/2, pi/2),
-    "z_wrist_joint": (-pi/2, pi/2)
+    "waist_joint": (-np.pi/2, np.pi/2),
+    "shoulder_joint": (-np.pi/2, np.pi/2),
+    "elbow_joint": (-np.pi/2, np.pi/2),
+    "x_wrist_joint": (-np.pi/2, np.pi/2),
+    "y_wrist_joint": (-np.pi/2, np.pi/2),
+    "z_wrist_joint": (-np.pi/2, np.pi/2)
 }
 
 # For ball launching
@@ -86,3 +85,14 @@ PHYSICS_EXPLOSION_LIMIT = 8.0  # nessuna pallina valida supera 8m dall'origine
 SIMULATION_STEP_SIZE = 0.002
 
 G = 9.81
+
+# QoS profiles
+qos_best_effort = QoSProfile(
+    depth=1,
+    reliability=ReliabilityPolicy.BEST_EFFORT,
+)
+
+qos_reliable = QoSProfile(
+    depth=10,
+    reliability=ReliabilityPolicy.RELIABLE,
+)
