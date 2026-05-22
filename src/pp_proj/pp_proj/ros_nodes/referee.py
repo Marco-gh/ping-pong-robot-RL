@@ -1,18 +1,15 @@
 import numpy as np
+from pp_proj.launch.config import (
+    MIN_BALL_X, MAX_BALL_X,
+    MIN_BALL_Y, MAX_BALL_Y,
+    MIN_BALL_Z, MAX_BALL_Z,
+)
 
 # Reward values
 RACKET_HIT_REWARD = 25.0
 POINT_SCORED_REWARD = 100.0
 POINT_LOST_REWARD = -10.0
 FAULT_REWARD = -5.0
-
-# Table/Bounds Constants
-MIN_BALL_X = -1.50
-MAX_BALL_X = 1.50
-MIN_BALL_Y = -1.0
-MAX_BALL_Y = 1.0
-MIN_BALL_Z = 0.0
-MAX_BALL_Z = 2.0
 
 class PingPongReferee:
     def __init__(self):
@@ -25,6 +22,7 @@ class PingPongReferee:
         self.terminal_reward = 0.0
         self.episode_done = False
         self.reason = ""
+        self.expected_p_target = None
         
     def check_out_of_bounds(self, pos: np.ndarray):
         x, y, z = pos
@@ -51,8 +49,11 @@ class PingPongReferee:
     def process_contacts(self, contacts, logger):
         if self.episode_done:
             return
-            
-        for pair in contacts:
+        
+        for contact in contacts:
+            c1 = contact.collision1.name
+            c2 = contact.collision2.name
+            pair = f'{c1} {c2}'
             # Terra o torso
             if 'ground' in pair or 'torso' in pair:
                 if self.has_bounced or self.racket_hit:
@@ -64,7 +65,18 @@ class PingPongReferee:
             # Rimbalzo valido sul campo robot.
             if 'table_top_own_collision' in pair and not self.has_bounced:
                 self.has_bounced = True
-                logger.info('Primo rimbalzo valido nel campo robot.')
+                if self.expected_p_target is not None and contact.positions:
+                    cp = contact.positions[0]
+                    actual = np.array([cp.x, cp.y, cp.z])
+                    delta = actual - self.expected_p_target
+                    logger.info(
+                        f'Rimbalzo: actual={np.round(actual, 3).tolist()} '
+                        f'target={np.round(self.expected_p_target, 3).tolist()} '
+                        f'delta=[dx={delta[0]:+.3f} dy={delta[1]:+.3f} dz={delta[2]:+.3f}] '
+                        f'dist={np.linalg.norm(delta):.3f}m'
+                    )
+                else:
+                    logger.info('Primo rimbalzo valido nel campo robot.')
                 return
 
             # Colpo racchetta o handle.

@@ -30,24 +30,24 @@ class RosInterface(Node):
         self._lock = threading.Lock()
 
         # ============================================================
-        # Publishers to Gazebo:
-        #  - joint commands
+        # Publishers:
+        #  - joint commands (to Gazebo)
         # ============================================================
 
         self.joint_cmd_pubs = [
             self.create_publisher(
                 Float64,
-                f'/arm/{name}/cmd_pos',
+                f'/ros_interface/cmd/{name}',
                 qos_reliable,
             )
             for name in JOINT_NAMES
         ]
 
         # ============================================================
-        # Subscribers from Gazebo:
-        #  - ball pose
-        #  - racket pose
-        #  - episode ready flag
+        # Subscribers:
+        #  - ball pose (from Gazebo)
+        #  - racket pose (from Gazebo)
+        #  - episode ready flag (from SimulationManager)
         # ============================================================
 
         self.create_subscription(
@@ -72,10 +72,10 @@ class RosInterface(Node):
         )
 
         # ============================================================
-        # Service clients to SimulationManager:
-        #  - reset_episode
-        #  - start_episode
-        #  - step_sim
+        # Service clients:
+        #  - reset_episode (to SimulationManager)
+        #  - start_episode (to SimulationManager)
+        #  - step_sim (to SimulationManager)
         # ============================================================
 
         self._reset_episode_client = self.create_client(

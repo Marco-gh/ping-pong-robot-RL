@@ -1,15 +1,11 @@
 from enum import Enum
 import threading
 import time
-
 import numpy as np
-
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
-
 from std_msgs.msg import Bool
 from geometry_msgs.msg import Pose, Twist, PoseStamped
 from tf2_msgs.msg import TFMessage
@@ -18,8 +14,12 @@ from ros_gz_interfaces.srv import ControlWorld
 from pp_proj_interfaces.srv import SetBallState, StepSim
 from std_srvs.srv import Trigger
 import pp_proj.ros_nodes.ballistic_generator as bg
+from pp_proj.ros_nodes.referee import (
+    PingPongReferee,
+    RACKET_HIT_REWARD, POINT_SCORED_REWARD, POINT_LOST_REWARD, FAULT_REWARD,
+)
 
-from scipy.spatial.transform import Rotation 
+from scipy.spatial.transform import Rotation
 
 from pp_proj.launch.config import *
 
@@ -29,11 +29,6 @@ class SimulationPhase(Enum):
     STARTING = 3
     ACTIVE = 4
     DONE = 5
-
-RACKET_HIT_REWARD = 25.0
-POINT_SCORED_REWARD = 100.0
-POINT_LOST_REWARD = -10.0
-FAULT_REWARD = -5.0
 
 DIST_SHAPING_SCALE = 3.0          # era 2.0
 APPROACH_REWARD_SCALE = 0.25      # era 0.05 — segnale di velocità troppo debole
@@ -82,18 +77,16 @@ class SimulationManager(Node):
         self.phase = SimulationPhase.IDLE
 
         self.episode_active = False
-        self.episode_done = False
 
-        self.has_bounced = False
-        self.racket_hit = False
+        # Stato arbitro (ha_rimbalzato, colpo_valido, reward terminale, ecc.)
+        self._referee = PingPongReferee()
 
         # Stato richiesto al reset corrente.
         self.expected_p0 = None
         self.expected_v0 = None
+        self.expected_p_target = None
 
-        # Reward
-        self.terminal_reward = 0.0
-        self.hit_bonus_pending = False
+        # Reward shaping
         self._prev_dist = None
         self._was_bounced = False
 
@@ -119,11 +112,11 @@ class SimulationManager(Node):
         # ============================================================
         # Stato pallina
         # ============================================================
-        self.current_ball_pos = None
-        self.current_ball_vel = np.zeros(3, dtype=np.float64)
+        self._ball_pos = None
+        self._ball_vel = np.zeros(3, dtype=np.float64)
 
         self._prev_ball_pos = None
-        self._prev_ball_time = None
+        self._ball_time = None
 
         # ============================================================
         # Callback groups
@@ -140,33 +133,34 @@ class SimulationManager(Node):
 
 
         # ============================================================
-        # Publishers to RosInterface:
-        #  - episode_ready
+        # Publishers:
+        #  - episode_ready (to RosInterface)
         # ============================================================
-        self.episode_ready_pub = self.create_publisher(
+        self._episode_ready_pub = self.create_publisher(
             Bool,
             '/simulation_manager/episode_ready',
             qos_reliable,
         )
 
         # ============================================================
-        # Subscribers from Gazebo:
-        #  - contacts
-        #  - ball pose
-        #  - racket pose
+        # Subscribers:
+        #  - contacts (from Gazebo)
+        #  - ball pose (from Gazebo)
+        #  - racket pose (from Gazebo)
         # ============================================================
 
         self.ball_contacts_sub = self.create_subscription(
             Contacts,
             '/ball/contacts',
-            self.handle_ball_contacts,
+            self._contacts_cb,
             qos_reliable,
+            callback_group=self._cb_group_state,
         )
 
         self.ball_pose_sub = self.create_subscription(
             PoseStamped,
             '/model/ping_pong_ball/pose',
-            self._handle_ball_pose,
+            self._ball_cb,
             qos_best_effort,
             callback_group=self._cb_group_state,
         )
@@ -201,37 +195,133 @@ class SimulationManager(Node):
         self.reset_episode_srv = self.create_service(
             Trigger,
             '/simulation_manager/reset_episode',
-            self.handle_reset_episode,
+            self._reset_episode_handler,
             callback_group=self._cb_group,
         )
 
         self.start_episode_srv = self.create_service(
             Trigger,
             '/simulation_manager/start_episode',
-            self.handle_start_episode,
+            self._start_episode_handler,
             callback_group=self._cb_group,
         )
 
-        # Sostituisce la coppia (ControlWorld + GetReward) chiamata dal
-        # RosInterface: avanza la sim di N step e risponde con reward+done
-        # solo dopo aver processato tutti i callback dello step.
         self.step_sim_srv = self.create_service(
             StepSim,
             '/simulation_manager/step_sim',
-            self.handle_step_sim,
+            self._step_sim_handler,
             callback_group=self._cb_group,
         )
 
+        # ====== END OF INIT ============================================================
 
+    # ================================================================
+    # Callback:
+    #  - ball pose
+    #  - racket pose
+    #  - contacts
+    # ================================================================
 
+    def _ball_cb(self, msg: PoseStamped):
 
+        now = self._stamp_to_sec(msg.header.stamp)
 
+        if now <= self._reset_ball_time_threshold:
+            return
+
+        ball_pos = np.array(
+            [
+                msg.pose.position.x,
+                msg.pose.position.y,
+                msg.pose.position.z,
+            ],
+            dtype=np.float64,
+        )
+        
+        if not np.all(np.isfinite(ball_pos)):
+            self.get_logger().warning(f'Ball Pose invalid: {ball_pos}.')
+            return
+        
+        prev_ball_pos = self._ball_pos
+        prev_ball_time = self._ball_time
+
+        if prev_ball_pos is not None and prev_ball_time is not None:
+            dt = now - prev_ball_time
+
+            if dt > 1e-6:
+                vel = (ball_pos - prev_ball_pos) / dt
+
+                if np.all(np.isfinite(vel)):
+                    self._ball_vel = vel
+
+        is_first_pose = self._ball_pos is None
+        self._ball_pos = ball_pos
+        self._ball_time = now
+
+        with self._terminate_lock:
+            if self.phase == SimulationPhase.STARTING:
+                self.phase = SimulationPhase.ACTIVE
+                self.episode_active = True
+
+        if (is_first_pose
+                and self.phase == SimulationPhase.STARTING
+                and self.expected_p0 is not None):
+            delta = ball_pos - self.expected_p0
+            self.get_logger().info(
+                f'Posizione iniziale: actual={np.round(ball_pos, 3).tolist()} '
+                f'p0={np.round(self.expected_p0, 3).tolist()} '
+                f'delta=[dx={delta[0]:+.3f} dy={delta[1]:+.3f} dz={delta[2]:+.3f}] '
+                f'dist={np.linalg.norm(delta):.3f}m'
+            )
+
+    def _racket_cb(self, msg: TFMessage):
+        """Extracts racket_link pose from the world dynamic_pose/info TFMessage.
+        racket_link is always the last transform (child_frame_id is empty in this topic).
+        """
+        if not msg.transforms:
+            return
+        tf = msg.transforms[-1]
+        t = tf.transform.translation
+        r = tf.transform.rotation
+        racket_pos = np.array([t.x, t.y, t.z], dtype=np.float64)
+        quat = np.array([r.x, r.y, r.z, r.w], dtype=np.float64)
+        if not np.all(np.isfinite(racket_pos)):
+            return
+        if not np.all(np.isfinite(quat)) or np.linalg.norm(quat) < 1e-8:
+            return
+        racket_rpy = Rotation.from_quat(quat).as_euler('xyz', degrees=False)
+
+        now = self._ball_time
+        if (self._prev_racket_pos is not None
+                and self._prev_racket_time is not None
+                and now is not None):
+            dt = now - self._prev_racket_time
+            if dt > 1e-6:
+                vel = (racket_pos - self._prev_racket_pos) / dt
+                if np.all(np.isfinite(vel)):
+                    self._current_racket_vel = vel
+
+        self._prev_racket_pos = racket_pos
+        self._prev_racket_time = now
+
+        with self._lock:
+            self._racket_pos = racket_pos.astype(np.float32)
+            self._racket_rpy = racket_rpy.astype(np.float32)
+
+    def _contacts_cb(self, msg: Contacts):
+        if self.phase != SimulationPhase.ACTIVE or self._referee.episode_done:
+            return
+        
+        self._referee.process_contacts(msg.contacts, self.get_logger())
+
+        if self._referee.episode_done:
+            self._terminate_episode(self._referee.reason, self._referee.terminal_reward)
 
     # ================================================================
     # Service handlers
     # ================================================================
 
-    async def handle_reset_episode(self, _request, response):
+    async def _reset_episode_handler(self, _request, response):
         """
         Reset:
           1. mette Gazebo in pausa;
@@ -253,30 +343,20 @@ class SimulationManager(Node):
         # Cattura l'ultimo sim-time valido prima di pulire lo stato.
         # Le pose con timestamp <= questa soglia sono considerate vecchie.
         self._reset_ball_time_threshold = (
-            self._prev_ball_time if self._prev_ball_time is not None else 0.0
+            self._ball_time if self._ball_time is not None else 0.0
         )
 
         self._reset_episode_flags()
 
-        await self._pause_sim_async()
-
         p0 = bg.sample_initial_ball_position()
         p_target = bg.sample_target_point_near_robot()
-        T = bg.sample_flight_time()
-
-        v0 = bg.compute_ballistic_velocity(p0, p_target, T)
-        v0 += np.random.normal(0.0, [0.10, 0.10, 0.03])
+        flight_time = bg.sample_flight_time()
+        v0 = bg.compute_ballistic_velocity(p0, p_target, flight_time)
 
         self.expected_p0 = p0.copy()
         self.expected_v0 = v0.copy()
-
-        self.get_logger().info(
-            f'reset_episode: '
-            f'p0={np.round(p0, 2).tolist()}, '
-            f'p_target={np.round(p_target, 2).tolist()}, '
-            f'T={T:.2f}s, '
-            f'v0={np.round(v0, 2).tolist()}'
-        )
+        self.expected_p_target = p_target.copy()
+        self._referee.expected_p_target = p_target.copy()
 
         ok = await self._set_ball_state_async(p0, v0)
 
@@ -290,49 +370,17 @@ class SimulationManager(Node):
         # Serve per far eseguire il comando al plugin prima di dire "ready".
         await self._step_sim_async(POST_RESET_SETTLE_STEPS)
 
-        # Verifica post-reset con retry: se la pallina è lontana da p0,
-        # il plugin potrebbe non aver applicato il comando. Ritentiamo.
-        _MAX_RESET_RETRIES = 3
-        for retry in range(_MAX_RESET_RETRIES):
-            if self.current_ball_pos is not None:
-                dist = np.linalg.norm(self.current_ball_pos - p0)
-
-                self.get_logger().info(
-                    f'Verifica post-reset (tentativo {retry+1}): '
-                    f'ball_pos={np.round(self.current_ball_pos, 3).tolist()}, '
-                    f'p0={np.round(p0, 3).tolist()}, '
-                    f'dist={dist:.3f}m'
-                )
-
-                if not np.isfinite(dist) or dist <= POST_RESET_MAX_DIST:
-                    break
-
-                self.get_logger().warn(
-                    f'Reset sospetto (dist={dist:.2f}m), riprovo set_ball_state '
-                    f'(tentativo {retry+1}/{_MAX_RESET_RETRIES}).'
-                )
-            else:
-                self.get_logger().warn(
-                    f'Verifica post-reset: nessuna posa ricevuta (tentativo {retry+1}).'
-                )
-
-            if retry < _MAX_RESET_RETRIES - 1:
-                ok = await self._set_ball_state_async(p0, v0)
-                if not ok:
-                    break
-                await self._step_sim_async(POST_RESET_SETTLE_STEPS)
-
         self.phase = SimulationPhase.IDLE
 
         ready_msg = Bool()
         ready_msg.data = True
-        self.episode_ready_pub.publish(ready_msg)
+        self._episode_ready_pub.publish(ready_msg)
 
         response.success = True
         response.message = 'Episodio pronto.'
         return response
 
-    async def handle_start_episode(self, _request, response):
+    async def _start_episode_handler(self, _request, response):
         """
         Transizione idle → starting.
 
@@ -351,13 +399,12 @@ class SimulationManager(Node):
 
         self.get_logger().info('handle_start_episode: avvio episodio.')
 
-        self.current_ball_pos = None
-        self.current_ball_vel = np.zeros(3, dtype=np.float64)
+        self._ball_pos = None
+        self._ball_vel = np.zeros(3, dtype=np.float64)
         self._prev_ball_pos = None
-        self._prev_ball_time = None
+        self._ball_time = None
 
         self.episode_active = False
-        self.episode_done = False
 
         self._starting_exploded_count = 0
         self._starting_far_pose_count = 0
@@ -376,281 +423,7 @@ class SimulationManager(Node):
         response.message = 'Episodio avviato.'
         return response
 
-    # ================================================================
-    # Ball pose callback
-    # ================================================================
 
-    def _handle_ball_pose(self, msg: PoseStamped):
-        p = msg.pose.position
-        pos = np.array([p.x, p.y, p.z], dtype=np.float64)
-        now = self._stamp_to_sec(msg.header.stamp)
-
-        # ------------------------------------------------------------
-        # 1. NaN / Inf
-        # ------------------------------------------------------------
-        if not np.all(np.isfinite(pos)):
-            if self.phase in (SimulationPhase.STARTING, SimulationPhase.ACTIVE):
-                self._terminate_episode(
-                    'ball_pos non finita.',
-                    terminal_reward=0.0,
-                )
-            return
-
-        pos_norm = np.linalg.norm(pos)
-
-        # ------------------------------------------------------------
-        # 2. Esplosione numerica
-        # ------------------------------------------------------------
-        if pos_norm > PHYSICS_EXPLOSION_LIMIT:
-            if self.phase == SimulationPhase.ACTIVE:
-                self.get_logger().warn(
-                    f'Posa ODE esplosa scartata: |pos|={pos_norm:.1f}m',
-                    throttle_duration_sec=1.0,
-                )
-                self._terminate_episode(
-                    f'Esplosione numerica ODE: |pos|={pos_norm:.1f}m',
-                    terminal_reward=0.0,
-                )
-
-            elif self.phase == SimulationPhase.STARTING:
-                self.get_logger().warn(
-                    f'Posa ODE esplosa in starting: |pos|={pos_norm:.1f}m',
-                    throttle_duration_sec=1.0,
-                )
-
-                abort = False
-
-                with self._terminate_lock:
-                    if self.phase == SimulationPhase.STARTING:
-                        self._starting_exploded_count += 1
-
-                        if self._starting_exploded_count > _MAX_EXPLODED_STARTING_POSES:
-                            abort = True
-
-                if abort:
-                    self._terminate_episode(
-                        'Fallimento starting: ODE instabile, troppe pose esplose.',
-                        terminal_reward=0.0,
-                    )
-
-            return
-
-        # ------------------------------------------------------------
-        # 3. Durante resetting: salva solo pose post-reset per verifica.
-        # ------------------------------------------------------------
-        if self.phase == SimulationPhase.RESETTING:
-            if now <= self._reset_ball_time_threshold:
-                return
-
-            self.current_ball_pos = pos
-            self.current_ball_vel = np.zeros(3, dtype=np.float64)
-            self._prev_ball_pos = pos
-            self._prev_ball_time = now
-            return
-
-        # ------------------------------------------------------------
-        # 4. Fase starting: attiva solo se la posa è plausibile.
-        # ------------------------------------------------------------
-        if self.phase == SimulationPhase.STARTING:
-            # Scarta pose dell'episodio precedente.
-            if now <= self._reset_ball_time_threshold:
-                return
-
-            if self.expected_p0 is not None:
-                dist_from_p0 = np.linalg.norm(pos - self.expected_p0)
-
-                if not np.isfinite(dist_from_p0):
-                    return
-
-                if dist_from_p0 > STARTING_POSE_MAX_DIST:
-                    abort = False
-
-                    with self._terminate_lock:
-                        if self.phase == SimulationPhase.STARTING:
-                            self._starting_far_pose_count += 1
-
-                            if self._starting_far_pose_count <= 5:
-                                self.get_logger().warn(
-                                    f'Pose starting troppo lontana da p0: '
-                                    f'pos={np.round(pos, 2).tolist()}, '
-                                    f'p0={np.round(self.expected_p0, 2).tolist()}, '
-                                    f'dist={dist_from_p0:.2f}m'
-                                )
-
-                            if self._starting_far_pose_count > _MAX_FAR_STARTING_POSES:
-                                abort = True
-
-                    if abort:
-                        self._terminate_episode(
-                            'Fallimento starting: nessuna posa plausibile vicino alla p0.',
-                            terminal_reward=0.0,
-                        )
-
-                    return
-
-            # Prima posa valida: transizione atomica starting → active.
-            activated = False
-
-            with self._terminate_lock:
-                if self.phase == SimulationPhase.STARTING:
-                    self.phase = SimulationPhase.ACTIVE
-                    self.episode_active = True
-                    self.episode_done = False
-
-                    self.current_ball_pos = pos
-                    self.current_ball_vel = np.zeros(3, dtype=np.float64)
-                    self._prev_ball_pos = pos
-                    self._prev_ball_time = now
-
-                    activated = True
-
-            if activated:
-                if self.expected_p0 is not None:
-                    dist_from_p0 = np.linalg.norm(pos - self.expected_p0)
-                    self.get_logger().info(
-                        f'Prima pose valida nuovo episodio: '
-                        f'pos={np.round(pos, 2).tolist()}, '
-                        f'dist_da_p0={dist_from_p0:.2f}m'
-                    )
-                else:
-                    self.get_logger().info(
-                        f'Prima pose valida nuovo episodio: '
-                        f'pos={np.round(pos, 2).tolist()}'
-                    )
-
-            return
-
-        # ------------------------------------------------------------
-        # 5. Fasi non attive: ignora.
-        # ------------------------------------------------------------
-        if self.phase != SimulationPhase.ACTIVE:
-            return
-
-        # ------------------------------------------------------------
-        # 6. Fase active: aggiorna posizione e velocità.
-        # ------------------------------------------------------------
-        if self._prev_ball_pos is not None and self._prev_ball_time is not None:
-            dt = now - self._prev_ball_time
-
-            if dt > 1e-6:
-                vel = (pos - self._prev_ball_pos) / dt
-
-                if np.all(np.isfinite(vel)):
-                    self.current_ball_vel = vel
-
-        self.current_ball_pos = pos
-        self._prev_ball_pos = pos
-        self._prev_ball_time = now
-
-    # ================================================================
-    # Racket pose callback
-    # ================================================================
-
-    def _racket_cb(self, msg: TFMessage):
-        """Extracts racket_link pose from the world dynamic_pose/info TFMessage.
-        racket_link is always the last transform (child_frame_id is empty in this topic).
-        """
-        if not msg.transforms:
-            return
-        tf = msg.transforms[-1]
-        t = tf.transform.translation
-        r = tf.transform.rotation
-        racket_pos = np.array([t.x, t.y, t.z], dtype=np.float64)
-        quat = np.array([r.x, r.y, r.z, r.w], dtype=np.float64)
-        if not np.all(np.isfinite(racket_pos)):
-            return
-        if not np.all(np.isfinite(quat)) or np.linalg.norm(quat) < 1e-8:
-            return
-        racket_rpy = Rotation.from_quat(quat).as_euler('xyz', degrees=False)
-
-        now = self._prev_ball_time
-        if (self._prev_racket_pos is not None
-                and self._prev_racket_time is not None
-                and now is not None):
-            dt = now - self._prev_racket_time
-            if dt > 1e-6:
-                vel = (racket_pos - self._prev_racket_pos) / dt
-                if np.all(np.isfinite(vel)):
-                    self.current_racket_vel = vel
-
-        self._prev_racket_pos = racket_pos
-        self._prev_racket_time = now
-
-        with self._lock:
-            self._racket_pos = racket_pos.astype(np.float32)
-            self._racket_rpy = racket_rpy.astype(np.float32)
-
-    # ================================================================
-    # Contact handler
-    # ================================================================
-
-    def handle_ball_contacts(self, msg: Contacts):
-        if self.phase != SimulationPhase.ACTIVE or self.episode_done:
-            return
-
-        for contact in msg.contacts:
-            c1 = contact.collision1.name
-            c2 = contact.collision2.name
-            pair = f'{c1} {c2}'
-
-            # Terra o torso.
-            if 'ground' in pair or 'torso' in pair:
-                if self.has_bounced or self.racket_hit:
-                    self._terminate_episode(
-                        'Punto avversario: pallina a terra dopo rimbalzo o colpo.',
-                        terminal_reward=POINT_LOST_REWARD,
-                    )
-                else:
-                    self._terminate_episode(
-                        'Lancio sbagliato, pallina a terra.',
-                        terminal_reward=0.0,
-                    )
-                return
-
-            # Rimbalzo valido sul campo robot.
-            if 'table_top_own_collision' in pair and not self.has_bounced:
-                self.has_bounced = True
-                self.get_logger().info('Primo rimbalzo valido nel campo robot.')
-                return
-
-            # Colpo racchetta o handle.
-            if 'racket_collision' in pair or 'handle_collision' in pair:
-                if not self.has_bounced:
-                    self._terminate_episode(
-                        'Fallo: colpo prima del rimbalzo.',
-                        terminal_reward=FAULT_REWARD,
-                    )
-                    return
-
-                if not self.racket_hit:
-                    self.racket_hit = True
-                    self.hit_bonus_pending = True
-                    self.get_logger().info('Colpo valido dopo rimbalzo.')
-
-                return
-
-            # Contatto con corpo del braccio.
-            if any(s in pair for s in (
-                'lower_arm_collision',
-                'upper_arm_collision',
-                'elbow_collision',
-            )):
-                self._terminate_episode(
-                    'Fallo: palla sul corpo del robot.',
-                    terminal_reward=FAULT_REWARD,
-                )
-                return
-
-            # Punto nel campo avversario.
-            if 'table_top_opponent_collision' in pair and self.racket_hit:
-                self._terminate_episode(
-                    'Punto valido nel campo avversario.',
-                    terminal_reward=POINT_SCORED_REWARD,
-                )
-                return
-
-            if 'net_collision' in pair:
-                self.get_logger().info('Contatto con la rete.')
 
     # ================================================================
     # Episode management
@@ -658,24 +431,21 @@ class SimulationManager(Node):
 
     def _reset_episode_flags(self):
         self.episode_active = False
-        self.episode_done = False
+        self._referee.reset()
 
-        self.has_bounced = False
-        self.racket_hit = False
-        self.hit_bonus_pending = False
-
-        self.terminal_reward = 0.0
         self._prev_dist = None
+        self._was_bounced = False
 
         self.expected_p0 = None
         self.expected_v0 = None
+        self.expected_p_target = None
 
-        self.current_ball_pos = None
-        self.current_ball_vel = np.zeros(3, dtype=np.float64)
+        self._ball_pos = None
+        self._ball_vel = np.zeros(3, dtype=np.float64)
         self._prev_ball_pos = None
-        self._prev_ball_time = None
+        self._ball_time = None
 
-        self.current_racket_vel = np.zeros(3, dtype=np.float64)
+        self._current_racket_vel = np.zeros(3, dtype=np.float64)
         self._prev_racket_pos = None
         self._prev_racket_time = None
 
@@ -689,50 +459,25 @@ class SimulationManager(Node):
         - ignora eventi vecchi arrivati durante resetting / idle / done.
         """
         with self._terminate_lock:
-            if self.episode_done:
-                return
-
             if self.phase not in (SimulationPhase.STARTING, SimulationPhase.ACTIVE):
                 return
 
-            self.episode_done = True
+            if not self._referee.episode_done:
+                self._referee.terminate(reason, terminal_reward)
+
             self.episode_active = False
             self.phase = SimulationPhase.DONE
-            self.terminal_reward = float(terminal_reward)
 
         self.get_logger().info(
             f'[EP END shot={self.shot_count} step={self._ep_step_count}] '
-            f'{reason} | '
-            f'bounced={self.has_bounced} hit={self.racket_hit} '
-            f'reward={self.terminal_reward:+.2f}'
+            f'{self._referee.reason} | '
+            f'bounced={self._referee.has_bounced} hit={self._referee.racket_hit} '
+            f'reward={self._referee.terminal_reward:+.2f}'
         )
-
-    def _ball_out_of_bounds(self, pos: np.ndarray):
-        x, y, z = pos
-
-        if x < MIN_BALL_X:
-            return True, f'x={x:.2f} < {MIN_BALL_X}'
-        if x > MAX_BALL_X:
-            return True, f'x={x:.2f} > {MAX_BALL_X}'
-        if y < MIN_BALL_Y:
-            return True, f'y={y:.2f} < {MIN_BALL_Y}'
-        if y > MAX_BALL_Y:
-            return True, f'y={y:.2f} > {MAX_BALL_Y}'
-        if z < MIN_BALL_Z:
-            return True, f'z={z:.2f} < {MIN_BALL_Z}'
-        if z > MAX_BALL_Z:
-            return True, f'z={z:.2f} > {MAX_BALL_Z}'
-
-        return False, ''
 
     # ================================================================
     # Sim control
     # ================================================================
-
-    async def _pause_sim_async(self):
-        req = ControlWorld.Request()
-        req.world_control.pause = True
-        await self.control_world_client.call_async(req)
 
     async def _step_sim_async(self, steps: int = 1):
         req = ControlWorld.Request()
@@ -777,7 +522,7 @@ class SimulationManager(Node):
     # Reward
     # ================================================================
 
-    async def handle_step_sim(self, request, response):
+    async def _step_sim_handler(self, request, response):
         """
         Service sincrono per l'agente RL: avanza Gazebo di n_steps, poi
         aspetta che i callback di stato (contact + posa) siano elaborati
@@ -793,7 +538,7 @@ class SimulationManager(Node):
         """
         n_steps = max(1, int(request.n_steps))
         self._ep_step_count += 1
-        prev_ball_time = self._prev_ball_time
+        prev_ball_time = self._ball_time
 
         await self._step_sim_async(n_steps)
 
@@ -802,19 +547,19 @@ class SimulationManager(Node):
         # sono già stati elaborati.
         for _ in range(500):
             time.sleep(0.001)
-            if self._prev_ball_time != prev_ball_time or self.episode_done:
+            if self._ball_time != prev_ball_time or self._referee.episode_done:
                 break
 
         response.reward = self.get_reward()
-        response.episode_done = bool(self.episode_done)
+        response.episode_done = bool(self._referee.episode_done)
         response.success = True
         response.message = ''
 
         if self._ep_step_count % 5 == 0 or response.episode_done:
-            ball_str = (np.round(self.current_ball_pos, 3).tolist()
-                        if self.current_ball_pos is not None else 'N/A')
-            vel_str = (np.round(self.current_ball_vel, 3).tolist()
-                       if self.current_ball_vel is not None else 'N/A')
+            ball_str = (np.round(self._ball_pos, 3).tolist()
+                        if self._ball_pos is not None else 'N/A')
+            vel_str = (np.round(self._ball_vel, 3).tolist()
+                       if self._ball_vel is not None else 'N/A')
             racket_str = (np.round(self._racket_pos, 3).tolist()
                           if self._racket_pos is not None else 'N/A')
             self.get_logger().info(
@@ -828,17 +573,17 @@ class SimulationManager(Node):
 
     def get_reward(self) -> float:
         # Reward terminale mantenuta fino al reset successivo.
-        if self.episode_done:
-            return float(self.terminal_reward)
+        if self._referee.episode_done:
+            return float(self._referee.terminal_reward)
 
         # Episodio non ancora attivo.
         if self.phase != SimulationPhase.ACTIVE or not self.episode_active:
             return 0.0
 
-        ball_pos = self.current_ball_pos
-        ball_vel = self.current_ball_vel
+        ball_pos = self._ball_pos
+        ball_vel = self._ball_vel
         racket_pos = self._racket_pos
-        racket_vel = self.current_racket_vel
+        racket_vel = self._current_racket_vel
 
         if ball_pos is None:
             return 0.0
@@ -856,14 +601,14 @@ class SimulationManager(Node):
         reward = 0.0
 
         # Bonus colpo valido.
-        if self.hit_bonus_pending:
+        if self._referee.hit_bonus_pending:
             reward += RACKET_HIT_REWARD
-            self.hit_bonus_pending = False
+            self._referee.hit_bonus_pending = False
 
         # Terminazioni geometriche.
-        is_oob, oob_reason = self._ball_out_of_bounds(ball_pos)
+        is_oob, oob_reason = self._referee.check_out_of_bounds(ball_pos)
         if is_oob:
-            terminal = POINT_LOST_REWARD if self.racket_hit else 0.0
+            terminal = POINT_LOST_REWARD if self._referee.racket_hit else 0.0
             self._terminate_episode(
                 f'Pallina fuori dai limiti ({oob_reason}).',
                 terminal_reward=terminal,
@@ -876,18 +621,18 @@ class SimulationManager(Node):
         if not np.all(np.isfinite(racket_vel)):
             racket_vel = np.zeros(3, dtype=np.float64)
 
-        if not self.racket_hit:
+        if not self._referee.racket_hit:
             # Rilevamento transizione pre → post rimbalzo.
             # Reset _prev_dist: il target cambia, evita un picco spazzatura nel potential.
-            if self.has_bounced and not self._was_bounced:
+            if self._referee.has_bounced and not self._was_bounced:
                 self._was_bounced = True
                 self._prev_dist = None
 
-            urgency = BOUNCE_URGENCY if self.has_bounced else 1.0
+            urgency = BOUNCE_URGENCY if self._referee.has_bounced else 1.0
 
             # Target: posizione futura della palla con correzione gravità.
             # Post-rimbalzo: orizzonte più lungo per anticipare il punto di impatto.
-            dt = BALL_PREDICT_DT_POST if self.has_bounced else BALL_PREDICT_DT
+            dt = BALL_PREDICT_DT_POST if self._referee.has_bounced else BALL_PREDICT_DT
             target = np.array([
                 ball_pos[0] + ball_vel[0] * dt,
                 ball_pos[1] + ball_vel[1] * dt,

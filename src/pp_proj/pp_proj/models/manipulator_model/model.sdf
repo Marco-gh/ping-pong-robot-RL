@@ -14,7 +14,7 @@
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>waist_joint</joint_name>
-            <topic>/arm/waist_joint/cmd_pos</topic>
+            <topic>/ros_interface/cmd/waist_joint</topic>
             <p_gain>500.0</p_gain>
             <i_gain>0.3</i_gain>
             <d_gain>30.0</d_gain>
@@ -25,7 +25,7 @@
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>shoulder_joint</joint_name>
-            <topic>/arm/shoulder_joint/cmd_pos</topic>
+            <topic>/ros_interface/cmd/shoulder_joint</topic>
             <p_gain>500.0</p_gain>
             <i_gain>0.3</i_gain>
             <d_gain>30.0</d_gain>
@@ -36,7 +36,7 @@
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>elbow_joint</joint_name>
-            <topic>/arm/elbow_joint/cmd_pos</topic>
+            <topic>/ros_interface/cmd/elbow_joint</topic>
             <p_gain>500.0</p_gain>
             <i_gain>0.3</i_gain>
             <d_gain>30.0</d_gain>
@@ -47,7 +47,7 @@
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>x_wrist_joint</joint_name>
-            <topic>/arm/x_wrist_joint/cmd_pos</topic>
+            <topic>/ros_interface/cmd/x_wrist_joint</topic>
             <p_gain>50.0</p_gain>
             <i_gain>0.05</i_gain>
             <d_gain>8.0</d_gain>
@@ -58,7 +58,7 @@
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>y_wrist_joint</joint_name>
-            <topic>/arm/y_wrist_joint/cmd_pos</topic>
+            <topic>/ros_interface/cmd/y_wrist_joint</topic>
             <p_gain>50.0</p_gain>
             <i_gain>0.05</i_gain>
             <d_gain>8.0</d_gain>
@@ -69,7 +69,7 @@
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>z_wrist_joint</joint_name>
-            <topic>/arm/z_wrist_joint/cmd_pos</topic>
+            <topic>/ros_interface/cmd/z_wrist_joint</topic>
             <p_gain>50.0</p_gain>
             <i_gain>0.05</i_gain>
             <d_gain>8.0</d_gain>

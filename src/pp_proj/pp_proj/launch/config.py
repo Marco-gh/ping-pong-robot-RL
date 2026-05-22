@@ -84,7 +84,22 @@ PHYSICS_EXPLOSION_LIMIT = 8.0  # nessuna pallina valida supera 8m dall'origine
 # Simulation step size in seconds (defined in the SDF file)
 SIMULATION_STEP_SIZE = 0.002
 
+# Balistic generator parameters
 G = 9.81
+MIN_BALL_INIT_X = -1.20
+MAX_BALL_INIT_X = -0.70
+MIN_BALL_INIT_Y = -0.45
+MAX_BALL_INIT_Y = 0.45
+MIN_BALL_INIT_Z = 0.95
+MAX_BALL_INIT_Z = 1.20
+MIN_TARGET_X = 0.55
+MAX_TARGET_X = 1.10
+MIN_TARGET_Y = -0.35
+MAX_TARGET_Y = 0.35
+MIN_TARGET_Z = 0.85
+MAX_TARGET_Z = 1.10
+MIN_FLIGHT_TIME = 0.75
+MAX_FLIGHT_TIME = 1.10
 
 # QoS profiles
 qos_best_effort = QoSProfile(

@@ -41,8 +41,8 @@ def generate_launch_description():
             PythonLaunchDescriptionSource(gz_launch_path),
             launch_arguments={
                 # -s = headless (no GUI, più veloce). Rimuovi -s per vedere Gazebo.
-                # 'gz_args': ['-s -r ', world_path],
-                'gz_args': ['-r ', world_path],
+                # 'gz_args': ['-s ', world_path],
+                'gz_args': [world_path],
                 'on_exit_shutdown': 'True',
             }.items(),
         ),
@@ -72,12 +72,12 @@ def generate_launch_description():
                 '/world/ping_pong_world/wrench@ros_gz_interfaces/msg/EntityWrench]gz.msgs.EntityWrench',
 
                 # Comandi giunti: ROS -> Gazebo
-                '/arm/waist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
-                '/arm/shoulder_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
-                '/arm/elbow_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
-                '/arm/x_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
-                '/arm/y_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
-                '/arm/z_wrist_joint/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double',
+                '/ros_interface/cmd/waist_joint@std_msgs/msg/Float64]gz.msgs.Double',
+                '/ros_interface/cmd/shoulder_joint@std_msgs/msg/Float64]gz.msgs.Double',
+                '/ros_interface/cmd/elbow_joint@std_msgs/msg/Float64]gz.msgs.Double',
+                '/ros_interface/cmd/x_wrist_joint@std_msgs/msg/Float64]gz.msgs.Double',
+                '/ros_interface/cmd/y_wrist_joint@std_msgs/msg/Float64]gz.msgs.Double',
+                '/ros_interface/cmd/z_wrist_joint@std_msgs/msg/Float64]gz.msgs.Double',
 
                 # Joint state: Gazebo -> ROS
                 '/arm/joint_state@sensor_msgs/msg/JointState[gz.msgs.Model',
