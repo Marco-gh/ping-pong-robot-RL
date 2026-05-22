@@ -124,10 +124,6 @@ until ros2 service list | grep -q "/simulation_manager/reset_episode"; do
     sleep 1
 done
 
-until ros2 service list | grep -q "/simulation_manager/start_episode"; do
-    sleep 1
-done
-
 echo "✅ SimulationManager pronto."
 
 echo ""

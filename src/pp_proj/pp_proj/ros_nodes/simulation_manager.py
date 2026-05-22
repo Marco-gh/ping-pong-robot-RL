@@ -14,10 +14,7 @@ from ros_gz_interfaces.srv import ControlWorld
 from pp_proj_interfaces.srv import SetBallState, StepSim
 from std_srvs.srv import Trigger
 import pp_proj.ros_nodes.ballistic_generator as bg
-from pp_proj.ros_nodes.referee import (
-    PingPongReferee,
-    RACKET_HIT_REWARD, POINT_SCORED_REWARD, POINT_LOST_REWARD, FAULT_REWARD,
-)
+from pp_proj.ros_nodes.referee import PingPongReferee
 
 from scipy.spatial.transform import Rotation
 
@@ -29,21 +26,6 @@ class SimulationPhase(Enum):
     STARTING = 3
     ACTIVE = 4
     DONE = 5
-
-DIST_SHAPING_SCALE = 3.0          # era 2.0
-APPROACH_REWARD_SCALE = 0.25      # era 0.05 — segnale di velocità troppo debole
-BALL_PREDICT_DT = 0.10            # look-ahead pre-rimbalzo
-BALL_PREDICT_DT_POST = 0.35       # look-ahead post-rimbalzo (orizzonte più lungo)
-BOUNCE_URGENCY = 3.0              # moltiplicatore shaping dopo il rimbalzo
-
-POST_HIT_VX_SCALE = 0.5           # era 0.0 — abilitato
-POST_HIT_Z_REWARD = 0.1           # era 0.0 — abilitato
-
-# Fase starting: pose esplose tollerate prima di forzare reset.
-_MAX_EXPLODED_STARTING_POSES = 200
-
-# Fase starting: pose finite ma troppo lontane da p0.
-_MAX_FAR_STARTING_POSES = 30
 
 # Distanza massima accettabile tra la prima posa valida e p0.
 # Non troppo piccola: la pallina può già essersi mossa quando arriva il primo topic.
@@ -62,33 +44,17 @@ class SimulationManager(Node):
     def __init__(self):
         super().__init__('simulation_manager')
 
-        self.world_name = 'ping_pong_world'
-        self.shot_count = 0
+        self._shot_count = 0
         self._ep_step_count = 0
-
-        # ============================================================
-        # Stato episodio
-        # ============================================================
-        # idle      → pronto, simulazione in pausa
-        # resetting → reset in corso
-        # starting  → attesa della prima posa valida del nuovo episodio
-        # active    → episodio realmente attivo
-        # done      → episodio terminato, in attesa del prossimo reset
         self.phase = SimulationPhase.IDLE
-
-        self.episode_active = False
-
+        
         # Stato arbitro (ha_rimbalzato, colpo_valido, reward terminale, ecc.)
-        self._referee = PingPongReferee()
+        self._referee = PingPongReferee(self.get_logger())
 
         # Stato richiesto al reset corrente.
         self.expected_p0 = None
         self.expected_v0 = None
         self.expected_p_target = None
-
-        # Reward shaping
-        self._prev_dist = None
-        self._was_bounced = False
 
         # Protezione contro doppie terminazioni e transizioni concorrenti.
         self._terminate_lock = threading.Lock()
@@ -97,9 +63,6 @@ class SimulationManager(Node):
         # Pose con sim-time <= questa soglia sono vecchie.
         self._reset_ball_time_threshold = 0.0
 
-        # Contatori fase starting.
-        self._starting_exploded_count = 0
-        self._starting_far_pose_count = 0
 
         # ============================================================
         # Stato racchetta
@@ -199,13 +162,6 @@ class SimulationManager(Node):
             callback_group=self._cb_group,
         )
 
-        self.start_episode_srv = self.create_service(
-            Trigger,
-            '/simulation_manager/start_episode',
-            self._start_episode_handler,
-            callback_group=self._cb_group,
-        )
-
         self.step_sim_srv = self.create_service(
             StepSim,
             '/simulation_manager/step_sim',
@@ -261,7 +217,6 @@ class SimulationManager(Node):
         with self._terminate_lock:
             if self.phase == SimulationPhase.STARTING:
                 self.phase = SimulationPhase.ACTIVE
-                self.episode_active = True
 
         if (is_first_pose
                 and self.phase == SimulationPhase.STARTING
@@ -299,7 +254,7 @@ class SimulationManager(Node):
             if dt > 1e-6:
                 vel = (racket_pos - self._prev_racket_pos) / dt
                 if np.all(np.isfinite(vel)):
-                    self._current_racket_vel = vel
+                    self._racket_vel = vel
 
         self._prev_racket_pos = racket_pos
         self._prev_racket_time = now
@@ -309,16 +264,23 @@ class SimulationManager(Node):
             self._racket_rpy = racket_rpy.astype(np.float32)
 
     def _contacts_cb(self, msg: Contacts):
-        if self.phase != SimulationPhase.ACTIVE or self._referee.episode_done:
+        if self.phase != SimulationPhase.ACTIVE:
             return
         
-        self._referee.process_contacts(msg.contacts, self.get_logger())
-
-        if self._referee.episode_done:
-            self._terminate_episode(self._referee.reason, self._referee.terminal_reward)
+        done, reason, reward = self._referee.process_contacts(msg.contacts)
+        if done:
+            self.phase = SimulationPhase.DONE
+            self.get_logger().info(
+                f'[EP END shot={self._shot_count} step={self._ep_step_count}] '
+                f'{reason} | '
+                f'bounced={self._referee.has_bounced} hit={self._referee.racket_hit} '
+                f'reward={reward:+.2f}'
+            )
 
     # ================================================================
-    # Service handlers
+    # Service handlers:
+    #  - reset_episode
+    #  - step_sim
     # ================================================================
 
     async def _reset_episode_handler(self, _request, response):
@@ -346,7 +308,16 @@ class SimulationManager(Node):
             self._ball_time if self._ball_time is not None else 0.0
         )
 
-        self._reset_episode_flags()
+        self._referee.reset()
+
+        self._ball_pos = None
+        self._ball_vel = np.zeros(3, dtype=np.float64)
+        self._prev_ball_pos = None
+        self._ball_time = None
+
+        self._racket_vel = np.zeros(3, dtype=np.float64)
+        self._prev_racket_pos = None
+        self._prev_racket_time = None
 
         p0 = bg.sample_initial_ball_position()
         p_target = bg.sample_target_point_near_robot()
@@ -357,137 +328,8 @@ class SimulationManager(Node):
         self.expected_v0 = v0.copy()
         self.expected_p_target = p_target.copy()
         self._referee.expected_p_target = p_target.copy()
-
-        ok = await self._set_ball_state_async(p0, v0)
-
-        if not ok:
-            self.phase = SimulationPhase.IDLE
-            response.success = False
-            response.message = 'reset_episode fallito: set_ball_state non riuscito.'
-            return response
-
-        # Fa avanzare Gazebo di pochi step mentre resta controllato.
-        # Serve per far eseguire il comando al plugin prima di dire "ready".
-        await self._step_sim_async(POST_RESET_SETTLE_STEPS)
-
-        self.phase = SimulationPhase.IDLE
-
-        ready_msg = Bool()
-        ready_msg.data = True
-        self._episode_ready_pub.publish(ready_msg)
-
-        response.success = True
-        response.message = 'Episodio pronto.'
-        return response
-
-    async def _start_episode_handler(self, _request, response):
-        """
-        Transizione idle → starting.
-
-        Non riprende la simulazione: ci pensa il gym con i multi_step.
-        L'episodio diventa active solo alla prima posa valida.
-        """
-        if self.phase != SimulationPhase.IDLE:
-            response.success = False
-            response.message = f'Impossibile avviare: fase = {self.phase}.'
-            return response
-
-        if self.expected_p0 is None:
-            response.success = False
-            response.message = 'Impossibile avviare: nessun reset valido eseguito.'
-            return response
-
-        self.get_logger().info('handle_start_episode: avvio episodio.')
-
-        self._ball_pos = None
-        self._ball_vel = np.zeros(3, dtype=np.float64)
-        self._prev_ball_pos = None
-        self._ball_time = None
-
-        self.episode_active = False
-
-        self._starting_exploded_count = 0
-        self._starting_far_pose_count = 0
-
-        self.phase = SimulationPhase.STARTING
-        self.shot_count += 1
-        self._ep_step_count = 0
-
-        self.get_logger().info(
-            f'[EP START shot={self.shot_count}] '
-            f'p0={np.round(self.expected_p0, 3).tolist()} '
-            f'v0={np.round(self.expected_v0, 3).tolist()}'
-        )
-
-        response.success = True
-        response.message = 'Episodio avviato.'
-        return response
-
-
-
-    # ================================================================
-    # Episode management
-    # ================================================================
-
-    def _reset_episode_flags(self):
-        self.episode_active = False
-        self._referee.reset()
-
-        self._prev_dist = None
-        self._was_bounced = False
-
-        self.expected_p0 = None
-        self.expected_v0 = None
-        self.expected_p_target = None
-
-        self._ball_pos = None
-        self._ball_vel = np.zeros(3, dtype=np.float64)
-        self._prev_ball_pos = None
-        self._ball_time = None
-
-        self._current_racket_vel = np.zeros(3, dtype=np.float64)
-        self._prev_racket_pos = None
-        self._prev_racket_time = None
-
-        self._starting_exploded_count = 0
-        self._starting_far_pose_count = 0
-
-    def _terminate_episode(self, reason: str, terminal_reward: float):
-        """
-        Terminazione robusta:
-        - eseguita una sola volta;
-        - ignora eventi vecchi arrivati durante resetting / idle / done.
-        """
-        with self._terminate_lock:
-            if self.phase not in (SimulationPhase.STARTING, SimulationPhase.ACTIVE):
-                return
-
-            if not self._referee.episode_done:
-                self._referee.terminate(reason, terminal_reward)
-
-            self.episode_active = False
-            self.phase = SimulationPhase.DONE
-
-        self.get_logger().info(
-            f'[EP END shot={self.shot_count} step={self._ep_step_count}] '
-            f'{self._referee.reason} | '
-            f'bounced={self._referee.has_bounced} hit={self._referee.racket_hit} '
-            f'reward={self._referee.terminal_reward:+.2f}'
-        )
-
-    # ================================================================
-    # Sim control
-    # ================================================================
-
-    async def _step_sim_async(self, steps: int = 1):
-        req = ControlWorld.Request()
-        req.world_control.pause = True
-        req.world_control.multi_step = int(steps)
-        await self.control_world_client.call_async(req)
-
-    async def _set_ball_state_async(self, p0, v0) -> bool:
+        
         req = SetBallState.Request()
-
         req.pose = Pose()
         req.pose.position.x = float(p0[0])
         req.pose.position.y = float(p0[1])
@@ -509,18 +351,48 @@ class SimulationManager(Node):
 
         if resp is None:
             self.get_logger().error('set_ball_state fallito: risposta nulla.')
-            return False
+            ok = False
 
         if not resp.success:
             self.get_logger().error(f'set_ball_state fallito: {resp.message}')
-            return False
+            ok = False
 
         self.get_logger().info(f'set_ball_state OK: {resp.message}')
-        return True
+        ok = True
 
-    # ================================================================
-    # Reward
-    # ================================================================
+        if not ok:
+            self.phase = SimulationPhase.IDLE
+            response.success = False
+            response.message = 'reset_episode fallito: set_ball_state non riuscito.'
+            return response
+
+        # Fa avanzare Gazebo di pochi step mentre resta controllato.
+        # Serve per far eseguire il comando al plugin prima di dire "ready".
+        await self._step_sim_async(POST_RESET_SETTLE_STEPS)
+
+        self._ball_pos = None
+        self._ball_vel = np.zeros(3, dtype=np.float64)
+        self._prev_ball_pos = None
+        self._ball_time = None
+
+        self.phase = SimulationPhase.STARTING
+        self._shot_count += 1
+        self._ep_step_count = 0
+
+        self.get_logger().info(
+            f'[EP START shot={self._shot_count}] '
+            f'p0={np.round(self.expected_p0, 3).tolist()} '
+            f'v0={np.round(self.expected_v0, 3).tolist()}'
+        )
+
+        ready_msg = Bool()
+        ready_msg.data = True
+        self._episode_ready_pub.publish(ready_msg)
+
+        response.success = True
+        response.message = 'Episodio avviato.'
+        return response
+    
 
     async def _step_sim_handler(self, request, response):
         """
@@ -547,11 +419,15 @@ class SimulationManager(Node):
         # sono già stati elaborati.
         for _ in range(500):
             time.sleep(0.001)
-            if self._ball_time != prev_ball_time or self._referee.episode_done:
+            if self._ball_time != prev_ball_time or self.phase != SimulationPhase.ACTIVE:
                 break
 
-        response.reward = self.get_reward()
-        response.episode_done = bool(self._referee.episode_done)
+        done, reward = self._referee.get_reward(self._ball_pos, self._ball_vel,
+                                                      self._racket_pos, self._racket_vel,
+                                                      phase_active=(self.phase == SimulationPhase.ACTIVE))
+
+        response.reward = reward
+        response.episode_done = done
         response.success = True
         response.message = ''
 
@@ -563,7 +439,7 @@ class SimulationManager(Node):
             racket_str = (np.round(self._racket_pos, 3).tolist()
                           if self._racket_pos is not None else 'N/A')
             self.get_logger().info(
-                f'[S{self.shot_count} step da sim={self._ep_step_count:3d}] '
+                f'[S{self._shot_count} step da sim={self._ep_step_count:3d}] '
                 f'ball da sim={ball_str} vel da sim={vel_str} '
                 f'racket da sim={racket_str} '
                 f'reward da sim={response.reward:+.4f} done={response.episode_done}'
@@ -571,103 +447,16 @@ class SimulationManager(Node):
 
         return response
 
-    def get_reward(self) -> float:
-        # Reward terminale mantenuta fino al reset successivo.
-        if self._referee.episode_done:
-            return float(self._referee.terminal_reward)
+    # ================================================================
+    # Internal methods:
+    #  - step_simulation
+    # ================================================================
 
-        # Episodio non ancora attivo.
-        if self.phase != SimulationPhase.ACTIVE or not self.episode_active:
-            return 0.0
-
-        ball_pos = self._ball_pos
-        ball_vel = self._ball_vel
-        racket_pos = self._racket_pos
-        racket_vel = self._current_racket_vel
-
-        if ball_pos is None:
-            return 0.0
-
-        if not np.all(np.isfinite(ball_pos)):
-            self._terminate_episode(
-                'ball_pos non finita in get_reward.',
-                terminal_reward=0.0,
-            )
-            return 0.0
-
-        if not np.all(np.isfinite(ball_vel)):
-            ball_vel = np.zeros(3, dtype=np.float64)
-
-        reward = 0.0
-
-        # Bonus colpo valido.
-        if self._referee.hit_bonus_pending:
-            reward += RACKET_HIT_REWARD
-            self._referee.hit_bonus_pending = False
-
-        # Terminazioni geometriche.
-        is_oob, oob_reason = self._referee.check_out_of_bounds(ball_pos)
-        if is_oob:
-            terminal = POINT_LOST_REWARD if self._referee.racket_hit else 0.0
-            self._terminate_episode(
-                f'Pallina fuori dai limiti ({oob_reason}).',
-                terminal_reward=terminal,
-            )
-            return terminal
-
-        if racket_pos is None or not np.all(np.isfinite(racket_pos)):
-            return float(reward)
-
-        if not np.all(np.isfinite(racket_vel)):
-            racket_vel = np.zeros(3, dtype=np.float64)
-
-        if not self._referee.racket_hit:
-            # Rilevamento transizione pre → post rimbalzo.
-            # Reset _prev_dist: il target cambia, evita un picco spazzatura nel potential.
-            if self._referee.has_bounced and not self._was_bounced:
-                self._was_bounced = True
-                self._prev_dist = None
-
-            urgency = BOUNCE_URGENCY if self._referee.has_bounced else 1.0
-
-            # Target: posizione futura della palla con correzione gravità.
-            # Post-rimbalzo: orizzonte più lungo per anticipare il punto di impatto.
-            dt = BALL_PREDICT_DT_POST if self._referee.has_bounced else BALL_PREDICT_DT
-            target = np.array([
-                ball_pos[0] + ball_vel[0] * dt,
-                ball_pos[1] + ball_vel[1] * dt,
-                ball_pos[2] + ball_vel[2] * dt - 0.5 * 9.81 * dt * dt,
-            ])
-
-            dist = np.linalg.norm(racket_pos - target)
-
-            if np.isfinite(dist):
-                # Potential-based: reward positiva se ci avviciniamo al target.
-                if self._prev_dist is not None and np.isfinite(self._prev_dist):
-                    reward += urgency * DIST_SHAPING_SCALE * (self._prev_dist - dist)
-                self._prev_dist = dist
-
-            # Componente di velocità del racket verso il target futuro.
-            direction = target - racket_pos
-            d_norm = np.linalg.norm(direction)
-            if np.isfinite(d_norm) and d_norm > 1e-6:
-                approach = np.dot(racket_vel, direction / d_norm)
-                if np.isfinite(approach):
-                    reward += urgency * APPROACH_REWARD_SCALE * np.clip(
-                        approach, -1.0, 1.0,
-                    )
-
-        else:
-            # Post-colpo: guida la palla verso il campo avversario.
-            vx_toward = -ball_vel[0]
-            if np.isfinite(vx_toward):
-                reward += POST_HIT_VX_SCALE * np.clip(vx_toward / 5.0, 0.0, 1.0)
-
-            min_safe_z = TABLETOP_HEIGHT + NET_HEIGHT + BALL_RADIUS
-            if ball_pos[2] > min_safe_z:
-                reward += POST_HIT_Z_REWARD
-
-        return float(reward)
+    async def _step_sim_async(self, steps: int = 1):
+        req = ControlWorld.Request()
+        req.world_control.pause = True
+        req.world_control.multi_step = int(steps)
+        await self.control_world_client.call_async(req)
 
     # ================================================================
     # Utilities

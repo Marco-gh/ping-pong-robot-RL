@@ -102,7 +102,6 @@ class PingPongEnv(gym.Env):
 
         for attempt in range(5):
             self.sim.reset_episode()
-            self.sim.start_episode()
             self.sim.step_simulation(self.control_dt)
             self._state = self.sim.get_state()
             _, episode_done = self.sim.get_reward_and_done()

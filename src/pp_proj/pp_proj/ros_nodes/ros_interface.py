@@ -74,18 +74,12 @@ class RosInterface(Node):
         # ============================================================
         # Service clients:
         #  - reset_episode (to SimulationManager)
-        #  - start_episode (to SimulationManager)
         #  - step_sim (to SimulationManager)
         # ============================================================
 
         self._reset_episode_client = self.create_client(
             Trigger,
             '/simulation_manager/reset_episode',
-        )
-
-        self._start_episode_client = self.create_client(
-            Trigger,
-            '/simulation_manager/start_episode',
         )
 
         self._step_sim_client = self.create_client(
@@ -178,7 +172,6 @@ class RosInterface(Node):
     #  - get_reward_and_done
     #  - send_command
     #  - reset_episode
-    #  - start_episode
     #  - step_simulation
     #  - wait_for_simulation_manager
     # ============================================================
@@ -248,7 +241,7 @@ class RosInterface(Node):
     def reset_episode(self):
         """
             Calls the reset_episode service of the SimulationManager and waits
-            for the ball to be positioned and the simulation to be paused and ready to start.
+            for the ball to be positioned.
         """
         with self._lock:
             # Writer: Gym Main Thread (here) | Reader: Gym Main Thread (wait loop below), Writer: ROS Executor Thread (SimulationManager topic - _episode_ready_cb)
@@ -276,16 +269,6 @@ class RosInterface(Node):
                 )
 
             time.sleep(RESET_EPISODE_WAIT_POLLING_TIME)
-
-    def start_episode(self):
-        """
-            Calls the start_episode service (unpauses the simulation)
-            Must be called after reset_episode.
-        """
-        self._call_trigger_service(
-            self._start_episode_client,
-            'start_episode',
-        )
 
     def step_simulation(self, dt: float):
         """
@@ -318,7 +301,6 @@ class RosInterface(Node):
         """
         services = [
             (self._reset_episode_client, 'reset_episode'),
-            (self._start_episode_client, 'start_episode'),
             (self._step_sim_client, 'step_sim'),
         ]
 
