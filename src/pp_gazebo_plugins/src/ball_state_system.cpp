@@ -57,7 +57,7 @@ public:
       this->linkName = _sdf->Get<std::string>("link_name");
     }
 
-    this->serviceName = "/simulation_manager/set_ball_state";
+    this->serviceName = "/ball/set_state";
     if (_sdf->HasElement("service_name"))
     {
       this->serviceName = _sdf->Get<std::string>("service_name");

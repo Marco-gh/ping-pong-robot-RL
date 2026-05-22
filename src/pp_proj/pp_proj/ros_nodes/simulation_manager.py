@@ -1,3 +1,4 @@
+from enum import Enum
 import threading
 import time
 
@@ -16,10 +17,18 @@ from ros_gz_interfaces.msg import Contacts
 from ros_gz_interfaces.srv import ControlWorld
 from pp_proj_interfaces.srv import SetBallState, StepSim
 from std_srvs.srv import Trigger
+import pp_proj.ros_nodes.ballistic_generator as bg
 
 from scipy.spatial.transform import Rotation 
 
 from pp_proj.launch.config import *
+
+class SimulationPhase(Enum):
+    IDLE = 1
+    RESETTING = 2
+    STARTING = 3
+    ACTIVE = 4
+    DONE = 5
 
 RACKET_HIT_REWARD = 25.0
 POINT_SCORED_REWARD = 100.0
@@ -70,7 +79,7 @@ class SimulationManager(Node):
         # starting  → attesa della prima posa valida del nuovo episodio
         # active    → episodio realmente attivo
         # done      → episodio terminato, in attesa del prossimo reset
-        self.phase = 'idle'
+        self.phase = SimulationPhase.IDLE
 
         self.episode_active = False
         self.episode_done = False
@@ -127,12 +136,56 @@ class SimulationManager(Node):
         # processata, tutti i contact dello stesso batch siano già elaborati.
         self._cb_group_state = MutuallyExclusiveCallbackGroup()
 
+
+
+
         # ============================================================
-        # Service clients
+        # Publishers to RosInterface:
+        #  - episode_ready
+        # ============================================================
+        self.episode_ready_pub = self.create_publisher(
+            Bool,
+            '/simulation_manager/episode_ready',
+            qos_reliable,
+        )
+
+        # ============================================================
+        # Subscribers from Gazebo:
+        #  - contacts
+        #  - ball pose
+        #  - racket pose
+        # ============================================================
+
+        self.ball_contacts_sub = self.create_subscription(
+            Contacts,
+            '/ball/contacts',
+            self.handle_ball_contacts,
+            qos_reliable,
+        )
+
+        self.ball_pose_sub = self.create_subscription(
+            PoseStamped,
+            '/model/ping_pong_ball/pose',
+            self._handle_ball_pose,
+            qos_best_effort,
+            callback_group=self._cb_group_state,
+        )
+
+        self.create_subscription(
+            TFMessage,
+            '/world/ping_pong_world/dynamic_pose/info',
+            self._racket_cb,
+            qos_best_effort,
+        )
+
+        # ============================================================
+        # Service clients to Gazebo:
+        #  - SetBallState
+        #  - ControlWorld
         # ============================================================
         self.set_ball_state_client = self.create_client(
             SetBallState,
-            '/simulation_manager/set_ball_state',
+            '/ball/set_state',
             callback_group=self._cb_group,
         )
 
@@ -169,53 +222,10 @@ class SimulationManager(Node):
             callback_group=self._cb_group,
         )
 
-        # ============================================================
-        # Publisher verso RosInterface
-        # ============================================================
-        self.episode_ready_pub = self.create_publisher(
-            Bool,
-            '/simulation_manager/episode_ready',
-            10,
-        )
 
-        # ============================================================
-        # Subscriber da Gazebo  (MutuallyExclusive → esecuzione FIFO)
-        # ============================================================
-        self.ball_contacts_sub = self.create_subscription(
-            Contacts,
-            '/ball/contacts',
-            self.handle_ball_contacts,
-            10,
-            callback_group=self._cb_group_state,
-        )
 
-        pose_qos = QoSProfile(
-            depth=1,
-            reliability=ReliabilityPolicy.BEST_EFFORT,
-        )
 
-        self.ball_pose_sub = self.create_subscription(
-            PoseStamped,
-            '/model/ping_pong_ball/pose',
-            self._handle_ball_pose,
-            pose_qos,
-            callback_group=self._cb_group_state,
-        )
 
-        qos_best_effort = QoSProfile(
-            depth=1,
-            reliability=ReliabilityPolicy.BEST_EFFORT,
-        )
-
-        self.create_subscription(
-            TFMessage,
-            '/world/ping_pong_world/dynamic_pose/info',
-            self._racket_cb,
-            qos_best_effort,
-        )
-
-        self._wait_for_services()
-        self.get_logger().info('SimulationManager inizializzato.')
 
     # ================================================================
     # Service handlers
@@ -231,14 +241,14 @@ class SimulationManager(Node):
           5. fa pochi step per applicare il comando;
           6. pubblica episode_ready.
         """
-        if self.phase == 'resetting':
+        if self.phase == SimulationPhase.RESETTING:
             response.success = False
             response.message = 'Reset già in corso.'
             return response
 
         self.get_logger().info('handle_reset_episode: reset in corso.')
 
-        self.phase = 'resetting'
+        self.phase = SimulationPhase.RESETTING
 
         # Cattura l'ultimo sim-time valido prima di pulire lo stato.
         # Le pose con timestamp <= questa soglia sono considerate vecchie.
@@ -250,11 +260,11 @@ class SimulationManager(Node):
 
         await self._pause_sim_async()
 
-        p0 = self.sample_initial_ball_position()
-        p_target = self.sample_target_point_near_robot()
-        T = self.sample_flight_time()
+        p0 = bg.sample_initial_ball_position()
+        p_target = bg.sample_target_point_near_robot()
+        T = bg.sample_flight_time()
 
-        v0 = self.compute_ballistic_velocity(p0, p_target, T)
+        v0 = bg.compute_ballistic_velocity(p0, p_target, T)
         v0 += np.random.normal(0.0, [0.10, 0.10, 0.03])
 
         self.expected_p0 = p0.copy()
@@ -271,7 +281,7 @@ class SimulationManager(Node):
         ok = await self._set_ball_state_async(p0, v0)
 
         if not ok:
-            self.phase = 'idle'
+            self.phase = SimulationPhase.IDLE
             response.success = False
             response.message = 'reset_episode fallito: set_ball_state non riuscito.'
             return response
@@ -312,7 +322,7 @@ class SimulationManager(Node):
                     break
                 await self._step_sim_async(POST_RESET_SETTLE_STEPS)
 
-        self.phase = 'idle'
+        self.phase = SimulationPhase.IDLE
 
         ready_msg = Bool()
         ready_msg.data = True
@@ -329,7 +339,7 @@ class SimulationManager(Node):
         Non riprende la simulazione: ci pensa il gym con i multi_step.
         L'episodio diventa active solo alla prima posa valida.
         """
-        if self.phase != 'idle':
+        if self.phase != SimulationPhase.IDLE:
             response.success = False
             response.message = f'Impossibile avviare: fase = {self.phase}.'
             return response
@@ -352,7 +362,7 @@ class SimulationManager(Node):
         self._starting_exploded_count = 0
         self._starting_far_pose_count = 0
 
-        self.phase = 'starting'
+        self.phase = SimulationPhase.STARTING
         self.shot_count += 1
         self._ep_step_count = 0
 
@@ -379,7 +389,7 @@ class SimulationManager(Node):
         # 1. NaN / Inf
         # ------------------------------------------------------------
         if not np.all(np.isfinite(pos)):
-            if self.phase in ('starting', 'active'):
+            if self.phase in (SimulationPhase.STARTING, SimulationPhase.ACTIVE):
                 self._terminate_episode(
                     'ball_pos non finita.',
                     terminal_reward=0.0,
@@ -392,7 +402,7 @@ class SimulationManager(Node):
         # 2. Esplosione numerica
         # ------------------------------------------------------------
         if pos_norm > PHYSICS_EXPLOSION_LIMIT:
-            if self.phase == 'active':
+            if self.phase == SimulationPhase.ACTIVE:
                 self.get_logger().warn(
                     f'Posa ODE esplosa scartata: |pos|={pos_norm:.1f}m',
                     throttle_duration_sec=1.0,
@@ -402,7 +412,7 @@ class SimulationManager(Node):
                     terminal_reward=0.0,
                 )
 
-            elif self.phase == 'starting':
+            elif self.phase == SimulationPhase.STARTING:
                 self.get_logger().warn(
                     f'Posa ODE esplosa in starting: |pos|={pos_norm:.1f}m',
                     throttle_duration_sec=1.0,
@@ -411,7 +421,7 @@ class SimulationManager(Node):
                 abort = False
 
                 with self._terminate_lock:
-                    if self.phase == 'starting':
+                    if self.phase == SimulationPhase.STARTING:
                         self._starting_exploded_count += 1
 
                         if self._starting_exploded_count > _MAX_EXPLODED_STARTING_POSES:
@@ -428,7 +438,7 @@ class SimulationManager(Node):
         # ------------------------------------------------------------
         # 3. Durante resetting: salva solo pose post-reset per verifica.
         # ------------------------------------------------------------
-        if self.phase == 'resetting':
+        if self.phase == SimulationPhase.RESETTING:
             if now <= self._reset_ball_time_threshold:
                 return
 
@@ -441,7 +451,7 @@ class SimulationManager(Node):
         # ------------------------------------------------------------
         # 4. Fase starting: attiva solo se la posa è plausibile.
         # ------------------------------------------------------------
-        if self.phase == 'starting':
+        if self.phase == SimulationPhase.STARTING:
             # Scarta pose dell'episodio precedente.
             if now <= self._reset_ball_time_threshold:
                 return
@@ -456,7 +466,7 @@ class SimulationManager(Node):
                     abort = False
 
                     with self._terminate_lock:
-                        if self.phase == 'starting':
+                        if self.phase == SimulationPhase.STARTING:
                             self._starting_far_pose_count += 1
 
                             if self._starting_far_pose_count <= 5:
@@ -482,8 +492,8 @@ class SimulationManager(Node):
             activated = False
 
             with self._terminate_lock:
-                if self.phase == 'starting':
-                    self.phase = 'active'
+                if self.phase == SimulationPhase.STARTING:
+                    self.phase = SimulationPhase.ACTIVE
                     self.episode_active = True
                     self.episode_done = False
 
@@ -513,7 +523,7 @@ class SimulationManager(Node):
         # ------------------------------------------------------------
         # 5. Fasi non attive: ignora.
         # ------------------------------------------------------------
-        if self.phase != 'active':
+        if self.phase != SimulationPhase.ACTIVE:
             return
 
         # ------------------------------------------------------------
@@ -575,7 +585,7 @@ class SimulationManager(Node):
     # ================================================================
 
     def handle_ball_contacts(self, msg: Contacts):
-        if self.phase != 'active' or self.episode_done:
+        if self.phase != SimulationPhase.ACTIVE or self.episode_done:
             return
 
         for contact in msg.contacts:
@@ -682,12 +692,12 @@ class SimulationManager(Node):
             if self.episode_done:
                 return
 
-            if self.phase not in ('starting', 'active'):
+            if self.phase not in (SimulationPhase.STARTING, SimulationPhase.ACTIVE):
                 return
 
             self.episode_done = True
             self.episode_active = False
-            self.phase = 'done'
+            self.phase = SimulationPhase.DONE
             self.terminal_reward = float(terminal_reward)
 
         self.get_logger().info(
@@ -764,34 +774,6 @@ class SimulationManager(Node):
         return True
 
     # ================================================================
-    # Sampling helpers
-    # ================================================================
-
-    def compute_ballistic_velocity(self, p0, p_target, flight_time, g=9.81):
-        p0 = np.array(p0, dtype=np.float64)
-        p_target = np.array(p_target, dtype=np.float64)
-        gravity = np.array([0.0, 0.0, -g], dtype=np.float64)
-
-        return (p_target - p0 - 0.5 * gravity * flight_time**2) / flight_time
-
-    def sample_initial_ball_position(self):
-        return np.array([
-            np.random.uniform(-1.20, -0.70),
-            np.random.uniform(-0.45, 0.45),
-            np.random.uniform(0.95, 1.20),
-        ], dtype=np.float64)
-
-    def sample_target_point_near_robot(self):
-        return np.array([
-            np.random.uniform(0.55, 1.10),
-            np.random.uniform(-0.35, 0.35),
-            np.random.uniform(0.85, 1.10),
-        ], dtype=np.float64)
-
-    def sample_flight_time(self):
-        return np.random.uniform(0.75, 1.10)
-
-    # ================================================================
     # Reward
     # ================================================================
 
@@ -850,7 +832,7 @@ class SimulationManager(Node):
             return float(self.terminal_reward)
 
         # Episodio non ancora attivo.
-        if self.phase != 'active' or not self.episode_active:
+        if self.phase != SimulationPhase.ACTIVE or not self.episode_active:
             return 0.0
 
         ball_pos = self.current_ball_pos
@@ -948,7 +930,7 @@ class SimulationManager(Node):
 
     def _wait_for_services(self):
         services = [
-            (self.set_ball_state_client, '/simulation_manager/set_ball_state'),
+            (self.set_ball_state_client, '/ball/set_state'),
             (self.control_world_client, '/world/ping_pong_world/control'),
         ]
 

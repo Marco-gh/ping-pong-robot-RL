@@ -72,7 +72,7 @@ class RosInterface(Node):
         )
 
         # ============================================================
-        # Service clients:
+        # Service clients to SimulationManager:
         #  - reset_episode
         #  - start_episode
         #  - step_sim
@@ -257,6 +257,7 @@ class RosInterface(Node):
         self._call_trigger_service(
             self._reset_episode_client,
             'reset_episode',
+            timeout=15.0,
         )
 
         deadline = time.time() + RESET_EPISODE_WAIT_DEADLINE

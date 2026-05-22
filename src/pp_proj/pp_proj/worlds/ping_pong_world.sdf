@@ -302,7 +302,7 @@
         filename="libball_state_system.so"
         name="pp_gazebo_plugins::BallStateSystem">
         <link_name>ball_link</link_name>
-        <service_name>/simulation_manager/set_ball_state</service_name>
+        <service_name>/ball/set_state</service_name>
       </plugin>
 
       <!--
