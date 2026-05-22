@@ -60,7 +60,7 @@ class RosInterface(Node):
         self.create_subscription(
             TFMessage,
             '/world/ping_pong_world/dynamic_pose/info',
-            self._dynamic_pose_cb,
+            self._racket_cb,
             qos_best_effort,
         )
 
@@ -143,9 +143,10 @@ class RosInterface(Node):
             return
 
         with self._lock:
+            # Writer: ROS Executor Thread (Gazebo topic) | Reader: Gym Main Thread (get_state)
             self._ball_pos = ball_pos.astype(np.float32)
 
-    def _dynamic_pose_cb(self, msg: TFMessage):
+    def _racket_cb(self, msg: TFMessage):
         """Extracts racket_link pose from the world dynamic_pose/info TFMessage.
         racket_link is always the last transform (child_frame_id is empty in this topic).
         """
@@ -162,11 +163,13 @@ class RosInterface(Node):
             return
         racket_rpy = Rotation.from_quat(quat).as_euler('xyz', degrees=False)
         with self._lock:
+            # Writer: ROS Executor Thread (Gazebo topic) | Reader: Gym Main Thread (get_state)
             self._racket_pos = racket_pos.astype(np.float32)
             self._racket_rpy = racket_rpy.astype(np.float32)
 
     def _episode_ready_cb(self, msg: Bool):
         with self._lock:
+            # Writer: ROS Executor Thread (SimulationManager topic) | Reader: Gym Main Thread (reset_episode wait loop)
             self._episode_ready = bool(msg.data)
 
     # ============================================================
@@ -189,6 +192,7 @@ class RosInterface(Node):
              racket_roll, racket_pitch, racket_yaw]
         """
         with self._lock:
+            # Reader: Gym Main Thread (get_state) | Writer: ROS Executor Thread (Gazebo topics - _ball_cb, _dynamic_pose_cb)
             state = np.concatenate(
                 [
                     self._ball_pos.copy(),
@@ -204,8 +208,7 @@ class RosInterface(Node):
         """
             Returns reward and episode done flag.
         """
-        with self._lock:
-            return self._last_reward, self._last_episode_done
+        return self._last_reward, self._last_episode_done
 
 
     def send_command(self, target_pose: np.ndarray):
@@ -248,6 +251,7 @@ class RosInterface(Node):
             for the ball to be positioned and the simulation to be paused and ready to start.
         """
         with self._lock:
+            # Writer: Gym Main Thread (here) | Reader: Gym Main Thread (wait loop below), Writer: ROS Executor Thread (SimulationManager topic - _episode_ready_cb)
             self._episode_ready = False
 
         self._call_trigger_service(
@@ -259,6 +263,7 @@ class RosInterface(Node):
 
         while True:
             with self._lock:
+                # Reader: Gym Main Thread (wait loop) | Writer: ROS Executor Thread (SimulationManager topic - _episode_ready_cb)
                 episode_ready = self._episode_ready
 
             if episode_ready:
@@ -302,9 +307,8 @@ class RosInterface(Node):
         if result is None:
             raise RuntimeError('step_sim: nessuna risposta')
 
-        with self._lock:
-            self._last_reward = float(result.reward)
-            self._last_episode_done = bool(result.episode_done)
+        self._last_reward = float(result.reward)
+        self._last_episode_done = bool(result.episode_done)
 
     def wait_for_simulation_manager(self, timeout: float = 60.0):
         """
