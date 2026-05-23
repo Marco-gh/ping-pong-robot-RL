@@ -53,6 +53,7 @@ class SimulationManager(Node):
 
         # Stato arbitro (ha_rimbalzato, colpo_valido, reward terminale, ecc.)
         self._referee = PingPongReferee(self.get_logger(), self._sim_logger)
+        self._contact_terminal_reward = 0.0
 
         # Stato richiesto al reset corrente.
         self.expected_p0 = None
@@ -262,8 +263,9 @@ class SimulationManager(Node):
         if self.phase != SimulationPhase.ACTIVE:
             return
         
-        done, reason, _ = self._referee.process_contacts(msg.contacts, self._ep_step_count)
+        done, reason, terminal_reward = self._referee.process_contacts(msg.contacts, self._ep_step_count)
         if done:
+            self._contact_terminal_reward = float(terminal_reward)
             self.phase = SimulationPhase.DONE
             self.get_logger().info(
                 f'[shot={self._shot_count:4d}] {reason} '
@@ -301,6 +303,7 @@ class SimulationManager(Node):
         )
 
         self._referee.reset()
+        self._contact_terminal_reward = 0.0
 
         self._ball_pos = None
         self._ball_vel = np.zeros(3, dtype=np.float64)
@@ -409,9 +412,24 @@ class SimulationManager(Node):
             if self._ball_time != prev_ball_time or self.phase != SimulationPhase.ACTIVE:
                 break
 
-        done, reward = self._referee.get_reward(self._ball_pos, self._ball_vel,
-                                                      self._racket_pos, self._racket_vel,
-                                                      phase_active=(self.phase == SimulationPhase.ACTIVE))
+        if self.phase == SimulationPhase.ACTIVE:
+            done, reward = self._referee.get_reward(self._ball_pos, self._ball_vel,
+                                                    self._racket_pos, self._racket_vel,
+                                                    phase_active=True)
+        else:
+            done = True
+            reward = float(self._contact_terminal_reward)
+            self._referee.last_reward_breakdown = {
+                'hit_bonus': 0.0,
+                'dist_shaping': 0.0,
+                'approach': 0.0,
+                'vx_toward': 0.0,
+                'z_safe': 0.0,
+                'terminal': reward,
+                'ball_pos': self._ball_pos,
+                'total': reward,
+                'done': True,
+            }
 
         response.reward = reward
         response.episode_done = done
