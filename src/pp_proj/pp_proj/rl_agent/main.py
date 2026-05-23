@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from stable_baselines3 import DDPG, PPO
+from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.noise import NormalActionNoise
 
 from pp_proj.rl_agent.environment import PingPongEnv
@@ -112,11 +113,11 @@ def train_small_agent(
     ros.wait_for_simulation_manager(timeout=30.0)
     ros.get_logger().info('SimulationManager pronto.')
 
-    env = PingPongEnv(
+    env = Monitor(PingPongEnv(
         simulator=ros,
         control_dt=control_dt,
         max_episode_steps=max_episode_steps,
-    )
+    ))
 
     algo = algo.lower().strip()
     if algo == 'ppo':

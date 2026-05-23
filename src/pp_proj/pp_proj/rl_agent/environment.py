@@ -3,6 +3,7 @@ from typing import Optional
 import time
 import gymnasium as gym
 import numpy as np
+from tqdm import tqdm
 from pp_proj.ros_nodes.ros_interface import RosInterface
 from pp_proj.launch.config import *
 
@@ -41,6 +42,7 @@ class PingPongEnv(gym.Env):
         self._state = np.zeros(9, dtype=np.float32) # [ball_x, ball_y, ball_z, racket_x, racket_y, racket_z, racket_roll, racket_pitch, racket_yaw]
         self._episode_reward = 0.0
         self._episode_count = 0
+        self._ep_start_time = time.time()
 
     def step(self, action: np.ndarray):
         self.step_count += 1
@@ -54,6 +56,10 @@ class PingPongEnv(gym.Env):
         self.sim.step_simulation(self.control_dt)
 
         self._state = self.sim.get_state()
+        self.sim.log_obs_comparison(
+            self._episode_count, self.step_count,
+            self._state[0:3], self._state[3:6], self._state[6:9],
+        )
 
         reward, terminated = self.sim.get_reward_and_done()
 
@@ -68,25 +74,12 @@ class PingPongEnv(gym.Env):
             "step_count": self.step_count,
         }
 
-        if self.step_count % 10 == 1:
-            b = self._state
-            print(
-                f'[EP {self._episode_count:4d} step {self.step_count:3d} '
-                f'ball da env=[{b[0]:+.3f} {b[1]:+.3f} {b[2]:+.3f}] '
-                f'racket da env=[{b[3]:+.3f} {b[4]:+.3f} {b[5]:+.3f} '
-                f'rpy da env={b[6]:+.3f} {b[7]:+.3f} {b[8]:+.3f}] '
-                f'action da env=[{" ".join(f"{a:+.2f}" for a in action)}] '
-                f'target da env=[{target_pose[0]:.3f} {target_pose[1]:.3f} {target_pose[2]:.3f}] '
-                f'reward da env={reward:+.4f}]'
-            )
-
         if terminated or truncated:
-            print(
-                f'\n>>> EP {self._episode_count:4d} {"TERM" if terminated else "TRUNC":5s} | '
-                f'steps={self.step_count:4d} | '
-                f'reward_tot={self._episode_reward:+8.2f} | '
-                f'ball da env=[{self._state[0]:+.3f} {self._state[1]:+.3f} {self._state[2]:+.3f}] '
-                f'racket da env=[{self._state[3]:+.3f} {self._state[4]:+.3f} {self._state[5]:+.3f}]\n'
+            elapsed = time.time() - self._ep_start_time
+            outcome = 'TERM' if terminated else 'TRUNC'
+            tqdm.write(
+                f'[EP {self._episode_count:4d} | {self.step_count:3d} steps | '
+                f'{elapsed:5.1f}s | reward {self._episode_reward:+8.2f} | {outcome}]'
             )
 
         return obs, float(reward), bool(terminated), bool(truncated), info
@@ -97,8 +90,7 @@ class PingPongEnv(gym.Env):
         self.step_count = 0
         self._episode_reward = 0.0
         self._episode_count += 1
-
-        print(f'\n--- RESET ep={self._episode_count} ---')
+        self._ep_start_time = time.time()
 
         for attempt in range(5):
             self.sim.reset_episode()

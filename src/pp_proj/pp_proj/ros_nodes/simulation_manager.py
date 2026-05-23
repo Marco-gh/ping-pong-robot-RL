@@ -15,6 +15,7 @@ from pp_proj_interfaces.srv import SetBallState, StepSim
 from std_srvs.srv import Trigger
 import pp_proj.ros_nodes.ballistic_generator as bg
 from pp_proj.ros_nodes.referee import PingPongReferee
+from pp_proj.ros_nodes.sim_logger import SimLogger
 
 from scipy.spatial.transform import Rotation
 
@@ -47,9 +48,11 @@ class SimulationManager(Node):
         self._shot_count = 0
         self._ep_step_count = 0
         self.phase = SimulationPhase.IDLE
-        
+
+        self._sim_logger = SimLogger(self.get_logger())
+
         # Stato arbitro (ha_rimbalzato, colpo_valido, reward terminale, ecc.)
-        self._referee = PingPongReferee(self.get_logger())
+        self._referee = PingPongReferee(self.get_logger(), self._sim_logger)
 
         # Stato richiesto al reset corrente.
         self.expected_p0 = None
@@ -218,16 +221,8 @@ class SimulationManager(Node):
             if self.phase == SimulationPhase.STARTING:
                 self.phase = SimulationPhase.ACTIVE
 
-        if (is_first_pose
-                and self.phase == SimulationPhase.STARTING
-                and self.expected_p0 is not None):
-            delta = ball_pos - self.expected_p0
-            self.get_logger().info(
-                f'Posizione iniziale: actual={np.round(ball_pos, 3).tolist()} '
-                f'p0={np.round(self.expected_p0, 3).tolist()} '
-                f'delta=[dx={delta[0]:+.3f} dy={delta[1]:+.3f} dz={delta[2]:+.3f}] '
-                f'dist={np.linalg.norm(delta):.3f}m'
-            )
+        if is_first_pose and self.expected_p0 is not None:
+            self._sim_logger.log_start_pose(self._shot_count, self.expected_p0, ball_pos)
 
     def _racket_cb(self, msg: TFMessage):
         """Extracts racket_link pose from the world dynamic_pose/info TFMessage.
@@ -267,14 +262,12 @@ class SimulationManager(Node):
         if self.phase != SimulationPhase.ACTIVE:
             return
         
-        done, reason, reward = self._referee.process_contacts(msg.contacts)
+        done, reason, _ = self._referee.process_contacts(msg.contacts, self._ep_step_count)
         if done:
             self.phase = SimulationPhase.DONE
             self.get_logger().info(
-                f'[EP END shot={self._shot_count} step={self._ep_step_count}] '
-                f'{reason} | '
-                f'bounced={self._referee.has_bounced} hit={self._referee.racket_hit} '
-                f'reward={reward:+.2f}'
+                f'[shot={self._shot_count:4d}] {reason} '
+                f'(bounced={self._referee._has_bounced} hit={self._referee._racket_hit})'
             )
 
     # ================================================================
@@ -298,7 +291,6 @@ class SimulationManager(Node):
             response.message = 'Reset già in corso.'
             return response
 
-        self.get_logger().info('handle_reset_episode: reset in corso.')
 
         self.phase = SimulationPhase.RESETTING
 
@@ -328,6 +320,7 @@ class SimulationManager(Node):
         self.expected_v0 = v0.copy()
         self.expected_p_target = p_target.copy()
         self._referee.expected_p_target = p_target.copy()
+        self._referee.shot_count = self._shot_count + 1  # +1 perché viene incrementato dopo
         
         req = SetBallState.Request()
         req.pose = Pose()
@@ -357,7 +350,6 @@ class SimulationManager(Node):
             self.get_logger().error(f'set_ball_state fallito: {resp.message}')
             ok = False
 
-        self.get_logger().info(f'set_ball_state OK: {resp.message}')
         ok = True
 
         if not ok:
@@ -379,11 +371,6 @@ class SimulationManager(Node):
         self._shot_count += 1
         self._ep_step_count = 0
 
-        self.get_logger().info(
-            f'[EP START shot={self._shot_count}] '
-            f'p0={np.round(self.expected_p0, 3).tolist()} '
-            f'v0={np.round(self.expected_v0, 3).tolist()}'
-        )
 
         ready_msg = Bool()
         ready_msg.data = True
@@ -431,19 +418,8 @@ class SimulationManager(Node):
         response.success = True
         response.message = ''
 
-        if self._ep_step_count % 5 == 0 or response.episode_done:
-            ball_str = (np.round(self._ball_pos, 3).tolist()
-                        if self._ball_pos is not None else 'N/A')
-            vel_str = (np.round(self._ball_vel, 3).tolist()
-                       if self._ball_vel is not None else 'N/A')
-            racket_str = (np.round(self._racket_pos, 3).tolist()
-                          if self._racket_pos is not None else 'N/A')
-            self.get_logger().info(
-                f'[S{self._shot_count} step da sim={self._ep_step_count:3d}] '
-                f'ball da sim={ball_str} vel da sim={vel_str} '
-                f'racket da sim={racket_str} '
-                f'reward da sim={response.reward:+.4f} done={response.episode_done}'
-            )
+        self._sim_logger.log_reward(self._shot_count, self._ep_step_count,
+                                    self._referee.last_reward_breakdown)
 
         return response
 

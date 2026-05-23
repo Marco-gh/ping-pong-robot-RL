@@ -11,6 +11,7 @@ from pp_proj_interfaces.srv import StepSim
 from scipy.spatial.transform import Rotation
 import pp_proj.ros_nodes.kinematic as kin
 from pp_proj.launch.config import *
+from pp_proj.ros_nodes.sim_logger import SimLogger
 
 RESET_EPISODE_WAIT_DEADLINE = 5
 RESET_EPISODE_WAIT_POLLING_TIME = 0.001
@@ -110,6 +111,14 @@ class RosInterface(Node):
         # Cache dell'ultimo risultato di step_sim, letta da get_reward_and_done()
         self._last_reward: float = 0.0
         self._last_episode_done: bool = False
+
+        # Snapshot di ball/racket catturati subito dopo che step_sim risponde.
+        # Usati da log_obs_comparison per confrontare con ciò che get_state restituisce all'env.
+        self._ball_pos_post_step: np.ndarray = None
+        self._racket_pos_post_step: np.ndarray = None
+        self._racket_rpy_post_step: np.ndarray = None
+
+        self._sim_logger = SimLogger(self.get_logger())
 
         # ====== END OF INIT ============================================================
 
@@ -294,6 +303,14 @@ class RosInterface(Node):
         self._last_reward = float(result.reward)
         self._last_episode_done = bool(result.episode_done)
 
+        with self._lock:
+            if self._ball_pos is not None:
+                self._ball_pos_post_step = self._ball_pos.copy()
+            if self._racket_pos is not None:
+                self._racket_pos_post_step = self._racket_pos.copy()
+            if self._racket_rpy is not None:
+                self._racket_rpy_post_step = self._racket_rpy.copy()
+
     def wait_for_simulation_manager(self, timeout: float = 60.0):
         """
             Waits for the SimulationManager services to be available.
@@ -317,6 +334,18 @@ class RosInterface(Node):
     #  - _call_trigger_service
     #  - _clip_joints
     # ============================================================
+
+    def log_obs_comparison(self, ep: int, step: int, ball_env: np.ndarray,
+                           rack_pos_env: np.ndarray, rack_rpy_env: np.ndarray):
+        if (self._ball_pos_post_step is not None
+                and self._racket_pos_post_step is not None
+                and self._racket_rpy_post_step is not None):
+            self._sim_logger.log_obs(
+                ep, step,
+                ball_env, self._ball_pos_post_step,
+                rack_pos_env, self._racket_pos_post_step,
+                rack_rpy_env, self._racket_rpy_post_step,
+            )
 
     def _call_trigger_service(self, client, name: str, timeout: float = 1.0):
         """

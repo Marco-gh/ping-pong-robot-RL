@@ -21,16 +21,22 @@ POST_HIT_VX_SCALE = 0.5
 POST_HIT_Z_REWARD = 0.1
 
 class PingPongReferee:
-    def __init__(self, logger):
+    def __init__(self, logger, sim_logger=None):
+
         self._logger = logger
+        self._sim_logger = sim_logger
         self.reset()
+
+        self.expected_p_target = None
+        self.shot_count = 0
         
     def reset(self):
-        self.has_bounced = False
-        self.racket_hit = False
-        self.hit_bonus_pending = False
-        self.expected_p_target = None
+        self._has_bounced = False
+        self._racket_hit = False
+        self._hit_bonus_pending = False
         self._prev_dist = None
+        self.last_reward_breakdown = {}
+
         
     def check_out_of_bounds(self, pos: np.ndarray):
         x, y, z = pos
@@ -48,59 +54,70 @@ class PingPongReferee:
             return True, f'z={z:.2f} > {MAX_BALL_Z}'
         return False, ''
 
-    def process_contacts(self, contacts) -> tuple[bool, str, float]:
+    def process_contacts(self, contacts, ep_step: int = 0) -> tuple[bool, str, float]:
+
+        def _log(obj: str, done: bool, reason: str = ''):
+            if self._sim_logger is not None:
+                self._sim_logger.log_contact(self.shot_count, ep_step, obj, done, reason)
 
         for contact in contacts:
             c1 = contact.collision1.name
             c2 = contact.collision2.name
             pair = f'{c1} {c2}'
-            # Terra o torso
+
             if 'ground' in pair or 'torso' in pair:
-                if self.has_bounced or self.racket_hit:
-                    return True, 'Punto avversario: pallina a terra dopo rimbalzo o colpo.', POINT_LOST_REWARD
+                obj = 'ground' if 'ground' in pair else 'torso'
+                if self._has_bounced or self._racket_hit:
+                    reason = 'Punto avversario: pallina a terra dopo rimbalzo o colpo.'
+                    _log(obj, True, reason)
+                    return True, reason, POINT_LOST_REWARD
                 else:
-                    return True, 'Lancio sbagliato, pallina a terra.', 0.0
+                    reason = 'Lancio sbagliato, pallina a terra.'
+                    _log(obj, True, reason)
+                    return True, reason, 0.0
 
             if 'table_top_own_collision' in pair:
-                # Rimbalzo valido sul campo robot.
-                if not self.has_bounced:
-                    self.has_bounced = True
-                    
+                if not self._has_bounced:
+                    self._has_bounced = True
                     cp = contact.positions[0]
                     actual = np.array([cp.x, cp.y, cp.z])
-                    delta = actual - self.expected_p_target
-                    self._logger.info(
-                        f'Rimbalzo: actual={np.round(actual, 3).tolist()} '
-                        f'target={np.round(self.expected_p_target, 3).tolist()} '
-                        f'delta=[dx={delta[0]:+.3f} dy={delta[1]:+.3f} dz={delta[2]:+.3f}] '
-                        f'dist={np.linalg.norm(delta):.3f}m'
-                    )
+                    if self._sim_logger is not None and self.expected_p_target is not None:
+                        self._sim_logger.log_bounce(self.shot_count, self.expected_p_target, actual)
+                    _log('table_own', False)
                     return False, '', 0.0
                 else:
-                    return True, 'Punto avversario: pallina ha rimbalzato più di una volta.', POINT_LOST_REWARD
-            
+                    reason = 'Punto avversario: pallina ha rimbalzato più di una volta.'
+                    _log('table_own', True, reason)
+                    return True, reason, POINT_LOST_REWARD
+
             if 'table_top_opponent_collision' in pair:
-                # Punto nel campo avversario.
-                if self.racket_hit:
-                    return True, 'Punto valido: pallina a terra nel campo avversario.', POINT_SCORED_REWARD
+                if self._racket_hit:
+                    reason = 'Punto valido: pallina a terra nel campo avversario.'
+                    _log('table_opp', True, reason)
+                    return True, reason, POINT_SCORED_REWARD
                 else:
+                    _log('table_opp', False)
                     return False, '', 0.0
 
-            # Colpo racchetta o handle.
             if 'racket_collision' in pair or 'handle_collision' in pair:
-                if not self.has_bounced:
-                    return True, 'Fallo: colpo prima del rimbalzo.', FAULT_REWARD
-
-                if not self.racket_hit:
-                    self.racket_hit = True
-                    self.hit_bonus_pending = True
+                obj = 'racket' if 'racket_collision' in pair else 'handle'
+                if not self._has_bounced:
+                    reason = 'Fallo: colpo prima del rimbalzo.'
+                    _log(obj, True, reason)
+                    return True, reason, FAULT_REWARD
+                if not self._racket_hit:
+                    self._racket_hit = True
+                    self._hit_bonus_pending = True
+                    _log(obj, False)
                     return False, '', RACKET_HIT_REWARD
 
-            # Contatto con corpo del braccio.
             if any(s in pair for s in ('lower_arm_collision', 'upper_arm_collision', 'elbow_collision')):
-                return True, 'Fallo: palla sul corpo del robot.', FAULT_REWARD
+                reason = 'Fallo: palla sul corpo del robot.'
+                _log('arm', True, reason)
+                return True, reason, FAULT_REWARD
 
             if 'net_collision' in pair:
+                _log('net', False)
                 return False, '', 0.0
 
         raise RuntimeError(f'Contatto non previsto: {pair}')
@@ -108,46 +125,57 @@ class PingPongReferee:
     def get_reward(self, ball_pos, ball_vel, racket_pos, racket_vel,
                    phase_active: bool) -> tuple[bool, float]:
 
+        bd = dict.fromkeys(
+            ('hit_bonus', 'dist_shaping', 'approach', 'vx_toward', 'z_safe', 'terminal'), 0.0
+        )
+
+        def _done(total: float) -> tuple[bool, float]:
+            self.last_reward_breakdown = {**bd, 'total': total, 'done': True}
+            return True, total
+
         if not phase_active:
             self._logger.warning('get_reward chiamato ma episodio non attivo.')
-            return True, 0.0
+            return _done(0.0)
 
         if ball_pos is None:
             self._logger.warning('ball_pos è None in get_reward.', terminal_reward=0.0)
-            return True, 0.0
+            return _done(0.0)
 
         if not np.all(np.isfinite(ball_pos)):
             self._logger.warning('ball_pos non finita in get_reward.', terminal_reward=0.0)
-            return True, 0.0
+            return _done(0.0)
 
         if not np.all(np.isfinite(ball_vel)):
             ball_vel = np.zeros(3, dtype=np.float64)
 
         reward = 0.0
 
-        if self.hit_bonus_pending:
+        if self._hit_bonus_pending:
+            bd['hit_bonus'] = RACKET_HIT_REWARD
             reward += RACKET_HIT_REWARD
-            self.hit_bonus_pending = False
+            self._hit_bonus_pending = False
 
         is_oob, oob_reason = self.check_out_of_bounds(ball_pos)
         if is_oob:
-            terminal = POINT_LOST_REWARD if self.racket_hit else 0.0
+            terminal = POINT_LOST_REWARD if self._racket_hit else 0.0
             self._logger.warning(f'Pallina fuori dai limiti ({oob_reason}).', terminal_reward=terminal)
-            return True, terminal
+            bd['hit_bonus'] = 0.0  # discarded: OOB returns only terminal
+            bd['terminal'] = terminal
+            return _done(terminal)
 
         if racket_pos is None or not np.all(np.isfinite(racket_pos)):
             self._logger.warning('racket_pos non valida in get_reward.', terminal_reward=0.0)
-            return True, reward
+            return _done(reward)
 
         if not np.all(np.isfinite(racket_vel)):
             racket_vel = np.zeros(3, dtype=np.float64)
 
-        if not self.racket_hit:
-            if self.has_bounced:
+        if not self._racket_hit:
+            if self._has_bounced:
                 self._prev_dist = None
 
-            urgency = BOUNCE_URGENCY if self.has_bounced else 1.0
-            dt = BALL_PREDICT_DT_POST if self.has_bounced else BALL_PREDICT_DT
+            urgency = BOUNCE_URGENCY if self._has_bounced else 1.0
+            dt = BALL_PREDICT_DT_POST if self._has_bounced else BALL_PREDICT_DT
             target = np.array([
                 ball_pos[0] + ball_vel[0] * dt,
                 ball_pos[1] + ball_vel[1] * dt,
@@ -158,7 +186,9 @@ class PingPongReferee:
 
             if np.isfinite(dist):
                 if self._prev_dist is not None and np.isfinite(self._prev_dist):
-                    reward += urgency * DIST_SHAPING_SCALE * (self._prev_dist - dist)
+                    shaping = urgency * DIST_SHAPING_SCALE * (self._prev_dist - dist)
+                    bd['dist_shaping'] = shaping
+                    reward += shaping
                 self._prev_dist = dist
 
             direction = target - racket_pos
@@ -166,15 +196,21 @@ class PingPongReferee:
             if np.isfinite(d_norm) and d_norm > 1e-6:
                 approach = np.dot(racket_vel, direction / d_norm)
                 if np.isfinite(approach):
-                    reward += urgency * APPROACH_REWARD_SCALE * np.clip(approach, -1.0, 1.0)
+                    approach_r = urgency * APPROACH_REWARD_SCALE * np.clip(approach, -1.0, 1.0)
+                    bd['approach'] = approach_r
+                    reward += approach_r
 
         else:
             vx_toward = -ball_vel[0]
             if np.isfinite(vx_toward):
-                reward += POST_HIT_VX_SCALE * np.clip(vx_toward / 5.0, 0.0, 1.0)
+                vx_r = POST_HIT_VX_SCALE * np.clip(vx_toward / 5.0, 0.0, 1.0)
+                bd['vx_toward'] = vx_r
+                reward += vx_r
 
             min_safe_z = TABLETOP_HEIGHT + NET_HEIGHT + BALL_RADIUS
             if ball_pos[2] > min_safe_z:
+                bd['z_safe'] = POST_HIT_Z_REWARD
                 reward += POST_HIT_Z_REWARD
 
+        self.last_reward_breakdown = {**bd, 'total': reward, 'done': False}
         return False, reward
