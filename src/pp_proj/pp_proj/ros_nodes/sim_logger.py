@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import numpy as np
 from pp_proj.launch.config import (
     START_POSE_DIST_WARN,
@@ -21,8 +22,10 @@ class SimLogger:
 
     def __init__(self, logger, log_dir: str = None):
         if log_dir is None:
-            log_dir = os.path.expanduser('~/ping-pong-robot-RL/logs')
-        os.makedirs(log_dir, exist_ok=True)
+            log_dir = Path(__file__).resolve().parents[4] / 'logs'
+        else:
+            log_dir = Path(log_dir)
+        log_dir.mkdir(parents=True, exist_ok=True)
         self._logger = logger
 
         self._f_start = open(os.path.join(log_dir, 'start_pose.log'), 'w', buffering=1)
