@@ -36,6 +36,7 @@ class PingPongReferee:
         self._hit_bonus_pending = False
         self._prev_dist = None
         self.last_reward_breakdown = {}
+        self.termination_reason = ''
 
         
     def check_out_of_bounds(self, pos: np.ndarray):
@@ -57,6 +58,8 @@ class PingPongReferee:
     def process_contacts(self, contacts, ep_step: int = 0) -> tuple[bool, str, float]:
 
         def _log(obj: str, done: bool, reason: str = ''):
+            if done:
+                self.termination_reason = reason
             if self._sim_logger is not None:
                 self._sim_logger.log_contact(self.shot_count, ep_step, obj, done, reason)
 
@@ -122,20 +125,17 @@ class PingPongReferee:
 
         raise RuntimeError(f'Contatto non previsto: {pair}')
 
-    def get_reward(self, ball_pos, ball_vel, racket_pos, racket_vel,
-                   phase_active: bool) -> tuple[bool, float]:
+    def get_reward(self, ball_pos, ball_vel, racket_pos, racket_vel) -> tuple[bool, float]:
 
         bd = dict.fromkeys(
             ('hit_bonus', 'dist_shaping', 'approach', 'vx_toward', 'z_safe', 'terminal'), 0.0
         )
 
-        def _done(total: float) -> tuple[bool, float]:
+        def _done(total: float, reason: str = '') -> tuple[bool, float]:
             self.last_reward_breakdown = {**bd, 'total': total, 'done': True}
+            if reason:
+                self.termination_reason = reason
             return True, total
-
-        if not phase_active:
-            self._logger.warning('get_reward chiamato ma episodio non attivo.')
-            return _done(0.0)
 
         if ball_pos is None:
             self._logger.warning('ball_pos è None in get_reward.', terminal_reward=0.0)
@@ -161,7 +161,7 @@ class PingPongReferee:
             self._logger.warning(f'Pallina fuori dai limiti ({oob_reason}).', terminal_reward=terminal)
             bd['hit_bonus'] = 0.0  # discarded: OOB returns only terminal
             bd['terminal'] = terminal
-            return _done(terminal)
+            return _done(terminal, f'Pallina fuori dai limiti ({oob_reason})')
 
         if racket_pos is None or not np.all(np.isfinite(racket_pos)):
             self._logger.warning('racket_pos non valida in get_reward.', terminal_reward=0.0)

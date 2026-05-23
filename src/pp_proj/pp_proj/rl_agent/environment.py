@@ -76,7 +76,11 @@ class PingPongEnv(gym.Env):
 
         if terminated or truncated:
             elapsed = time.time() - self._ep_start_time
-            outcome = 'TERM' if terminated else 'TRUNC'
+            if terminated:
+                reason = self.sim._last_termination_reason or 'sconosciuto'
+                outcome = f'TERM — {reason}'
+            else:
+                outcome = 'TRUNC (max steps)'
             tqdm.write(
                 f'[EP {self._episode_count:4d} | {self.step_count:3d} steps | '
                 f'{elapsed:5.1f}s | reward {self._episode_reward:+8.2f} | {outcome}]'

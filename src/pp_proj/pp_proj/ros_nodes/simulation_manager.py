@@ -1,6 +1,5 @@
 from enum import Enum
 import threading
-import time
 import numpy as np
 import rclpy
 from rclpy.node import Node
@@ -267,10 +266,6 @@ class SimulationManager(Node):
         if done:
             self._contact_terminal_reward = float(terminal_reward)
             self.phase = SimulationPhase.DONE
-            self.get_logger().info(
-                f'[shot={self._shot_count:4d}] {reason} '
-                f'(bounced={self._referee._has_bounced} hit={self._referee._racket_hit})'
-            )
 
     # ================================================================
     # Service handlers:
@@ -386,37 +381,23 @@ class SimulationManager(Node):
 
     async def _step_sim_handler(self, request, response):
         """
-        Service sincrono per l'agente RL: avanza Gazebo di n_steps, poi
-        aspetta che i callback di stato (contact + posa) siano elaborati
-        prima di rispondere con reward e done.
-
-        Garanzia di ordine:
-          - contact e posa condividono _cb_group_state (MutuallyExclusive)
-            → vengono eseguiti uno alla volta in ordine FIFO.
-          - Gazebo pubblica contact durante la fisica e posa alla fine dello
-            step, quindi il contact arriva prima nel buffer.
-          - Aspettando che _prev_ball_time cambi (posa processata), tutti i
-            contact dello stesso batch sono già stati elaborati.
+        Avanza Gazebo uno step alla volta per uscire anticipatamente se un
+        contatto chiude l'episodio. Non aspetta che i topic di stato si
+        aggiornino: usa la ball_pos disponibile al momento della chiamata.
         """
         n_steps = max(1, int(request.n_steps))
         self._ep_step_count += 1
-        prev_ball_time = self._ball_time
+        steps_executed = 0
 
-        await self._step_sim_async(n_steps)
-
-        # Attendi che la posa del ball si aggiorni: significa che tutti i
-        # contact dello stesso batch (processati prima, stesso gruppo FIFO)
-        # sono già stati elaborati.
-        for _ in range(500):
-            time.sleep(0.001)
-            if self._ball_time != prev_ball_time or self.phase != SimulationPhase.ACTIVE:
+        for step_i in range(n_steps):
+            if self.phase != SimulationPhase.ACTIVE:
+                break
+            await self._step_sim_async(1)
+            steps_executed = step_i + 1
+            if self.phase != SimulationPhase.ACTIVE:
                 break
 
-        if self.phase == SimulationPhase.ACTIVE:
-            done, reward = self._referee.get_reward(self._ball_pos, self._ball_vel,
-                                                    self._racket_pos, self._racket_vel,
-                                                    phase_active=True)
-        else:
+        if self.phase != SimulationPhase.ACTIVE:
             done = True
             reward = float(self._contact_terminal_reward)
             self._referee.last_reward_breakdown = {
@@ -430,14 +411,20 @@ class SimulationManager(Node):
                 'total': reward,
                 'done': True,
             }
+        else:
+            done, reward = self._referee.get_reward(
+                self._ball_pos, self._ball_vel,
+                self._racket_pos, self._racket_vel
+            )
 
         response.reward = reward
         response.episode_done = done
         response.success = True
-        response.message = ''
+        response.message = self._referee.termination_reason if done else ''
 
         self._sim_logger.log_reward(self._shot_count, self._ep_step_count,
-                                    self._referee.last_reward_breakdown)
+                                    self._referee.last_reward_breakdown,
+                                    steps_executed=steps_executed, n_steps=n_steps)
 
         return response
 

@@ -102,8 +102,8 @@ MIN_FLIGHT_TIME = 0.75
 MAX_FLIGHT_TIME = 1.10
 
 # Ball accuracy warning thresholds
-START_POSE_DIST_WARN = 0.05   # meters: warn if first ball pose deviates more than this from p0
-BOUNCE_DIST_WARN = 0.30       # meters: warn if bounce point deviates more than this from target
+START_POSE_DIST_WARN = 0.10   # meters: warn if first ball pose deviates more than this from p0
+BOUNCE_DIST_WARN = 0.40       # meters: warn if bounce point deviates more than this from target
 OBS_BALL_DIST_WARN = 0.01     # meters: warn if ball pos seen by env differs from ros_interface snapshot
 OBS_RACKET_DIST_WARN = 0.01   # meters: warn if racket pos seen by env differs from ros_interface snapshot
 

@@ -111,6 +111,7 @@ class RosInterface(Node):
         # Cache dell'ultimo risultato di step_sim, letta da get_reward_and_done()
         self._last_reward: float = 0.0
         self._last_episode_done: bool = False
+        self._last_termination_reason: str = ''
 
         # Snapshot di ball/racket catturati subito dopo che step_sim risponde.
         # Usati da log_obs_comparison per confrontare con ciò che get_state restituisce all'env.
@@ -302,6 +303,7 @@ class RosInterface(Node):
 
         self._last_reward = float(result.reward)
         self._last_episode_done = bool(result.episode_done)
+        self._last_termination_reason = result.message if result.episode_done else ''
 
         with self._lock:
             if self._ball_pos is not None:

@@ -123,11 +123,13 @@ class SimLogger:
             f'[shot={shot:4d} step={ep_step:3d}] {obj:<12}{suffix}\n'
         )
 
-    def log_reward(self, shot: int, ep_step: int, bd: dict):
+    def log_reward(self, shot: int, ep_step: int, bd: dict,
+                   steps_executed: int = None, n_steps: int = None):
         if not bd:
             return
+        sub = f' sub={steps_executed}/{n_steps}' if steps_executed is not None else ''
         self._f_reward.write(
-            f'[shot={shot:4d} step={ep_step:3d}] '
+            f'[shot={shot:4d} step={ep_step:3d}]{sub} '
             f'total={bd["total"]:+.4f} done={bd["done"]} | '
             f'hit={bd["hit_bonus"]:+.4f} '
             f'shape={bd["dist_shaping"]:+.4f} '
