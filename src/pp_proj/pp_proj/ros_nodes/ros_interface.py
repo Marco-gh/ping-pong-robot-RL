@@ -17,7 +17,6 @@ RESET_EPISODE_WAIT_DEADLINE = 5
 RESET_EPISODE_WAIT_POLLING_TIME = 0.001
 
 STEP_SIMULATION_WAIT_DEADLINE = 1
-STEP_SIMULATION_WAIT_POLLING_TIME = 0.001
 
 class RosInterface(Node):
 
@@ -289,13 +288,17 @@ class RosInterface(Node):
         req = StepSim.Request()
         req.n_steps = steps
 
+        event = threading.Event()
         future = self._step_sim_client.call_async(req)
+        # Aggiunge una funzione chiamata quando il future è completato (ovvero quando
+        # arriva la risposta del servizio) per sbloccare l'attesa.
+        future.add_done_callback(lambda _: event.set())
 
-        deadline = time.time() + STEP_SIMULATION_WAIT_DEADLINE
-        while rclpy.ok() and not future.done():
-            if time.time() > deadline:
-                raise RuntimeError(f'step_sim: timeout dopo {STEP_SIMULATION_WAIT_DEADLINE}s')
-            time.sleep(STEP_SIMULATION_WAIT_POLLING_TIME)
+        # Il thread rimane bloccato qui finché non arriva la risposta del servizio o non scade il timeout.
+        # Messo in pause dal kernel : zero cicli di attesa attiva, solo sleep quando il servizio non ha
+        # ancora risposto.
+        if not event.wait(timeout=STEP_SIMULATION_WAIT_DEADLINE):
+            raise RuntimeError(f'step_sim: timeout dopo {STEP_SIMULATION_WAIT_DEADLINE}s')
 
         result = future.result()
         if result is None:
