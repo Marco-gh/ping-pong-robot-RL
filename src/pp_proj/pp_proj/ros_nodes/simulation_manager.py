@@ -38,6 +38,10 @@ POST_RESET_MAX_DIST = 0.75
 # Con max_step_size = 0.001, 8 step = 8 ms.
 POST_RESET_SETTLE_STEPS = 8
 
+# Numero massimo di step fisici eseguiti per singola chiamata step_sim.
+# Riduce l'overhead dei service call mantenendo il controllo di terminazione.
+STEP_SIM_CHUNK_SIZE = 10
+
 
 class SimulationManager(Node):
 
@@ -381,22 +385,25 @@ class SimulationManager(Node):
 
     async def _step_sim_handler(self, request, response):
         """
-        Avanza Gazebo uno step alla volta per uscire anticipatamente se un
-        contatto chiude l'episodio. Non aspetta che i topic di stato si
-        aggiornino: usa la ball_pos disponibile al momento della chiamata.
+        Avanza Gazebo di un chunk di step (es. 5) per volta, controllando
+        dopo ogni chunk se l'episodio è stato chiuso da un contatto. Non
+        aspetta che i topic di stato si aggiornino: usa la ball_pos
+        disponibile al momento della chiamata.
         """
         n_steps = max(1, int(request.n_steps))
         self._ep_step_count += 1
         steps_executed = 0
 
-        for step_i in range(n_steps):
+        while steps_executed < n_steps:
             if self.phase != SimulationPhase.ACTIVE:
                 break
-            await self._step_sim_async(1)
-            steps_executed = step_i + 1
+            chunk = min(STEP_SIM_CHUNK_SIZE, n_steps - steps_executed)
+            await self._step_sim_async(chunk)
+            steps_executed += chunk
             if self.phase != SimulationPhase.ACTIVE:
                 break
 
+        # Ramo terminazione
         if self.phase != SimulationPhase.ACTIVE:
             done = True
             reward = float(self._contact_terminal_reward)
@@ -411,6 +418,7 @@ class SimulationManager(Node):
                 'total': reward,
                 'done': True,
             }
+        # Ramo episodio attivo
         else:
             done, reward = self._referee.get_reward(
                 self._ball_pos, self._ball_vel,
