@@ -1,5 +1,5 @@
 # Confirmed dependencies for the project.
-stable_baselines3
+stable_baselines3[extra]
 PyYAML
 numpy
 gymnasium
@@ -14,3 +14,4 @@ tensorboard
 # To be confirmed dependencies.
 setuptools
 
+mujoco

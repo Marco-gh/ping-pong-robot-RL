@@ -12,6 +12,84 @@ from stable_baselines3.common.noise import NormalActionNoise
 from pp_proj.rl_agent.environment import PingPongEnv
 from pp_proj.rl_agent.ros_manager import RosManager
 from pp_proj.rl_agent.training_callback import TrainingProgressCallback
+from pp_proj.launch.config import (
+    MIN_RACKET_X, MAX_RACKET_X,
+    MIN_RACKET_Y, MAX_RACKET_Y,
+    MIN_RACKET_Z, MAX_RACKET_Z,
+    MIN_RACKET_ROLL, MAX_RACKET_ROLL,
+    MIN_RACKET_PITCH, MAX_RACKET_PITCH,
+    MIN_RACKET_YAW, MAX_RACKET_YAW,
+)
+
+def _denorm_action(action: np.ndarray) -> np.ndarray:
+    """Mappa l'azione normalizzata [-1,1]^6 → posa reale [x,y,z,roll,pitch,yaw]."""
+    return np.array([
+        np.interp(action[0], [-1, 1], [MIN_RACKET_X,    MAX_RACKET_X]),
+        np.interp(action[1], [-1, 1], [MIN_RACKET_Y,    MAX_RACKET_Y]),
+        np.interp(action[2], [-1, 1], [MIN_RACKET_Z,    MAX_RACKET_Z]),
+        np.interp(action[3], [-1, 1], [MIN_RACKET_ROLL,  MAX_RACKET_ROLL]),
+        np.interp(action[4], [-1, 1], [MIN_RACKET_PITCH, MAX_RACKET_PITCH]),
+        np.interp(action[5], [-1, 1], [MIN_RACKET_YAW,   MAX_RACKET_YAW]),
+    ], dtype=np.float32)
+
+
+def eval_mujoco(
+    ros,
+    model_path: str,
+    n_episodes: int = 20,
+    control_dt: float = 0.05,
+    max_episode_steps: int = 200,
+):
+    """
+    Carica il modello addestrato in MuJoCo e lo esegue in Gazebo.
+
+    Le osservazioni di ros_interface.get_state() sono già in formato raw
+    (metri / radianti), identico a quello usato durante il training MuJoCo,
+    quindi non è necessaria alcuna normalizzazione.
+    """
+    ros.get_logger().info('Attendo che il SimulationManager sia online...')
+    ros.wait_for_simulation_manager(timeout=30.0)
+    ros.get_logger().info('SimulationManager pronto.')
+
+    model = DDPG.load(model_path)
+    ros.get_logger().info(f'Modello caricato: {model_path}')
+
+    rewards = []
+    successes = 0
+
+    for ep in range(n_episodes):
+        ros.reset_episode()
+        obs = ros.get_state()
+
+        ep_reward = 0.0
+        terminated = False
+
+        for _ in range(max_episode_steps):
+            action, _ = model.predict(obs, deterministic=True)
+            target_pose = _denorm_action(action)
+            ros.send_command(target_pose)
+            ros.step_simulation(control_dt)
+            obs = ros.get_state()
+            reward, terminated = ros.get_reward_and_done()
+            ep_reward += reward
+            if terminated:
+                break
+
+        rewards.append(ep_reward)
+        if terminated:
+            successes += 1
+
+        ros.get_logger().info(
+            f'[EP {ep + 1:3d}/{n_episodes}] reward={ep_reward:+8.2f} | '
+            f'{"SUCCESS" if terminated else "TIMEOUT"}'
+        )
+
+    ros.get_logger().info('=' * 40)
+    ros.get_logger().info(f'Successi: {successes}/{n_episodes}')
+    if rewards:
+        ros.get_logger().info(f'Reward media: {np.mean(rewards):+.2f}')
+        ros.get_logger().info(f'Reward min/max: {np.min(rewards):+.2f} / {np.max(rewards):+.2f}')
+
 
 def run_test_launches(
     ros,
@@ -168,9 +246,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         '--mode',
-        choices=('train', 'test'),
-        default='train',
-        help='Scegli se avviare un piccolo training o i lanci di test.',
+        choices=('train', 'test', 'eval'),
+        default='eval',
+        help='train: training breve | test: lanci senza modello | eval: valuta modello MuJoCo in Gazebo.',
     )
     parser.add_argument(
         '--algo',
@@ -199,7 +277,18 @@ def main():
     parser.add_argument(
         '--model-path',
         default='./models/ddpg_pingpong_small',
-        help='Percorso base dove salvare il modello addestrato.',
+        help='Percorso modello per train (salvataggio) o eval (caricamento).',
+    )
+    parser.add_argument(
+        '--eval-model-path',
+        default='./logs_mujoco/best_model',
+        help='Percorso del modello MuJoCo da valutare in Gazebo (modalita eval).',
+    )
+    parser.add_argument(
+        '--n-episodes',
+        type=int,
+        default=20,
+        help='Numero di episodi da eseguire in modalita eval.',
     )
     parser.add_argument(
         '--n-launches',
@@ -233,6 +322,14 @@ def main():
                 control_dt=args.control_dt,
                 max_episode_steps=args.max_episode_steps,
                 model_path=args.model_path,
+            )
+        elif args.mode == 'eval':
+            eval_mujoco(
+                ros,
+                model_path=args.eval_model_path,
+                n_episodes=args.n_episodes,
+                control_dt=args.control_dt,
+                max_episode_steps=args.max_episode_steps,
             )
         else:
             run_test_launches(

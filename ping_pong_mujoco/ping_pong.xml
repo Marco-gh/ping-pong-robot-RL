@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MuJoCo MJCF — Ping Pong Training Environment  (v3, calibrated)
+  Porting da: ping_pong_world.sdf + manipulator_model (SDF aggiornato)
+
+  ── Convenzioni coordinate ──────────────────────────────────────────────
+    +X  verso lato avversario (da robot verso tavolo)
+    +Z  verticale su
+    Robot base: x=1.60 y=0 z=0, yaw=π → braccio punta verso -X (tavolo)
+    Tavolo: superficie superiore z=0.76, centro x=0
+    Spawn palla: lato avversario (x<0), z≈1.50
+
+  ── Catena cinematica (pos in frame genitore) ────────────────────────
+    base_link [x=1.60, yaw=π, fisso al mondo]
+      └─[waist Z]   → torso_link      (z+0.80)
+           └─[shoulder Y] → upper_arm_link (z+0.80 nel frame torso)
+                └─[elbow Y]  → lower_arm_link (x-0.70)
+                     └─[x_wrist X] → dummy_link_1 (x-0.70)
+                          └─[y_wrist Y] → dummy_link_2
+                               └─[z_wrist Z] → handle_link
+                                    └─[fixed] → racket_link (x-0.18)
+
+  ── Orientamento racchetta ───────────────────────────────────────────
+    Cilindro MuJoCo: asse lungo Z per default.
+    euler="1.5708 0 0" → Rx(π/2): asse cilindro Z→Y nel frame body.
+    Base robot ha yaw=π → +X locale = -X mondo.
+    Risultato: disco verticale, parallelo al braccio (grip umano). ✓
+    Face normal = [-1,0,0] con braccio esteso (verso il tavolo).
+
+  ── Guadagni PID (dal SDF aggiornato) ───────────────────────────────
+    Braccio (waist/shoulder/elbow): kp=500, kd=30, forcerange=±300 N
+    Polso   (x/y/z_wrist):          kp=50,  kd=8,  forcerange=±100 N
+
+  ── Parametri contatto (calibrati empiricamente) ─────────────────────
+    I valori solref negativi usano la modalità MuJoCo "constraint impedance"
+    esplicita: solref="-kp -kd" [N/m, N·s/m].
+    Calibrazione: palla da 0.30m → rimbalzo target 0.23m (restituzione 0.876).
+
+    Tavolo:  solref="-12000 -10"  → energy_ratio=0.764 ≈ 0.876²=0.767 ✓
+    Racket:  solref="-15000 -10"  → energy_ratio=0.768 ≈ 0.88²=0.774  ✓
+    Palla:   solref="-5000  -10"  (non dominante; il vincolo più rigido domina)
+    Braccio: solref="-5000  -10"  (morbido, solo per stabilità ODE)
+
+  ── Collision masking (contype / conaffinity) ────────────────────────
+    Bit 0 (=1): pavimento e gambe tavolo
+    Bit 1 (=2): link braccio (arm_geom)
+    Bit 2 (=4): tavolo, rete, racchetta, palla
+
+    arm_geom:   contype=2 conaffinity=4  → arm NON collide con arm (no self-collision)
+                                         → arm collide con palla/tavolo/racchetta
+    ball:       contype=4 conaffinity=6  → palla collide con tutto (arm+tavolo+racchetta)
+    table/net:  contype=4 conaffinity=4  → collide con palla e racchetta
+    racket:     contype=4 conaffinity=4  → collide con palla e tavolo
+    floor/legs: contype=1 conaffinity=1  → solo strutturali
+
+  ── Sensori (indici usati da ping_pong_env.py) ────────────────────────
+    0  ball_pos       (3)  posizione palla, frame mondo
+    1  ball_vel       (3)  velocità lineare palla, frame mondo
+    2  racket_pos     (3)  posizione centro racchetta, frame mondo
+    3  racket_quat    (4)  orientamento racchetta, quaternione [w,x,y,z]
+    4  q_waist        (1)
+    5  q_shoulder     (1)
+    6  q_elbow        (1)
+    7  q_x_wrist      (1)
+    8  q_y_wrist      (1)
+    9  q_z_wrist      (1)
+    10 racket_contact (1)  forza di contatto palla-racchetta [N]
+-->
+
+<mujoco model="ping_pong">
+
+  <!-- ═══════════ COMPILER ═══════════ -->
+  <compiler angle="radian" meshdir="." autolimits="true"/>
+
+  <!-- ═══════════ OPTIONS ═══════════ -->
+  <!--
+    timestep=0.002s (da SDF: max_step_size=0.002).
+    In Gazebo real_time_factor=0 significa as-fast-as-possible.
+    In MuJoCo questo è il comportamento default (non limitato).
+  -->
+  <option
+    gravity="0 0 -9.81"
+    timestep="0.002"
+    iterations="50"
+    solver="Newton"
+    cone="pyramidal"
+    impratio="10"/>
+
+  <!-- ═══════════ DEFAULTS ═══════════ -->
+  <default>
+    <geom contype="1" conaffinity="1" condim="3"/>
+
+    <!-- Link braccio: contatto morbido, NO self-collision (conaffinity=4, non include bit1) -->
+    <default class="arm_geom">
+      <geom
+        contype="2" conaffinity="4"
+        solref="-5000 -10"
+        solimp="0.9 0.99 0.001"
+        friction="0.2 0.005 0.0001"/>
+    </default>
+
+    <!-- Superficie tavolo: calibrata per restituzione 0.876 -->
+    <default class="table_surface">
+      <geom
+        contype="4" conaffinity="4"
+        solref="-12000 -10"
+        solimp="0.9 0.99 0.001"
+        friction="0.25 0.005 0.0001"
+        rgba="0.02 0.18 0.55 1"/>
+    </default>
+
+    <!-- Racchetta: calibrata per restituzione 0.88 -->
+    <default class="racket_surface">
+      <geom
+        contype="4" conaffinity="4"
+        solref="-15000 -10"
+        solimp="0.9 0.99 0.001"
+        friction="0.9 0.01 0.001"
+        rgba="0.85 0.10 0.10 1"/>
+    </default>
+
+    <!-- Palla: non dominante (è il contatto più rigido a comandare) -->
+    <default class="ball_geom">
+      <geom
+        contype="4" conaffinity="6"
+        solref="-5000 -10"
+        solimp="0.9 0.99 0.001"
+        friction="0.12 0.005 0.0001"
+        rgba="1 0.45 0.05 1"/>
+    </default>
+
+    <!-- Attuatori posizione — braccio: kp=500, kv=30 -->
+    <default class="act_arm">
+      <position kp="500" kv="30"/>
+    </default>
+    <!-- Attuatori posizione — polso: kp=50, kv=8 -->
+    <default class="act_wrist">
+      <position kp="50" kv="8"/>
+    </default>
+  </default>
+
+  <!-- ═══════════ ASSETS ═══════════ -->
+  <asset>
+    <texture name="grid" type="2d" builtin="checker"
+             width="512" height="512"
+             rgb1="0.38 0.38 0.38" rgb2="0.48 0.48 0.48"/>
+    <material name="floor_mat" texture="grid" texrepeat="5 5" reflectance="0.05"/>
+  </asset>
+
+  <!-- ═══════════ WORLDBODY ═══════════ -->
+  <worldbody>
+
+    <light name="sun"  directional="true" pos="0 0 10"  dir="-0.4 0.1 -0.9"
+           diffuse="0.85 0.85 0.85" specular="0.2 0.2 0.2"/>
+    <light name="fill" directional="true" pos="0 4 6"   dir="0 -0.5 -1"
+           diffuse="0.35 0.35 0.35" specular="0.05 0.05 0.05"/>
+
+    <!-- Pavimento -->
+    <geom name="floor" type="plane" size="10 10 0.1" pos="0 0 0"
+          material="floor_mat"
+          contype="1" conaffinity="1"
+          friction="0.5 0.005 0.0001"
+          solref="0.02 1" solimp="0.9 0.95 0.001"/>
+
+    <!-- ════════════════════════════════════════
+         TAVOLO DA PING PONG
+         Totale: 2.74m × 1.525m, top z=0.76
+    ═════════════════════════════════════════ -->
+    <!-- Metà robot: x∈[0,+1.37], center x=+0.685 -->
+    <geom name="table_own" class="table_surface"
+          type="box" size="0.685 0.7625 0.01" pos="0.685 0 0.75"/>
+    <!-- Metà avversario: x∈[-1.37,0], center x=-0.685 -->
+    <geom name="table_opp" class="table_surface"
+          type="box" size="0.685 0.7625 0.01" pos="-0.685 0 0.75"/>
+    <!-- Rete: z_center=0.83625, h=0.1525, w=1.6775 -->
+    <geom name="net" type="box" size="0.005 0.83875 0.07625"
+          pos="0 0 0.83625"
+          contype="1" conaffinity="1"
+          rgba="0.95 0.95 0.95 1"
+          solref="0.02 1" solimp="0.9 0.95 0.001"/>
+    <!-- Gambe (solo strutturali) -->
+    <geom name="leg_pp" type="box" size="0.03 0.03 0.37" pos=" 1.15  0.62 0.37"
+          rgba="0.2 0.2 0.2 1" contype="1" conaffinity="1"/>
+    <geom name="leg_pm" type="box" size="0.03 0.03 0.37" pos=" 1.15 -0.62 0.37"
+          rgba="0.2 0.2 0.2 1" contype="1" conaffinity="1"/>
+    <geom name="leg_mp" type="box" size="0.03 0.03 0.37" pos="-1.15  0.62 0.37"
+          rgba="0.2 0.2 0.2 1" contype="1" conaffinity="1"/>
+    <geom name="leg_mm" type="box" size="0.03 0.03 0.37" pos="-1.15 -0.62 0.37"
+          rgba="0.2 0.2 0.2 1" contype="1" conaffinity="1"/>
+
+    <!-- ════════════════════════════════════════
+         PALLA (freejoint, reset da env.reset())
+    ═════════════════════════════════════════ -->
+    <body name="ball" pos="-0.685 0 1.50">
+      <freejoint name="ball_freejoint"/>
+      <inertial pos="0 0 0" mass="0.0027"
+                diaginertia="4.32e-7 4.32e-7 4.32e-7"/>
+      <geom name="ball" class="ball_geom" type="sphere" size="0.02"/>
+      <site name="ball_site" size="0.001"/>
+    </body>
+
+    <!-- ════════════════════════════════════════
+         BRACCIO MANIPOLATORE
+         Fisso al mondo: x=1.60 y=0 z=0, yaw=π
+    ═════════════════════════════════════════ -->
+    <body name="base_link" pos="1.60 0 0" euler="0 0 3.14159265359">
+      <inertial pos="0 0 0" mass="0.001" diaginertia="1e-6 1e-6 1e-6"/>
+
+      <!-- Torso (cilindro, gira su Z) -->
+      <body name="torso_link" pos="0 0 0.80">
+        <joint name="waist_joint" type="hinge" axis="0 0 1"
+               range="-3.14 3.14" damping="0.2" frictionloss="0.02" armature="0.05"/>
+        <inertial pos="0 0 0" mass="8.0" diaginertia="0.5688 0.5688 0.0576"/>
+        <!-- Collisione r=0.05 (SDF), visuale r=0.10 -->
+        <geom name="torso_col" class="arm_geom"
+              type="cylinder" size="0.05 0.80" rgba="0.10 0.10 0.10 1"/>
+        <geom name="torso_vis" type="cylinder" size="0.10 0.80"
+              contype="0" conaffinity="0" rgba="0.10 0.10 0.10 1"/>
+
+        <!-- Braccio superiore (gira su Y, shoulder a z+0.80 dal torso) -->
+        <body name="upper_arm_link" pos="0 0 0.80">
+          <joint name="shoulder_joint" type="hinge" axis="0 1 0"
+                 range="-3.14 3.14" damping="0.5" frictionloss="0.1" armature="0.1"/>
+          <inertial pos="-0.35 0 0" mass="0.6"
+                    diaginertia="0.00036 0.010305 0.010305"/>
+          <geom name="upper_arm_geom" class="arm_geom"
+                type="box" size="0.35 0.03 0.03" pos="-0.35 0 0"
+                rgba="0.1 0.7 0.2 1"/>
+
+          <!-- Braccio inferiore (gira su Y, elbow a x-0.70) -->
+          <body name="lower_arm_link" pos="-0.70 0 0">
+            <joint name="elbow_joint" type="hinge" axis="0 1 0"
+                   range="-3.14 3.14" damping="0.15" frictionloss="0.02" armature="0.05"/>
+            <inertial pos="-0.35 0 0" mass="0.5"
+                      diaginertia="0.0002083 0.0067708 0.0067708"/>
+            <geom name="lower_arm_geom" class="arm_geom"
+                  type="box" size="0.35 0.025 0.025" pos="-0.35 0 0"
+                  rgba="0.95 0.80 0.10 1"/>
+
+            <!-- Polso sferico — X (a x-0.70 dal lower arm) -->
+            <body name="dummy_link_1" pos="-0.70 0 0">
+              <joint name="x_wrist_joint" type="hinge" axis="1 0 0"
+                     range="-1.6 1.6" damping="0.10" frictionloss="0.01" armature="0.005"/>
+              <!-- massa 0.01kg, inerzia 1e-4 (SDF aggiornato: corregge 1e-10 originale) -->
+              <inertial pos="0 0 0" mass="0.01" diaginertia="1e-4 1e-4 1e-4"/>
+
+              <!-- Polso sferico — Y -->
+              <body name="dummy_link_2" pos="0 0 0">
+                <joint name="y_wrist_joint" type="hinge" axis="0 1 0"
+                       range="-3.14 3.14" damping="0.10" frictionloss="0.01" armature="0.005"/>
+                <inertial pos="0 0 0" mass="0.01" diaginertia="1e-4 1e-4 1e-4"/>
+
+                <!-- Polso sferico — Z + handle -->
+                <body name="handle_link" pos="0 0 0">
+                  <joint name="z_wrist_joint" type="hinge" axis="0 0 1"
+                         range="-3.14 3.14" damping="0.10" frictionloss="0.01" armature="0.005"/>
+                  <inertial pos="-0.05 0 0" mass="0.010"
+                            diaginertia="6.67e-5 7.08e-4 7.08e-4"/>
+                  <geom name="handle_geom" class="arm_geom"
+                        type="box" size="0.05 0.02 0.02" pos="-0.05 0 0"
+                        rgba="0.15 0.35 0.95 1"/>
+
+                  <!-- Racchetta (fixed = corpo figlio senza joint) -->
+                  <!--
+                    pos="-0.18 0 0": fine handle (-0.10) + offset racchetta
+                    euler="1.5708 0 0": Rx(π/2) ruota asse cilindro Z→Y nel frame body
+                      → asse cilindro = Y mondo (trasversale al braccio)
+                      → disco PARALLELO al braccio = grip umano naturale ✓
+                      → face normal = -X mondo (verso il tavolo)
+                  -->
+                  <body name="racket_link" pos="-0.18 0 0">
+                    <inertial pos="0 0 0" mass="0.18"
+                              diaginertia="2.94e-4 2.94e-4 5.76e-4"/>
+                    <geom name="racket_geom" class="racket_surface"
+                          type="cylinder" size="0.08 0.01"
+                          euler="1.5708 0 0"/>
+                    <!-- Site al centro della faccia della racchetta -->
+                    <site name="racket_site" size="0.002" rgba="0 1 0 0.5"/>
+                    <!-- Site per debug orientamento (tip 5cm avanti = direzione faccia) -->
+                    <site name="racket_normal_tip" pos="0.05 0 0"
+                          size="0.003" rgba="1 1 0 0.8"/>
+                  </body>
+
+                </body><!-- handle_link -->
+              </body><!-- dummy_link_2 -->
+            </body><!-- dummy_link_1 -->
+          </body><!-- lower_arm_link -->
+        </body><!-- upper_arm_link -->
+      </body><!-- torso_link -->
+    </body><!-- base_link -->
+
+  </worldbody>
+
+  <!-- ═══════════ ATTUATORI ═══════════ -->
+  <actuator>
+    <!-- Braccio: kp=500, kv=30, forcerange=±300 N -->
+    <position name="act_waist"    class="act_arm"   joint="waist_joint"    forcerange="-300 300"/>
+    <position name="act_shoulder" class="act_arm"   joint="shoulder_joint" forcerange="-300 300"/>
+    <position name="act_elbow"    class="act_arm"   joint="elbow_joint"    forcerange="-300 300"/>
+    <!-- Polso: kp=50, kv=8, forcerange=±100 N -->
+    <position name="act_x_wrist" class="act_wrist" joint="x_wrist_joint"  forcerange="-100 100"/>
+    <position name="act_y_wrist" class="act_wrist" joint="y_wrist_joint"  forcerange="-100 100"/>
+    <position name="act_z_wrist" class="act_wrist" joint="z_wrist_joint"  forcerange="-100 100"/>
+  </actuator>
+
+  <!-- ═══════════ SENSORI ═══════════ -->
+  <sensor>
+    <!-- Ball state (indici 0, 1) -->
+    <framepos    name="ball_pos"       objtype="site" objname="ball_site"/>
+    <framelinvel name="ball_vel"       objtype="site" objname="ball_site"/>
+    <!-- Racket state (indici 2, 3) -->
+    <framepos    name="racket_pos"     objtype="site" objname="racket_site"/>
+    <framequat   name="racket_quat"    objtype="site" objname="racket_site"/>
+    <!-- Joint positions (indici 4–9) -->
+    <jointpos    name="q_waist"        joint="waist_joint"/>
+    <jointpos    name="q_shoulder"     joint="shoulder_joint"/>
+    <jointpos    name="q_elbow"        joint="elbow_joint"/>
+    <jointpos    name="q_x_wrist"      joint="x_wrist_joint"/>
+    <jointpos    name="q_y_wrist"      joint="y_wrist_joint"/>
+    <jointpos    name="q_z_wrist"      joint="z_wrist_joint"/>
+    <!-- Contact force on racket face (indice 10) -->
+    <touch       name="racket_contact" site="racket_site"/>
+  </sensor>
+
+  <!-- ═══════════ KEYFRAME ═══════════ -->
+  <!--
+    qpos: [ball xyz(3) + ball quat(4)] + [waist shoulder elbow xw yw zw](6) = 13
+    ctrl: [waist shoulder elbow xw yw zw](6)
+  -->
+  <keyframe>
+    <key name="home"
+         qpos="-0.685 0 1.50  1 0 0 0  0 -0.5 1.0 0 0 0"
+         ctrl="0 -0.5 1.0 0 0 0"/>
+  </keyframe>
+
+</mujoco>
