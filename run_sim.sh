@@ -131,12 +131,7 @@ echo "=========================================="
 echo "🤖 5. Avvio agente RL..."
 echo "=========================================="
 
-python3 src/pp_proj/pp_proj/rl_agent/main.py \
-    --mode eval \
-    --eval-model-path logs_mujoco/best_model \
-    --n-episodes 20 \
-    --control-dt 0.05 \
-    --max-episode-steps 200
+python3 src/pp_proj/pp_proj/rl_agent/main.py
 
 echo ""
 echo "✅ Agente RL terminato."

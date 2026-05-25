@@ -40,7 +40,7 @@ LOG_DIR.mkdir(exist_ok=True)
 
 # ── Hyperparameters ───────────────────────────────────────────────────────
 DDPG_KWARGS = dict(
-    learning_rate   = 3e-4,        # era 1e-3: più stabile per fine-tuning
+    learning_rate   = 1e-3,
     buffer_size     = 1_000_000,
     learning_starts = 10_000,
     batch_size      = 256,
@@ -56,12 +56,13 @@ DDPG_KWARGS = dict(
 )
 
 
-def make_env(seed: int = 0, render: bool = False) -> PingPongEnv:
+def make_env(seed: int = 0, render: bool = False, realtime_factor: float = 0.0) -> PingPongEnv:
     env = PingPongEnv(
         max_episode_steps = 500,
         control_freq_hz   = 50,
         render_mode       = "human" if render else None,
         seed              = seed,
+        realtime_factor   = realtime_factor,
     )
     return Monitor(env, str(LOG_DIR / f"monitor_{seed}"))
 
@@ -150,7 +151,7 @@ def evaluate(args: argparse.Namespace) -> None:
     model_path = args.model or str(LOG_DIR / "best_model")
     print(f"Evaluating: {model_path}")
 
-    env = make_env(seed=99, render=True)
+    env = make_env(seed=99, render=True, realtime_factor=args.realtime_factor)
     model = DDPG.load(model_path, env=env)
 
     n_episodes = args.eval_episodes
@@ -188,7 +189,9 @@ def main() -> None:
                         help="Evaluate a saved model (no training)")
     parser.add_argument("--model",         type=str,   default=None,
                         help="Path to saved model for --eval")
-    parser.add_argument("--eval-episodes", type=int,   default=20)
+    parser.add_argument("--eval-episodes",   type=int,   default=20)
+    parser.add_argument("--realtime-factor", type=float, default=1.0,
+                        help="Speed multiplier for --eval viewer (1.0=real time, 0.5=half speed, 0.0=unlimited)")
     args = parser.parse_args()
 
     if args.eval:
