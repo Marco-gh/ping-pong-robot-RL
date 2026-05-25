@@ -8,9 +8,13 @@ Observation (9-D):
                       (converted from sensor quaternion)
 
 Action (6-D, normalized in [-1, 1]):
-    Desired racket pose: [x, y, z, roll, pitch, yaw]
-    Mapped to joint targets via pseudo-inverse Jacobian (analytic IK layer).
-    The policy works in Cartesian space; the IK layer is transparent to it.
+    action_mode="cartesian" (default):
+        Desired racket pose: [x, y, z, roll, pitch, yaw]
+        Mapped to joint targets via analytic IK.
+    action_mode="joints":
+        Delta joint angles: [Δwaist, Δshoulder, Δelbow, Δx_wrist, Δy_wrist, Δz_wrist]
+        Mapped to [-JOINTS_DELTA_BOUND, +JOINTS_DELTA_BOUND] and added to current ctrl.
+        Result clipped to JOINT_LOW/HIGH.
 
 Reward (dense + sparse):
     r_approach  — negative distance ball↔racket, scaled; encourages reaching
@@ -91,6 +95,13 @@ _G = 9.81
 # IK home configuration [waist, shoulder, elbow, x_wrist, y_wrist, z_wrist]
 HOME_QPOS = np.array([0.0, -0.5, 1.0, 0.0, 0.0, 0.0], dtype=np.float32)
 
+# Joint limits [waist, shoulder, elbow, x_wrist, y_wrist, z_wrist]
+JOINT_LOW  = np.array([-3.14, -3.14, -3.14, -1.6, -1.6, -1.6], dtype=np.float32)
+JOINT_HIGH = np.array([ 3.14,  3.14,  3.14,  1.6,  1.6,  1.6], dtype=np.float32)
+
+# Max delta per control step in joints mode (rad). At 50 Hz → 10 rad/s max joint speed.
+JOINTS_DELTA_BOUND = 0.2
+
 # Reward weights
 W_APPROACH      = 0.3
 W_PROXIMITY     = 2.0   # esponenziale: picco quando racchetta tocca la palla
@@ -141,6 +152,7 @@ class PingPongEnv(gym.Env):
         render_mode: Optional[str] = None,
         seed: Optional[int] = None,
         realtime_factor: float = 0.0,  # 1.0 = real time, 0.5 = half speed, 0.0 = unlimited
+        action_mode: str = "cartesian",  # "cartesian" or "joints"
     ):
         super().__init__()
 
@@ -174,6 +186,10 @@ class PingPongEnv(gym.Env):
         self._realtime_factor    = realtime_factor
         self._step_count = 0
 
+        if action_mode not in ("cartesian", "joints"):
+            raise ValueError(f"action_mode must be 'cartesian' or 'joints', got {action_mode!r}")
+        self._action_mode = action_mode
+
         # ── Spaces ──────────────────────────────────────────────────────────
         self.action_space = spaces.Box(
             low=-1.0, high=1.0, shape=(6,), dtype=np.float32
@@ -183,10 +199,14 @@ class PingPongEnv(gym.Env):
         )
 
         # ── Action scaling bounds ─────────────────────────────────────────
-        self._act_low  = np.array([*RACKET_X[:1],  *RACKET_Y[:1],  *RACKET_Z[:1],
-                                   RACKET_ROLL[0], RACKET_PITCH[0], RACKET_YAW[0]], dtype=np.float32)
-        self._act_high = np.array([RACKET_X[1],  RACKET_Y[1],  RACKET_Z[1],
-                                   RACKET_ROLL[1], RACKET_PITCH[1], RACKET_YAW[1]], dtype=np.float32)
+        if action_mode == "cartesian":
+            self._act_low  = np.array([*RACKET_X[:1],  *RACKET_Y[:1],  *RACKET_Z[:1],
+                                       RACKET_ROLL[0], RACKET_PITCH[0], RACKET_YAW[0]], dtype=np.float32)
+            self._act_high = np.array([RACKET_X[1],  RACKET_Y[1],  RACKET_Z[1],
+                                       RACKET_ROLL[1], RACKET_PITCH[1], RACKET_YAW[1]], dtype=np.float32)
+        else:
+            self._act_low  = np.full(6, -JOINTS_DELTA_BOUND, dtype=np.float32)
+            self._act_high = np.full(6,  JOINTS_DELTA_BOUND, dtype=np.float32)
 
         # ── Episode state ────────────────────────────────────────────────
         self._had_contact            = False
@@ -258,8 +278,11 @@ class PingPongEnv(gym.Env):
         return self._get_obs(), {}
 
     def step(self, action: np.ndarray):
-        cart_target   = self._denormalize_action(action)
-        joint_targets = self._cartesian_to_joints(cart_target)
+        denorm = self._denormalize_action(action)
+        if self._action_mode == "cartesian":
+            joint_targets = self._cartesian_to_joints(denorm)
+        else:
+            joint_targets = np.clip(self.data.ctrl + denorm, JOINT_LOW, JOINT_HIGH)
         self.data.ctrl[:] = joint_targets
 
         # ── Simulate one control period, accumulate contacts ─────────────

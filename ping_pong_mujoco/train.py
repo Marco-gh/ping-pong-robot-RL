@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 
 # Allow imports from project root
@@ -36,6 +37,7 @@ from ping_pong_env import PingPongEnv
 LOG_DIR   = PROJECT_ROOT / "logs_mujoco"
 MODEL_DIR = PROJECT_ROOT / "models_mujoco"
 LOG_DIR.mkdir(exist_ok=True)
+MODEL_DIR.mkdir(exist_ok=True)
 
 
 # ── Hyperparameters ───────────────────────────────────────────────────────
@@ -56,27 +58,44 @@ DDPG_KWARGS = dict(
 )
 
 
-def make_env(seed: int = 0, render: bool = False, realtime_factor: float = 0.0) -> PingPongEnv:
+def make_env(seed: int = 0, render: bool = False, realtime_factor: float = 0.0,
+             log_dir: Path = LOG_DIR, action_mode: str = "cartesian") -> PingPongEnv:
     env = PingPongEnv(
         max_episode_steps = 500,
         control_freq_hz   = 50,
         render_mode       = "human" if render else None,
         seed              = seed,
         realtime_factor   = realtime_factor,
+        action_mode       = action_mode,
     )
-    return Monitor(env, str(LOG_DIR / f"monitor_{seed}"))
+    return Monitor(env, str(log_dir / f"monitor_{seed}"))
+
+
+def _latest_run_dir(base: Path) -> Path | None:
+    """Return the most recent timestamped subdirectory, or None."""
+    runs = sorted(base.glob("run_*"))
+    return runs[-1] if runs else None
 
 
 def train(args: argparse.Namespace) -> None:
+    run_id      = datetime.now().strftime(f"run_%Y%m%d_%H%M%S_{args.action_mode}")
+    run_log_dir   = LOG_DIR   / run_id
+    run_model_dir = MODEL_DIR / run_id
+    run_log_dir.mkdir(parents=True, exist_ok=True)
+    run_model_dir.mkdir(parents=True, exist_ok=True)
+
     print("=" * 60)
     print("  Ping Pong Robot — DDPG Training")
-    print(f"  Timesteps : {args.timesteps:,}")
-    print(f"  Log dir   : {LOG_DIR}")
+    print(f"  Run ID      : {run_id}")
+    print(f"  Action mode : {args.action_mode}")
+    print(f"  Timesteps   : {args.timesteps:,}")
+    print(f"  Model dir   : {run_model_dir}")
+    print(f"  Log dir     : {run_log_dir}")
     print("=" * 60)
 
     # ── Environments ──────────────────────────────────────────────────────
-    train_env = DummyVecEnv([lambda: make_env(seed=0)])
-    eval_env  = DummyVecEnv([lambda: make_env(seed=42)])
+    train_env = DummyVecEnv([lambda: make_env(seed=0,  log_dir=run_log_dir, action_mode=args.action_mode)])
+    eval_env  = DummyVecEnv([lambda: make_env(seed=42, log_dir=run_log_dir, action_mode=args.action_mode)])
 
     # Optional: normalize observations and rewards for faster convergence
     if args.normalize:
@@ -92,16 +111,16 @@ def train(args: argparse.Namespace) -> None:
     )
 
     # ── Model ──────────────────────────────────────────────────────────
-    if args.resume and (LOG_DIR / "best_model.zip").exists():
-        print(f"Resuming from {LOG_DIR / 'best_model.zip'}")
+    resume_dir = _latest_run_dir(MODEL_DIR)
+    if args.resume and resume_dir and (resume_dir / "best_model.zip").exists():
+        print(f"Resuming from {resume_dir / 'best_model.zip'}")
         model = DDPG.load(
-            LOG_DIR / "best_model",
+            resume_dir / "best_model",
             env          = train_env,
             action_noise = action_noise,
             learning_rate = DDPG_KWARGS["learning_rate"],
         )
-        # Carica il replay buffer dall'ultimo checkpoint disponibile
-        rb_files = sorted((LOG_DIR / "checkpoints").glob("*_replay_buffer.pkl"))
+        rb_files = sorted((resume_dir / "checkpoints").glob("*_replay_buffer.pkl"))
         if rb_files:
             latest_rb = rb_files[-1]
             model.load_replay_buffer(str(latest_rb))
@@ -117,15 +136,15 @@ def train(args: argparse.Namespace) -> None:
     # ── Callbacks ─────────────────────────────────────────────────────
     checkpoint_cb = CheckpointCallback(
         save_freq      = 50_000,
-        save_path      = str(LOG_DIR / "checkpoints"),
+        save_path      = str(run_model_dir / "checkpoints"),
         name_prefix    = "ddpg_ping_pong",
         save_replay_buffer = True,
     )
 
     eval_cb = EvalCallback(
         eval_env          = eval_env,
-        best_model_save_path = str(LOG_DIR),
-        log_path          = str(LOG_DIR / "eval"),
+        best_model_save_path = str(run_model_dir),
+        log_path          = str(run_log_dir / "eval"),
         eval_freq         = 20_000,
         n_eval_episodes   = 10,
         deterministic     = True,
@@ -142,16 +161,22 @@ def train(args: argparse.Namespace) -> None:
         reset_num_timesteps = not args.resume,
     )
 
-    model.save(str(LOG_DIR / "final_model"))
-    print(f"\nTraining complete. Model saved to {LOG_DIR / 'final_model'}")
+    model.save(str(run_model_dir / "final_model"))
+    print(f"\nTraining complete. Model saved to {run_model_dir / 'final_model'}")
 
 
 def evaluate(args: argparse.Namespace) -> None:
     """Run a visual evaluation of a saved model."""
-    model_path = args.model or str(LOG_DIR / "best_model")
+    if args.model:
+        model_path = args.model
+    else:
+        latest = _latest_run_dir(MODEL_DIR)
+        if latest is None:
+            raise FileNotFoundError(f"Nessuna run trovata in {MODEL_DIR}. Usa --model per specificare il percorso.")
+        model_path = str(latest / "best_model")
     print(f"Evaluating: {model_path}")
 
-    env = make_env(seed=99, render=True, realtime_factor=args.realtime_factor)
+    env = make_env(seed=99, render=True, realtime_factor=args.realtime_factor, action_mode=args.action_mode)
     model = DDPG.load(model_path, env=env)
 
     n_episodes = args.eval_episodes
@@ -192,6 +217,9 @@ def main() -> None:
     parser.add_argument("--eval-episodes",   type=int,   default=20)
     parser.add_argument("--realtime-factor", type=float, default=1.0,
                         help="Speed multiplier for --eval viewer (1.0=real time, 0.5=half speed, 0.0=unlimited)")
+    parser.add_argument("--action-mode",    type=str,   default="cartesian",
+                        choices=["cartesian", "joints"],
+                        help="Action space: 'cartesian' (racket pose + IK) or 'joints' (direct joint angles)")
     args = parser.parse_args()
 
     if args.eval:
