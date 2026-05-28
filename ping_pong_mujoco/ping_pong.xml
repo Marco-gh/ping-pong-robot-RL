@@ -65,6 +65,8 @@
     8  q_y_wrist      (1)
     9  q_z_wrist      (1)
     10 racket_contact (1)  forza di contatto palla-racchetta [N]
+    11 racket_vel     (3)  velocità lineare racchetta, frame mondo
+    12 racket_angvel  (3)  velocità angolare racchetta, frame mondo
 -->
 
 <mujoco model="ping_pong">
@@ -74,17 +76,22 @@
 
   <!-- ═══════════ OPTIONS ═══════════ -->
   <!--
-    timestep=0.002s (da SDF: max_step_size=0.002).
-    In Gazebo real_time_factor=0 significa as-fast-as-possible.
-    In MuJoCo questo è il comportamento default (non limitato).
+    timestep=0.001s (1 ms): dimezzato da 0.002s per prevenire tunneling palla-racchetta.
+    Con sim_freq_hz=1000 e control_freq_hz=50: sim_steps_per_ctrl = 1000/50 = 20.
+    Ogni control step = 20 × 0.001 s = 0.020 s → controllo a 50 Hz ✓.
+    Anti-tunneling: a 15 m/s la palla percorre 1.5 cm/step vs zona rilevamento 3 cm → sicuro fino a 30 m/s.
+    In Gazebo real_time_factor=0 = as-fast-as-possible; MuJoCo uguale (default).
   -->
   <option
     gravity="0 0 -9.81"
-    timestep="0.002"
+    timestep="0.001"
     iterations="50"
     solver="Newton"
-    cone="pyramidal"
+    cone="elliptic"
     impratio="10"/>
+    <!-- cone="elliptic": cono di attrito circolare (fisicamente corretto).
+         Prima era "pyramidal" (4 direzioni fisse) che causava derive laterali
+         spurie fino a 3.5 m/s su colpi nel piano XZ. -->
 
   <!-- ═══════════ DEFAULTS ═══════════ -->
   <default>
@@ -273,8 +280,12 @@
                     <inertial pos="0 0 0" mass="0.18"
                               diaginertia="2.94e-4 2.94e-4 5.76e-4"/>
                     <geom name="racket_geom" class="racket_surface"
-                          type="cylinder" size="0.08 0.01"
+                          type="cylinder" size="0.08 0.03"
                           euler="1.5708 0 0"/>
+                    <!-- size: raggio=0.08m, half_height=0.03m (spessore totale 6cm).
+                         Era 0.01m (2cm): con ball_radius=2cm il detection zone era solo 3cm,
+                         causando tunneling a >15 m/s e contatti sul bordo curvo invece
+                         che sulla faccia piatta. Con 3cm: zone=5cm, limite 30 m/s. -->
                     <!-- Site al centro della faccia della racchetta -->
                     <site name="racket_site" size="0.002" rgba="0 1 0 0.5"/>
                     <!-- Site per debug orientamento (tip 5cm avanti = direzione faccia) -->
@@ -321,6 +332,10 @@
     <jointpos    name="q_z_wrist"      joint="z_wrist_joint"/>
     <!-- Contact force on racket face (indice 10) -->
     <touch       name="racket_contact" site="racket_site"/>
+    <!-- Racket linear velocity (indice 11) -->
+    <framelinvel name="racket_vel"     objtype="site" objname="racket_site"/>
+    <!-- Racket angular velocity (indice 12) -->
+    <frameangvel name="racket_angvel"  objtype="site" objname="racket_site"/>
   </sensor>
 
   <!-- ═══════════ KEYFRAME ═══════════ -->

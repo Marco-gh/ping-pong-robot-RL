@@ -2,33 +2,43 @@
 train.py — DDPG training entry point for PingPongEnv.
 
 Usage:
-    python training/train.py                          # default run
-    python training/train.py --timesteps 2_000_000   # longer run
-    python training/train.py --eval --model logs/best_model  # evaluate
+    python training/train.py --preset joints_fast
+    python training/train.py --preset joints_fast --model models_mujoco/joints2
+    python training/train.py --preset visual_eval
 """
 
 from __future__ import annotations
 
 import argparse
-import os
+import atexit
+import json
 import sys
+from collections import deque
+from stable_baselines3.common.logger import configure as sb3_configure
 from datetime import datetime
 from pathlib import Path
+from typing import Callable, Any
+
+from tqdm import tqdm
+
+from fps_callback import RollingFPSCallback
 
 # Allow imports from project root
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import numpy as np
+import torch
 from stable_baselines3 import DDPG
 from stable_baselines3.common.callbacks import (
+    BaseCallback,
     CheckpointCallback,
     EvalCallback,
     CallbackList,
 )
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.noise import NormalActionNoise
-from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 from ping_pong_env import PingPongEnv
 
@@ -41,6 +51,7 @@ MODEL_DIR.mkdir(exist_ok=True)
 
 
 # ── Hyperparameters ───────────────────────────────────────────────────────
+# tensorboard_log is NOT set here — it's assigned per-run in train()
 DDPG_KWARGS = dict(
     learning_rate   = 1e-3,
     buffer_size     = 1_000_000,
@@ -54,129 +65,619 @@ DDPG_KWARGS = dict(
         net_arch = [400, 300],
     ),
     verbose = 1,
-    tensorboard_log = str(LOG_DIR / "tensorboard"),
 )
 
 
+PRESET_CONFIGS: dict[str, dict[str, object]] = {
+    "cartesian_fast": {
+        "timesteps": 20_000_000,
+        "device": "cuda",
+        "n_envs": 16,            # post-fix torch (run_train.py): worker commit ~200 MB; 36 proc totali ok
+        "n_eval_envs": 2,        # 4 eval env
+        "vec_env": "subproc",
+        "batch_size": 512,       # RTX 3060 Ti 8 GB: 256 era troppo piccolo (GPU al 20%)
+        "learning_starts": 10_000,
+        "learning_rate": 1e-4,
+        "end_learning_rate": 1e-4,
+        "lr_schedule": False,
+        "train_freq": 1,
+        "train_unit": "step",
+        "gradient_steps": -1,    # -1 = n_envs aggiornamenti per collect step (UTD ratio 1:1)
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 50_000,
+        "eval_episodes": 100,
+        "realtime_factor": 0.0,
+        "action_mode": "cartesian",
+        "model": None,
+        "resume": True,
+    },
+    "joints_fast": {
+        "timesteps": 32_000_000,
+        "device": "cuda",
+        "n_envs": 12,            # i7-12700F: 12 bilancia CPU/RAM (come cartesian_fast)
+        "n_eval_envs": 2,        # 2 eval env paralleli: eval 2× più veloce (+~400 MB RAM)
+        "vec_env": "subproc",
+        "batch_size": 512,       # RTX 3060 Ti 8 GB: batch più grande per GPU util
+        "learning_starts": 10_000,
+        "learning_rate": 1e-4,
+        "end_learning_rate": 1e-4,
+        "lr_schedule": False,
+        "train_freq": 1,
+        "train_unit": "step",
+        "gradient_steps": -1,    # -1 = n_envs aggiornamenti per collect step (UTD ratio 1:1)
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 50_000,
+        "eval_episodes": 100,
+        "realtime_factor": 0.0,
+        "action_mode": "joints",
+        "model": None,
+        "resume": False,
+    },
+    "single_episode_cartesian": {
+        "timesteps": 2_000_000,
+        "device": "cuda",
+        "n_envs": 1,
+        "vec_env": "dummy",
+        "batch_size": 256,
+        "learning_starts": 10_000,
+        "train_freq": 1,
+        "train_unit": "episode",
+        "gradient_steps": -1,
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 20_000,
+        "realtime_factor": 0.0,
+        "action_mode": "cartesian",
+    },
+    "single_episode_joints": {
+        "timesteps": 2_000_000,
+        "device": "cuda",
+        "n_envs": 1,
+        "vec_env": "dummy",
+        "batch_size": 256,
+        "learning_starts": 10_000,
+        "train_freq": 1,
+        "train_unit": "episode",
+        "gradient_steps": -1,
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 20_000,
+        "realtime_factor": 0.0,
+        "action_mode": "joints",
+    },
+    "visual_eval": {
+        "eval": True,
+        "realtime_factor": 1.0,
+        "eval_episodes": 20,
+        "model": None,
+        "action_mode": "cartesian",
+        "model": "models_mujoco\cartesian6\latest_model.zip",
+    },
+    "debug": {
+        "timesteps": 10_000,
+        "device": "cuda",
+        "n_envs": 2,
+        "vec_env": "subproc",
+        "batch_size": 256,
+        "learning_starts": 500,
+        "train_freq": 1,
+        "train_unit": "step",
+        "gradient_steps": 1,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 10_000,
+        "eval_freq": 5_000,
+        "realtime_factor": 0.25,
+        "action_mode": "cartesian",
+    },
+}
+
+
+# ── Callbacks personalizzati ───────────────────────────────────────────────
+
+class EvalCallbackWithBuffer(EvalCallback):
+    """
+    EvalCallback esteso: salva best_replay_buffer.pkl ogni volta che
+    best_model.zip viene aggiornato, in modo che i due file rimangano
+    sempre sincronizzati.
+    """
+
+    def _on_step(self) -> bool:
+        prev_best = self.best_mean_reward
+        result = super()._on_step()
+        # Se best_mean_reward è migliorato, EvalCallback ha appena scritto best_model.zip
+        if self.best_mean_reward > prev_best and self.best_model_save_path is not None:
+            buf_path = str(Path(self.best_model_save_path) / "best_replay_buffer")
+            self.model.save_replay_buffer(buf_path)
+            # Persiste il punteggio best in modo che alla ripresa non venga subito sovrascritto
+            score_path = Path(self.best_model_save_path) / "best_eval_score.json"
+            score_path.write_text(json.dumps({"best_mean_reward": float(self.best_mean_reward)}))
+            if self.verbose >= 1:
+                print(f"  → Replay buffer best salvato: {buf_path}.pkl")
+        return result
+
+
+# ── Progress bar ───────────────────────────────────────────────────────────
+
+class TqdmProgressCallback(BaseCallback):
+    """
+    Barra di avanzamento tqdm per il training DDPG.
+
+    Mostra timestep correnti / totali del preset, FPS istantaneo e
+    mean episode reward. Funziona sia con fresh start che con resume:
+    SB3 imposta model._total_timesteps = target globale (preset) e
+    model.num_timesteps = offset al checkpoint, quindi la barra parte
+    da dove si era fermata e arriva al target del preset.
+
+    Gestisce anche Ctrl+C: atexit chiude la barra anche se _on_training_end
+    non viene chiamato (SB3 non lo chiama in caso di eccezione non catturata).
+    """
+
+    def __init__(self, verbose: int = 0):
+        super().__init__(verbose)
+        self._pbar: tqdm | None = None
+        self._prev_ts: int = 0
+
+    # ── Lifecycle ────────────────────────────────────────────────────────────
+
+    def _on_training_start(self) -> None:
+        # _total_timesteps = checkpoint_ts + args.timesteps  (impostato da SB3 in _setup_learn)
+        # La barra mostra sempre 0 → args.timesteps indipendentemente dal resume,
+        # così si vede quanti step sono stati fatti IN QUESTA SESSIONE di training.
+        self._initial_ts  = self.model.num_timesteps     # offset (0 fresh, checkpoint se resume)
+        session_total     = self.model._total_timesteps - self._initial_ts  # = args.timesteps
+
+        self._pbar = tqdm(
+            total         = session_total,
+            initial       = 0,              # sempre parte da 0 per la sessione corrente
+            desc          = "Training",
+            unit          = " step",
+            unit_scale    = True,
+            unit_divisor  = 1_000,
+            dynamic_ncols = True,
+            colour        = "cyan",
+            smoothing     = 0.05,   # EMA leggero: stima del tempo rimanente meno nervosa
+        )
+        self._prev_ts = self._initial_ts
+        atexit.register(self._cleanup)   # chiude la barra anche su Ctrl+C
+
+    def _on_step(self) -> bool:
+        current = self.model.num_timesteps
+        delta   = current - self._prev_ts
+        if delta <= 0:
+            return True
+
+        self._prev_ts = current
+
+        postfix: dict[str, str] = {}
+        if self.model.ep_info_buffer:
+            ep_rew = float(np.mean([ep["r"] for ep in self.model.ep_info_buffer]))
+            postfix["rew"] = f"{ep_rew:.0f}"
+
+        self._pbar.set_postfix(postfix, refresh=False)
+        self._pbar.update(delta)
+        return True
+
+    def _on_training_end(self) -> None:
+        self._cleanup()
+
+    # ── Helpers ──────────────────────────────────────────────────────────────
+
+    def _cleanup(self) -> None:
+        if self._pbar is not None:
+            self._pbar.refresh()
+            self._pbar.close()
+            self._pbar = None
+
+
+# ── Run naming ─────────────────────────────────────────────────────────────
+
+def _run_prefix(action_mode: str) -> str:
+    return "joints" if action_mode == "joints" else "cartesian"
+
+
+def _next_run_name(base: Path, action_mode: str) -> str:
+    """Return the next available name: joints1, joints2, cartesian1, ..."""
+    prefix = _run_prefix(action_mode)
+    nums = []
+    if base.exists():
+        for d in base.iterdir():
+            if d.is_dir() and d.name.startswith(prefix):
+                suffix = d.name[len(prefix):]
+                if suffix.isdigit():
+                    nums.append(int(suffix))
+    return f"{prefix}{max(nums, default=0) + 1}"
+
+
+def _latest_run_dir(base: Path, action_mode: str) -> Path | None:
+    """Return the most recently modified run dir for the given action mode."""
+    prefix = _run_prefix(action_mode)
+    dirs = [
+        d for d in base.iterdir()
+        if d.is_dir() and d.name.startswith(prefix) and d.name[len(prefix):].isdigit()
+    ] if base.exists() else []
+    return max(dirs, key=lambda d: d.stat().st_mtime) if dirs else None
+
+
+def _append_params(run_dir: Path, args: argparse.Namespace, resumed: bool) -> None:
+    """Append a training session entry to params.json inside the run dir."""
+    params_path = run_dir / "params.json"
+    sessions: list = []
+    if params_path.exists():
+        try:
+            with open(params_path) as f:
+                sessions = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            sessions = []
+    entry = vars(args).copy()
+    entry["training_start"] = datetime.now().isoformat()
+    entry["resumed"] = resumed
+    sessions.append(entry)
+    with open(params_path, "w") as f:
+        json.dump(sessions, f, indent=2, default=str)
+
+
+# ── Preset / CLI helpers ───────────────────────────────────────────────────
+
+def apply_preset_overrides(
+    args: argparse.Namespace,
+    provided_flags: set[str],
+) -> None:
+    """Apply selected preset and keep explicit CLI flags as highest priority."""
+    if not args.preset:
+        return
+
+    preset_values = PRESET_CONFIGS[args.preset]
+    for key, value in preset_values.items():
+        flag_name = f"--{key.replace('_', '-')}"
+        if flag_name not in provided_flags:
+            setattr(args, key, value)
+
+    if args.n_envs > 1 and args.train_unit == "episode":
+        raise ValueError("train_unit='episode' richiede n_envs=1. Usa train_unit='step' con n_envs>1.")
+
+
 def make_env(seed: int = 0, render: bool = False, realtime_factor: float = 0.0,
-             log_dir: Path = LOG_DIR, action_mode: str = "cartesian") -> PingPongEnv:
+             log_dir: Path = MODEL_DIR, action_mode: str = "cartesian",
+             max_episode_steps: int = 500,
+             control_freq_hz: int = 50,
+             sim_freq_hz: int = 1000) -> PingPongEnv:
     env = PingPongEnv(
-        max_episode_steps = 500,
-        control_freq_hz   = 50,
+        max_episode_steps = max_episode_steps,
+        control_freq_hz   = control_freq_hz,
+        sim_freq_hz       = sim_freq_hz,
         render_mode       = "human" if render else None,
         seed              = seed,
         realtime_factor   = realtime_factor,
         action_mode       = action_mode,
     )
+    log_dir.mkdir(parents=True, exist_ok=True)
     return Monitor(env, str(log_dir / f"monitor_{seed}"))
 
 
-def _latest_run_dir(base: Path) -> Path | None:
-    """Return the most recent timestamped subdirectory, or None."""
-    runs = sorted(base.glob("run_*"))
-    return runs[-1] if runs else None
+def make_env_fn(
+    rank: int,
+    run_dir: Path,
+    args: argparse.Namespace,
+    *,
+    render: bool = False,
+) -> Callable[[], PingPongEnv]:
+    def _factory() -> PingPongEnv:
+        return make_env(
+            seed=rank,
+            render=render,
+            realtime_factor=args.realtime_factor,
+            log_dir=run_dir / "monitors",
+            action_mode=args.action_mode,
+            max_episode_steps=args.max_episode_steps,
+            control_freq_hz=args.control_freq_hz,
+            sim_freq_hz=args.sim_freq_hz,
+        )
+    return _factory
 
+
+def custom_lr_schedule(start_lr: float, end_lr: float, end_fraction: float = 0.5) -> Callable[[float], float]:
+    """
+    Decadimento lineare da start_lr a end_lr nella prima metà dell'addestramento,
+    poi rimane costante su end_lr per impedire il congelamento della rete off-policy.
+    """
+    def func(progress_remaining: float) -> float:
+        progress_made = 1.0 - progress_remaining
+        if progress_made >= end_fraction:
+            return end_lr
+        else:
+            ratio = progress_made / end_fraction
+            return start_lr - ratio * (start_lr - end_lr)
+    return func
+
+
+# ── Training ───────────────────────────────────────────────────────────────
 
 def train(args: argparse.Namespace) -> None:
-    run_id      = datetime.now().strftime(f"run_%Y%m%d_%H%M%S_{args.action_mode}")
-    run_log_dir   = LOG_DIR   / run_id
-    run_model_dir = MODEL_DIR / run_id
-    run_log_dir.mkdir(parents=True, exist_ok=True)
-    run_model_dir.mkdir(parents=True, exist_ok=True)
+    # ── PyTorch performance settings ──────────────────────────────────────
+    # cuDNN autotuner: sceglie il kernel più veloce per ogni layer size (one-time cost).
+    torch.backends.cudnn.benchmark = True
+    # Limita i thread interni di PyTorch: con SubprocVecEnv i MuJoCo workers
+    # girano su CPU separati; PyTorch al default userebbe tutti i logical core
+    # togliendo cicli ai worker. 4 thread sono abbondanti per MlpPolicy.
+    torch.set_num_threads(4)
+
+    # ── Determine run directory ────────────────────────────────────────────
+    resume_dir = None
+    vec_normalize_path = None
+
+    if args.resume:
+        if args.model:
+            resume_dir = Path(args.model).resolve()
+            if resume_dir.is_file():
+                resume_dir = resume_dir.parent
+            if resume_dir.name == "checkpoints":
+                resume_dir = resume_dir.parent
+        else:
+            resume_dir = _latest_run_dir(MODEL_DIR, args.action_mode)
+
+        if resume_dir:
+            vec_normalize_path = resume_dir / "vecnormalize.pkl"
+
+    if args.resume and resume_dir:
+        run_name = resume_dir.name
+        run_dir  = resume_dir
+    else:
+        run_name = _next_run_name(MODEL_DIR, args.action_mode)
+        run_dir  = MODEL_DIR / run_name
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    _append_params(run_dir, args, resumed=bool(args.resume and resume_dir))
 
     print("=" * 60)
     print("  Ping Pong Robot — DDPG Training")
-    print(f"  Run ID      : {run_id}")
+    print(f"  Run name    : {run_name}")
     print(f"  Action mode : {args.action_mode}")
+    print(f"  Device      : {args.device}")
+    print(f"  Vec env     : {args.vec_env} ({args.n_envs} train envs, {args.n_eval_envs} eval envs)")
     print(f"  Timesteps   : {args.timesteps:,}")
-    print(f"  Model dir   : {run_model_dir}")
-    print(f"  Log dir     : {run_log_dir}")
+    if args.resume:
+        if resume_dir:
+            print(f"  Resumed from: {resume_dir}")
+        else:
+            print("  Resumed from: not found, starting fresh.")
+    print(f"  Run dir     : {run_dir}")
+    print(f"  CUDA avail  : {torch.cuda.is_available()}")
+    if torch.cuda.is_available():
+        print(f"  CUDA device : {torch.cuda.get_device_name(torch.cuda.current_device())}")
     print("=" * 60)
 
     # ── Environments ──────────────────────────────────────────────────────
-    train_env = DummyVecEnv([lambda: make_env(seed=0,  log_dir=run_log_dir, action_mode=args.action_mode)])
-    eval_env  = DummyVecEnv([lambda: make_env(seed=42, log_dir=run_log_dir, action_mode=args.action_mode)])
+    train_env_fns = [make_env_fn(i, run_dir, args) for i in range(args.n_envs)]
+    VecEnvCls = SubprocVecEnv if args.vec_env == "subproc" else DummyVecEnv
+    train_env = VecEnvCls(train_env_fns) if args.n_envs > 1 else DummyVecEnv(train_env_fns)
 
-    # Optional: normalize observations and rewards for faster convergence
+    # Eval env: seed fisso (42, 43, …) per riproducibilità tra evaluation.
+    # Con n_eval_envs > 1 gli episodi girano in parallelo → eval più veloce.
+    # render solo sul primo env per non aprire finestre multiple.
+    eval_env_fns = [
+        make_env_fn(42 + i, run_dir, args, render=(args.render_eval and i == 0))
+        for i in range(args.n_eval_envs)
+    ]
+    eval_env = VecEnvCls(eval_env_fns) if args.n_eval_envs > 1 else DummyVecEnv(eval_env_fns)
+
     if args.normalize:
-        train_env = VecNormalize(train_env, norm_obs=True, norm_reward=True, clip_obs=10.0)
-        eval_env  = VecNormalize(eval_env,  norm_obs=True, norm_reward=False,
-                                 training=False, clip_obs=10.0)
+        if args.resume and vec_normalize_path and vec_normalize_path.exists():
+            train_env = VecNormalize.load(str(vec_normalize_path), train_env)
+            train_env.training = True
+            train_env.norm_reward = True
+            eval_env  = VecNormalize.load(str(vec_normalize_path), eval_env)
+            eval_env.training = False
+            eval_env.norm_reward = False
+            print(f"Loaded VecNormalize statistics from {vec_normalize_path}")
+        else:
+            train_env = VecNormalize(train_env, norm_obs=True, norm_reward=True, clip_obs=10.0)
+            eval_env  = VecNormalize(eval_env,  norm_obs=True, norm_reward=False,
+                                     training=False, clip_obs=10.0)
 
-    # ── Action noise (exploration) ─────────────────────────────────────
+    # ── Action noise ──────────────────────────────────────────────────────
     n_actions = train_env.action_space.shape[0]
     action_noise = NormalActionNoise(
         mean  = np.zeros(n_actions),
-        sigma = 0.1 * np.ones(n_actions),
+        sigma = 0.15 * np.ones(n_actions),
     )
 
-    # ── Model ──────────────────────────────────────────────────────────
-    resume_dir = _latest_run_dir(MODEL_DIR)
-    if args.resume and resume_dir and (resume_dir / "best_model.zip").exists():
-        print(f"Resuming from {resume_dir / 'best_model.zip'}")
-        model = DDPG.load(
-            resume_dir / "best_model",
-            env          = train_env,
-            action_noise = action_noise,
-            learning_rate = DDPG_KWARGS["learning_rate"],
-        )
-        rb_files = sorted((resume_dir / "checkpoints").glob("*_replay_buffer.pkl"))
-        if rb_files:
-            latest_rb = rb_files[-1]
-            model.load_replay_buffer(str(latest_rb))
-            print(f"Replay buffer caricato: {latest_rb.name} ({model.replay_buffer.size()} transizioni)")
-    else:
+    lr_value = custom_lr_schedule(args.learning_rate, args.end_learning_rate) if args.lr_schedule else args.learning_rate
+
+    ddpg_kwargs = dict(DDPG_KWARGS)
+    ddpg_kwargs.update(
+        batch_size      = args.batch_size,
+        buffer_size     = args.buffer_size,
+        learning_starts = args.learning_starts,
+        learning_rate   = lr_value,
+        train_freq      = (args.train_freq, args.train_unit),
+        gradient_steps  = args.gradient_steps,
+    )
+
+    # ── Model ─────────────────────────────────────────────────────────────
+    if args.resume and resume_dir:
+        if args.model and Path(args.model).is_file() and args.model.endswith(".zip"):
+            target_model = Path(args.model)
+        else:
+            target_model = (
+                resume_dir / "latest_model.zip"
+                if (resume_dir / "latest_model.zip").exists()
+                else resume_dir / "best_model.zip"
+            )
+
+        if target_model.exists():
+            print(f"Resuming from {target_model}")
+            model = DDPG.load(
+                str(target_model.with_suffix("")),
+                env          = train_env,
+                action_noise = action_noise,
+                learning_rate = lr_value,
+                device       = args.device,
+            )
+            # Cerca il buffer sincronizzato con il modello caricato,
+            # poi prova l'altro file fisso, infine fallback ai vecchi .pkl numerati.
+            _rb_candidates = []
+            if target_model.stem == "latest_model":
+                _rb_candidates = ["latest_replay_buffer.pkl", "best_replay_buffer.pkl"]
+            elif target_model.stem == "best_model":
+                _rb_candidates = ["best_replay_buffer.pkl", "latest_replay_buffer.pkl"]
+            else:
+                # checkpoint numerico: usa latest se disponibile
+                _rb_candidates = ["latest_replay_buffer.pkl", "best_replay_buffer.pkl"]
+
+            rb_path = next(
+                (resume_dir / name for name in _rb_candidates
+                 if (resume_dir / name).exists()),
+                None,
+            )
+            # Fallback legacy: checkpoints/*_replay_buffer.pkl
+            if rb_path is None:
+                _legacy = sorted((resume_dir / "checkpoints").glob("*_replay_buffer.pkl"))
+                if _legacy:
+                    rb_path = _legacy[-1]
+
+            if rb_path is not None:
+                model.load_replay_buffer(str(rb_path))
+                buf_n_envs = model.replay_buffer.n_envs
+                if buf_n_envs != args.n_envs:
+                    # Il buffer è stato salvato con un numero diverso di env paralleli:
+                    # non è possibile riusarlo. Si ricrea vuoto con i parametri correnti.
+                    print(f"⚠  n_envs mismatch: buffer salvato con n_envs={buf_n_envs}, "
+                          f"sessione corrente n_envs={args.n_envs}. Buffer scartato.")
+                    _opt_mem = getattr(model.replay_buffer, "optimize_memory_usage", False)
+                    model.replay_buffer = type(model.replay_buffer)(
+                        model.buffer_size,
+                        model.observation_space,
+                        model.action_space,
+                        device                = model.device,
+                        n_envs                = args.n_envs,
+                        optimize_memory_usage = _opt_mem,
+                    )
+                else:
+                    print(f"Replay buffer caricato: {rb_path.name} ({model.replay_buffer.size()} transizioni)")
+            else:
+                print("Nessun replay buffer trovato — si riparte con buffer vuoto.")
+        else:
+            args.resume = False
+            print(f"Nessun modello trovato in {target_model}. Inizio da zero.")
+
+    if not args.resume or not resume_dir:
         model = DDPG(
             policy       = "MlpPolicy",
             env          = train_env,
             action_noise = action_noise,
-            **DDPG_KWARGS,
+            device       = args.device,
+            **ddpg_kwargs,
         )
 
-    # ── Callbacks ─────────────────────────────────────────────────────
+    print(f"Model running on device: {model.device}")
+
+    # Fixed TensorBoard directory — all sessions append to the same folder so
+    # the timeseries is continuous across resumes.
+    tb_dir = run_dir / "tb"
+    tb_dir.mkdir(exist_ok=True)
+    model.set_logger(sb3_configure(str(tb_dir), ["stdout", "tensorboard"]))
+    model.tensorboard_log = None  # prevent _setup_learn from overriding with a new auto-incremented subdir
+    model.ep_info_buffer = deque(maxlen=1000)  # wider rolling window for ep_rew_mean (default is 100)
+
+    # ── Callbacks ─────────────────────────────────────────────────────────
+    ckpt_freq = max(1, args.checkpoint_freq // args.n_envs)
+    ev_freq   = max(1, args.eval_freq       // args.n_envs)
+
     checkpoint_cb = CheckpointCallback(
-        save_freq      = 50_000,
-        save_path      = str(run_model_dir / "checkpoints"),
-        name_prefix    = "ddpg_ping_pong",
-        save_replay_buffer = True,
+        save_freq          = ckpt_freq,
+        save_path          = str(run_dir / "checkpoints"),
+        name_prefix        = "ddpg_ping_pong",
+        save_replay_buffer = False,   # i .pkl per-checkpoint pesano ~220 MB l'uno
+        save_vecnormalize  = args.normalize,
     )
 
-    eval_cb = EvalCallback(
-        eval_env          = eval_env,
-        best_model_save_path = str(run_model_dir),
-        log_path          = str(run_log_dir / "eval"),
-        eval_freq         = 20_000,
-        n_eval_episodes   = 10,
-        deterministic     = True,
-        render            = False,
+    eval_cb = EvalCallbackWithBuffer(
+        eval_env             = eval_env,
+        best_model_save_path = str(run_dir),
+        log_path             = str(run_dir / "eval"),
+        eval_freq            = ev_freq,
+        n_eval_episodes      = args.eval_episodes,
+        deterministic        = True,
+        render               = args.render_eval,
+        verbose              = 1,
     )
+    # Alla ripresa, ripristina il best_mean_reward della sessione precedente
+    # così best_model.zip non viene sovrascritto finché non si supera davvero il best storico.
+    _score_path = run_dir / "best_eval_score.json"
+    if args.resume and _score_path.exists():
+        _prev_best = json.loads(_score_path.read_text()).get("best_mean_reward", float("-inf"))
+        eval_cb.best_mean_reward = _prev_best
+        print(f"Eval callback: best_mean_reward ripristinato a {_prev_best:.2f}")
 
-    callbacks = CallbackList([checkpoint_cb, eval_cb])
+    callbacks = CallbackList([checkpoint_cb, eval_cb, RollingFPSCallback(window_seconds=60.0), TqdmProgressCallback()])
 
-    # ── Training ──────────────────────────────────────────────────────
-    model.learn(
-        total_timesteps  = args.timesteps,
-        callback         = callbacks,
-        log_interval     = 10,
-        reset_num_timesteps = not args.resume,
-    )
+    # ── Training ──────────────────────────────────────────────────────────
+    try:
+        model.learn(
+            total_timesteps     = args.timesteps,
+            callback            = callbacks,
+            log_interval        = 100,
+            reset_num_timesteps = not args.resume,
+        )
+    except KeyboardInterrupt:
+        print("\n[!] Training interrotto dall'utente. Salvataggio di sicurezza in corso...")
+    finally:
+        if args.normalize:
+            train_env.save(str(run_dir / "vecnormalize.pkl"))
+            print(f"Salvato VecNormalize in {run_dir / 'vecnormalize.pkl'}")
 
-    model.save(str(run_model_dir / "final_model"))
-    print(f"\nTraining complete. Model saved to {run_model_dir / 'final_model'}")
+        model.save(str(run_dir / "latest_model"))
+        model.save_replay_buffer(str(run_dir / "latest_replay_buffer"))
+        print(f"Processo fermato. Ultimo modello salvato in {run_dir / 'latest_model'}")
+        print(f"Replay buffer latest salvato in {run_dir / 'latest_replay_buffer.pkl'}")
 
+
+# ── Evaluation ────────────────────────────────────────────────────────────
 
 def evaluate(args: argparse.Namespace) -> None:
     """Run a visual evaluation of a saved model."""
     if args.model:
         model_path = args.model
+        run_dir = Path(model_path)
+        if run_dir.is_file():
+            run_dir = run_dir.parent
+        if run_dir.name == "checkpoints":
+            run_dir = run_dir.parent
     else:
-        latest = _latest_run_dir(MODEL_DIR)
+        latest = _latest_run_dir(MODEL_DIR, args.action_mode)
         if latest is None:
             raise FileNotFoundError(f"Nessuna run trovata in {MODEL_DIR}. Usa --model per specificare il percorso.")
-        model_path = str(latest / "best_model")
+        run_dir = latest
+        model_path = str(run_dir / "best_model")
+
     print(f"Evaluating: {model_path}")
 
-    env = make_env(seed=99, render=True, realtime_factor=args.realtime_factor, action_mode=args.action_mode)
+    env_fns = [make_env_fn(None, run_dir=run_dir, args=args, render=True)]  # seed=None → OS entropy → episodi diversi ad ogni lancio
+    env = DummyVecEnv(env_fns)
+
+    vec_normalize_path = run_dir / "vecnormalize.pkl"
+    if vec_normalize_path.exists():
+        env = VecNormalize.load(str(vec_normalize_path), env)
+        env.training = False
+        env.norm_reward = False
+        print(f"Loaded VecNormalize statistics from {vec_normalize_path}")
+
     model = DDPG.load(model_path, env=env)
 
     n_episodes = args.eval_episodes
@@ -184,18 +685,22 @@ def evaluate(args: argparse.Namespace) -> None:
     ep_returns = []
 
     for ep in range(n_episodes):
-        obs, _ = env.reset()
+        obs = env.reset()
         done = False
         ep_return = 0.0
         while not done:
             action, _ = model.predict(obs, deterministic=True)
-            obs, reward, terminated, truncated, info = env.step(action)
-            ep_return += reward
-            done = terminated or truncated
-            if info.get("success"):
+            obs, reward, done_arr, info = env.step(action)
+            ep_return += reward[0]
+            done = done_arr[0]
+            if isinstance(info, list) and len(info) > 0 and info[0].get("success"):
+                successes += 1
+            elif isinstance(info, dict) and info.get("success"):
                 successes += 1
         ep_returns.append(ep_return)
-        print(f"  Episode {ep+1:3d}: return={ep_return:7.2f}  success={info.get('success', False)}")
+
+        info_dict = info[0] if isinstance(info, list) and len(info) > 0 else (info if isinstance(info, dict) else {})
+        print(f"  Episode {ep+1:3d}: return={ep_return:7.2f}  success={info_dict.get('success', False)}")
 
     env.close()
     print(f"\nSuccess rate: {successes}/{n_episodes} ({100*successes/n_episodes:.1f}%)")
@@ -203,24 +708,53 @@ def evaluate(args: argparse.Namespace) -> None:
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ping Pong Robot DDPG Training")
-    parser.add_argument("--timesteps",     type=int,   default=500_000)
-    parser.add_argument("--resume",        action="store_true",
-                        help="Resume from last checkpoint")
-    parser.add_argument("--normalize",     action="store_true",
-                        help="Use VecNormalize (obs + reward)")
-    parser.add_argument("--eval",          action="store_true",
-                        help="Evaluate a saved model (no training)")
-    parser.add_argument("--model",         type=str,   default=None,
-                        help="Path to saved model for --eval")
-    parser.add_argument("--eval-episodes",   type=int,   default=20)
-    parser.add_argument("--realtime-factor", type=float, default=1.0,
-                        help="Speed multiplier for --eval viewer (1.0=real time, 0.5=half speed, 0.0=unlimited)")
-    parser.add_argument("--action-mode",    type=str,   default="cartesian",
-                        choices=["cartesian", "joints"],
-                        help="Action space: 'cartesian' (racket pose + IK) or 'joints' (direct joint angles)")
+    parser.add_argument(
+        "--preset",
+        type=str,
+        default=None,
+        choices=sorted(PRESET_CONFIGS.keys()),
+        help="Load a training preset and allow manual override of any specific flag",
+    )
+    parser.add_argument("--timesteps",          type=int,   default=2_000_000)
+    parser.add_argument("--device",             type=str,   default="auto",
+                        help="PyTorch device (auto/cpu/cuda/cuda:0)")
+    parser.add_argument("--n-envs",             type=int,   default=4)
+    parser.add_argument("--n-eval-envs",        type=int,   default=1)
+    parser.add_argument("--vec-env",            type=str,   default="subproc", choices=["dummy", "subproc"])
+    parser.add_argument("--batch-size",         type=int,   default=256)
+    parser.add_argument("--buffer-size",        type=int,   default=1_000_000)
+    parser.add_argument("--learning-starts",    type=int,   default=10_000)
+    parser.add_argument("--learning-rate",      type=float, default=1e-3)
+    parser.add_argument("--end-learning-rate",  type=float, default=1e-4)
+    parser.add_argument("--lr-schedule",        action="store_true")
+    parser.add_argument("--train-freq",         type=int,   default=1)
+    parser.add_argument("--train-unit",         type=str,   default="step", choices=["step", "episode"])
+    parser.add_argument("--gradient-steps",     type=int,   default=-1)
+    parser.add_argument("--max-episode-steps",  type=int,   default=500)
+    parser.add_argument("--control-freq-hz",    type=int,   default=50)
+    parser.add_argument("--sim-freq-hz",        type=int,   default=1000)
+    parser.add_argument("--checkpoint-freq",    type=int,   default=50_000)
+    parser.add_argument("--eval-freq",          type=int,   default=20_000)
+    parser.add_argument("--resume",             action="store_true")
+    parser.add_argument("--normalize",          action="store_true")
+    parser.add_argument("--eval",               action="store_true")
+    parser.add_argument("--model",              type=str,   default=None,
+                        help="Path to a model .zip or a run folder")
+    parser.add_argument("--eval-episodes",      type=int,   default=20)
+    parser.add_argument("--render-eval",        action="store_true")
+    parser.add_argument("--realtime-factor",    type=float, default=0.0)
+    parser.add_argument("--action-mode",        type=str,   default="cartesian",
+                        choices=["cartesian", "joints"])
+
+    provided_flags = {token.split("=", 1)[0] for token in sys.argv[1:] if token.startswith("--")}
     args = parser.parse_args()
+    try:
+        apply_preset_overrides(args, provided_flags)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     if args.eval:
         evaluate(args)

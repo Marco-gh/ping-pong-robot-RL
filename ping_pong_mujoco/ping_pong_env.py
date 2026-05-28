@@ -1,30 +1,38 @@
 """
 PingPongEnv — Gymnasium environment for ping pong robot training.
 
-Observation (9-D):
-    ball_pos    (3) — ball position in world frame [m]
-    racket_pos  (3) — racket center position in world frame [m]
-    racket_rpy  (3) — racket orientation as Roll-Pitch-Yaw [rad]
-                      (converted from sensor quaternion)
+Observation (18-D cartesian / 24-D joints):
+    ball_pos      (3)  — current ball position in world frame [m]
+    ball_vel      (3)  — current ball linear velocity in world frame [m/s]
+    racket_pos    (3)  — racket center position in world frame [m]
+    racket_rpy    (3)  — racket orientation as Roll-Pitch-Yaw [rad]
+    racket_vel    (3)  — racket linear velocity in world frame [m/s]
+    racket_angvel (3)  — racket angular velocity in world frame [rad/s]
+    [joint_pos    (6)] — joint positions [rad], only in joints mode
+                       (converted from sensor quaternion)
 
 Action (6-D, normalized in [-1, 1]):
     action_mode="cartesian" (default):
-        Desired racket pose: [x, y, z, roll, pitch, yaw]
-        Mapped to joint targets via analytic IK.
+        Delta racket displacement: [Δx, Δy, Δz, Δroll, Δpitch, Δyaw]
+        Mapped to [-CART_DELTA_POS/ROT, +CART_DELTA_POS/ROT], added to current pose.
+        Result clipped to workspace bounds, then mapped to joint targets via analytic IK.
     action_mode="joints":
         Delta joint angles: [Δwaist, Δshoulder, Δelbow, Δx_wrist, Δy_wrist, Δz_wrist]
         Mapped to [-JOINTS_DELTA_BOUND, +JOINTS_DELTA_BOUND] and added to current ctrl.
         Result clipped to JOINT_LOW/HIGH.
 
 Reward (dense + sparse):
-    r_approach  — negative distance ball↔racket, scaled; encourages reaching
-    r_contact   — bonus at moment of racket-ball contact
-    r_direction — dot product of post-contact ball velocity with target direction
-    r_landing   — large bonus if ball lands on opponent half [0, -1.37] × [-0.7625, 0.7625]
-    r_alive     — small step penalty to encourage efficiency
-    penalty_oob — if ball exits play volume without contact
+    r_approach       — negative distance ball↔racket, scaled; encourages reaching
+    r_contact        — bonus at moment of racket-ball contact
+    r_ball_vel       — one-shot at first contact: reward proportional to ball velocity toward opponent
+                       (breaks "escort" behavior — escort gives ≈0, hard hit gives up to ~50)
+    r_net_cross      — one-shot when ball crosses x=0 heading to opponent side after contact
+    r_landing        — large bonus if ball lands on opponent half [0, -1.37] × [-0.7625, 0.7625]
+    r_alive          — small step penalty to encourage efficiency
+    penalty_oob      — if ball exits play volume without contact
 
 Episode termination (failure):
+    • Double racket hit: two separate contacts without the ball bouncing on opponent's side
     • Double bounce on robot's own half (table_own)
     • Ball touches any arm geom except the racket
     • Ball touches the floor
@@ -46,6 +54,7 @@ import mujoco
 import numpy as np
 import gymnasium as gym
 from gymnasium import spaces
+from scipy.spatial.transform import Rotation as _Rotation
 
 
 # ── Sensor indices (must match ping_pong.xml sensor order) ──────────────────
@@ -59,7 +68,9 @@ _SENS_Q_ELBOW     = 6   # dim=1
 _SENS_Q_X_WRIST   = 7   # dim=1
 _SENS_Q_Y_WRIST   = 8   # dim=1
 _SENS_Q_Z_WRIST   = 9   # dim=1
-_SENS_CONTACT     = 10  # dim=1
+_SENS_CONTACT       = 10  # dim=1
+_SENS_RACKET_VEL    = 11  # dim=3 — velocità lineare del sito racchetta
+_SENS_RACKET_ANGVEL = 12  # dim=3 — velocità angolare del sito racchetta
 
 # ── World geometry (mirrors config.py / SDF) ─────────────────────────────────
 TABLE_OWN_X      = ( 0.0,  1.37)   # robot's half: x ∈ [0, +1.37]
@@ -102,18 +113,40 @@ JOINT_HIGH = np.array([ 3.14,  3.14,  3.14,  1.6,  1.6,  1.6], dtype=np.float32)
 # Max delta per control step in joints mode (rad). At 50 Hz → 10 rad/s max joint speed.
 JOINTS_DELTA_BOUND = 0.2
 
+# Max delta per control step in cartesian mode — derivato da JOINTS_DELTA_BOUND e geometria braccio.
+#   Rotazione Δq alla spalla con segmento L2=0.70 m → spostamento racchetta ≈ L2 × Δq
+#   CART_DELTA_POS = JOINTS_DELTA_BOUND × L2 = 0.2 × 0.70 = 0.14 m/step → 7 m/s a 50 Hz
+#   CART_DELTA_ROT = JOINTS_DELTA_BOUND               = 0.2 rad/step    → 10 rad/s a 50 Hz
+_L2 = 0.70   # lunghezza upper arm [m], usata solo per derivare CART_DELTA_POS
+CART_DELTA_POS = JOINTS_DELTA_BOUND * _L2   # 0.14 m/step
+CART_DELTA_ROT = JOINTS_DELTA_BOUND         # 0.20 rad/step
+
+_OBS_DIM_BASE    = 3 + 3 + 3 + 3 + 3 + 3   # ball_pos + ball_vel + racket_pos + racket_rpy + racket_vel + racket_angvel
+_OBS_DIM_JOINTS  = _OBS_DIM_BASE + 6   # + joint_pos (solo joint mode)
+
 # Reward weights
 W_APPROACH      = 0.3
 W_PROXIMITY     = 2.0   # esponenziale: picco quando racchetta tocca la palla
 PROXIMITY_SCALE = 0.4   # metro: distanza di decadimento del bonus prossimità
-W_CONTACT       = 5.0
-W_DIRECTION     = 1.5
-W_LANDING       = 10.0
+W_CONTACT        = 50.0
+W_BALL_VEL_X     = 5.0    # reward per m/s di velocità palla verso avversario al primo contatto
+                           # a 10 m/s → +50 (= W_CONTACT), a 0 m/s → 0 (escort non guadagna nulla)
+W_NET_CROSS      = 100.0   # one-shot quando la palla supera x=0 dopo il contatto
+W_OPP_APPROACH   = 5.0    # [Fix2] dense shaping: reward per step quando la palla è vicina al tavolo avversario
+OPP_APPROACH_SCALE = 0.40  # [Fix2] [m] raggio di decadimento: exp(-dist/0.40) → 37% a 40 cm dal bordo
+W_LANDING        = 500.0
 W_ALIVE         = -0.005
+W_TORSO_PROX    = 3.0    # penalità pre-contatto: racchetta vicina al torso (compenetrazione arm-torso)
+TORSO_PROX_SCALE = 0.25  # [m] exp(-1) a 25 cm dall'asse torso, ~0 oltre 1 m
 PENALTY_OOB          = -5.0
 PENALTY_FLOOR        = -3.0
 PENALTY_ARM_HIT      = -5.0
+PENALTY_RACKET_TABLE = -5.0  # racchetta tocca il tavolo → fallo fisico
 PENALTY_DOUBLE_BOUNCE = -3.0
+PENALTY_DOUBLE_HIT   = -10.0   # secondo contatto racchetta → fallo ping pong
+
+# Centro asse torso in XY (coincide con robot base x=1.60, y=0)
+_TORSO_XY = np.array([1.60, 0.0], dtype=np.float64)
 
 
 def _quat_to_rpy(q: np.ndarray) -> np.ndarray:
@@ -148,7 +181,7 @@ class PingPongEnv(gym.Env):
         model_path: Optional[str] = None,
         max_episode_steps: int = 500,
         control_freq_hz: int = 50,     # policy frequency
-        sim_freq_hz: int = 1000,       # MuJoCo timestep = 1ms
+        sim_freq_hz: int = 1000,       # 1000 Hz → 20 steps × 1ms = 20ms/ctrl = 50 Hz ✓
         render_mode: Optional[str] = None,
         seed: Optional[int] = None,
         realtime_factor: float = 0.0,  # 1.0 = real time, 0.5 = half speed, 0.0 = unlimited
@@ -175,13 +208,14 @@ class PingPongEnv(gym.Env):
         self._racket_geom_id    = _gid("racket_geom")
         self._floor_geom_id     = _gid("floor")
         self._table_own_geom_id = _gid("table_own")
+        self._table_opp_geom_id = _gid("table_opp")   # [Fix1] per rilevazione landing via contatto
         self._arm_geom_ids      = frozenset(
             _gid(n) for n in ("torso_col", "upper_arm_geom", "lower_arm_geom", "handle_geom")
         )
 
         # ── Timing ──────────────────────────────────────────────────────────
         self.max_episode_steps = max_episode_steps
-        self._sim_steps_per_ctrl = int(sim_freq_hz / control_freq_hz)  # 20
+        self._sim_steps_per_ctrl = int(sim_freq_hz / control_freq_hz)  # 10 @ 500 Hz/50 Hz
         self._ctrl_dt            = 1.0 / control_freq_hz
         self._realtime_factor    = realtime_factor
         self._step_count = 0
@@ -194,29 +228,33 @@ class PingPongEnv(gym.Env):
         self.action_space = spaces.Box(
             low=-1.0, high=1.0, shape=(6,), dtype=np.float32
         )
+        obs_dim = _OBS_DIM_JOINTS if action_mode == "joints" else _OBS_DIM_BASE
         self.observation_space = spaces.Box(
-            low=-np.inf, high=np.inf, shape=(9,), dtype=np.float32
+            low=-np.inf, high=np.inf, shape=(obs_dim,), dtype=np.float32
         )
 
         # ── Action scaling bounds ─────────────────────────────────────────
         if action_mode == "cartesian":
-            self._act_low  = np.array([*RACKET_X[:1],  *RACKET_Y[:1],  *RACKET_Z[:1],
-                                       RACKET_ROLL[0], RACKET_PITCH[0], RACKET_YAW[0]], dtype=np.float32)
-            self._act_high = np.array([RACKET_X[1],  RACKET_Y[1],  RACKET_Z[1],
-                                       RACKET_ROLL[1], RACKET_PITCH[1], RACKET_YAW[1]], dtype=np.float32)
+            self._act_low  = np.array([-CART_DELTA_POS, -CART_DELTA_POS, -CART_DELTA_POS,
+                                       -CART_DELTA_ROT, -CART_DELTA_ROT, -CART_DELTA_ROT], dtype=np.float32)
+            self._act_high = np.array([ CART_DELTA_POS,  CART_DELTA_POS,  CART_DELTA_POS,
+                                        CART_DELTA_ROT,  CART_DELTA_ROT,  CART_DELTA_ROT], dtype=np.float32)
         else:
             self._act_low  = np.full(6, -JOINTS_DELTA_BOUND, dtype=np.float32)
             self._act_high = np.full(6,  JOINTS_DELTA_BOUND, dtype=np.float32)
 
         # ── Episode state ────────────────────────────────────────────────
         self._had_contact            = False
-        self._contact_vel            = None
         self._prev_dist              = None
         self._own_bounce_count       = 0
         self._prev_table_own_contact = False
+        self._prev_racket_contact    = False   # per rilevazione rising-edge
+        self._racket_hit_count       = 0       # conteggio colpi distinti alla racchetta
+        self._net_crossed            = False   # True dopo che la palla supera x=0 post-contatto
         self._arm_hit                = False
         self._floor_hit              = False
         self._rng                    = np.random.default_rng(seed)
+        self._prev_ball_x: float     = 0.0   # x palla allo step precedente (per net crossing)
 
         # ── Rendering ────────────────────────────────────────────────────
         self.render_mode = render_mode
@@ -265,32 +303,52 @@ class PingPongEnv(gym.Env):
         # ── Episode bookkeeping ──────────────────────────────────────────
         self._step_count             = 0
         self._had_contact            = False
-        self._contact_vel            = None
         self._own_bounce_count       = 0
         self._prev_table_own_contact = False
+        self._prev_racket_contact    = False
+        self._racket_hit_count       = 0
+        self._net_crossed            = False
         self._arm_hit                = False
         self._floor_hit              = False
+        self._racket_table_hit       = False
 
         ball_pos   = _get_sensor(self.data, self.model, _SENS_BALL_POS)
         racket_pos = _get_sensor(self.data, self.model, _SENS_RACKET_POS)
-        self._prev_dist = float(np.linalg.norm(ball_pos - racket_pos))
+        self._prev_dist   = float(np.linalg.norm(ball_pos - racket_pos))
+        self._prev_ball_x = float(ball_pos[0])
 
         return self._get_obs(), {}
 
     def step(self, action: np.ndarray):
-        denorm = self._denormalize_action(action)
-        if self._action_mode == "cartesian":
-            joint_targets = self._cartesian_to_joints(denorm)
-        else:
-            joint_targets = np.clip(self.data.ctrl + denorm, JOINT_LOW, JOINT_HIGH)
-        self.data.ctrl[:] = joint_targets
+        # Post-contatto: braccio congelato nella posizione del tocco.
+        # Le azioni successive non influenzano più nulla: il credit assignment
+        # delle reward da contatto/rete/atterraggio torna pulitamente alle
+        # azioni pre-contatto via discounting di Bellman.
+        if not self._had_contact:
+            denorm = self._denormalize_action(action)
+            if self._action_mode == "cartesian":
+                racket_pos  = _get_sensor(self.data, self.model, _SENS_RACKET_POS)
+                racket_rpy  = _quat_to_rpy(_get_sensor(self.data, self.model, _SENS_RACKET_QUAT))
+                new_pose    = np.concatenate([racket_pos, racket_rpy]) + denorm
+                new_pose[0] = np.clip(new_pose[0], *RACKET_X)
+                new_pose[1] = np.clip(new_pose[1], *RACKET_Y)
+                new_pose[2] = np.clip(new_pose[2], *RACKET_Z)
+                new_pose[3] = np.clip(new_pose[3], *RACKET_ROLL)
+                new_pose[4] = np.clip(new_pose[4], *RACKET_PITCH)
+                new_pose[5] = np.clip(new_pose[5], *RACKET_YAW)
+                joint_targets = self._cartesian_to_joints(new_pose)
+            else:
+                joint_targets = np.clip(self.data.ctrl + denorm, JOINT_LOW, JOINT_HIGH)
+            self.data.ctrl[:] = joint_targets
 
         # ── Simulate one control period, accumulate contacts ─────────────
         _t0 = time.monotonic()
-        contact_racket    = False
-        contact_arm       = False
-        contact_floor     = False
-        table_own_contact = False
+        contact_racket      = False
+        contact_arm         = False
+        contact_floor       = False
+        table_own_contact   = False
+        contact_table_opp   = False   # [Fix1] rilevato ogni ms, non ogni 20ms
+        contact_racket_table = False
 
         for _ in range(self._sim_steps_per_ctrl):
             mujoco.mj_step(self.model, self.data)
@@ -303,19 +361,31 @@ class PingPongEnv(gym.Env):
                 contact_floor     = True
             if c["table_own"]:
                 table_own_contact = True
+            if c["table_opp"]:                        # [Fix1]
+                contact_table_opp = True
+            if c["racket_table"]:
+                contact_racket_table = True
 
         self._step_count += 1
 
-        # First racket contact bookkeeping
-        if contact_racket and not self._had_contact:
+        # ── Rising-edge detection per contatti racchetta ─────────────────
+        racket_edge = contact_racket and not self._prev_racket_contact
+        self._prev_racket_contact = contact_racket
+        if racket_edge:
+            self._racket_hit_count += 1
+
+        # Primo contatto: registra velocità palla per reward direzionale
+        first_contact = racket_edge and (self._racket_hit_count == 1)
+        if first_contact:
             self._had_contact = True
-            self._contact_vel = _get_sensor(self.data, self.model, _SENS_BALL_VEL).copy()
 
         # Latch failure flags
         if contact_arm:
             self._arm_hit = True
         if contact_floor:
             self._floor_hit = True
+        if contact_racket_table:
+            self._racket_table_hit = True
 
         # Own-side bounce counter: rising edge per control step
         if table_own_contact and not self._prev_table_own_contact:
@@ -329,9 +399,10 @@ class PingPongEnv(gym.Env):
         racket_quat = _get_sensor(self.data, self.model, _SENS_RACKET_QUAT)
 
         reward, info = self._compute_reward(
-            ball_pos, ball_vel, racket_pos, racket_quat, contact_racket
+            ball_pos, ball_vel, racket_pos, racket_quat, first_contact, contact_table_opp
         )
-        terminated, truncated = self._check_done(ball_pos)
+        self._prev_ball_x = float(ball_pos[0])   # aggiorna dopo reward (usato al prossimo step)
+        terminated, truncated = self._check_done(ball_pos, contact_table_opp)
         obs = self._get_obs()
 
         if self.render_mode == "human":
@@ -368,10 +439,21 @@ class PingPongEnv(gym.Env):
 
     def _get_obs(self) -> np.ndarray:
         ball_pos    = _get_sensor(self.data, self.model, _SENS_BALL_POS)
+        ball_vel    = _get_sensor(self.data, self.model, _SENS_BALL_VEL)
         racket_pos  = _get_sensor(self.data, self.model, _SENS_RACKET_POS)
         racket_quat = _get_sensor(self.data, self.model, _SENS_RACKET_QUAT)
         racket_rpy  = _quat_to_rpy(racket_quat)
-        return np.concatenate([ball_pos, racket_pos, racket_rpy]).astype(np.float32)
+        racket_vel    = _get_sensor(self.data, self.model, _SENS_RACKET_VEL)
+        racket_angvel = _get_sensor(self.data, self.model, _SENS_RACKET_ANGVEL)
+        parts = [ball_pos, ball_vel, racket_pos, racket_rpy, racket_vel, racket_angvel]
+        if self._action_mode == "joints":
+            joint_pos = np.array([
+                _get_sensor(self.data, self.model, idx)[0]
+                for idx in (_SENS_Q_WAIST, _SENS_Q_SHOULDER, _SENS_Q_ELBOW,
+                            _SENS_Q_X_WRIST, _SENS_Q_Y_WRIST, _SENS_Q_Z_WRIST)
+            ], dtype=np.float32)
+            parts.append(joint_pos)
+        return np.concatenate(parts).astype(np.float32)
 
     def _sample_trajectory(self) -> tuple:
         """
@@ -427,81 +509,106 @@ class PingPongEnv(gym.Env):
 
     def _cartesian_to_joints(self, cart: np.ndarray) -> np.ndarray:
         """
-        Analytic IK for the 6-DOF arm.
+        Analytic IK for the 6-DOF arm (spherical-wrist decoupling).
 
-        The arm is a 3R planar arm (waist/shoulder/elbow) + spherical wrist.
-        We solve the positional part with a geometric approach for the
-        'elbow-up' configuration, then map wrist RPY directly.
+        Kinematic chain (base frame, yaw=π in world):
+          shoulder at [0, 0, L1=1.60], arm links extend along -x at q=0.
+          Wrist (x/y/z joints) co-located at end of L2+L3 chain.
+          Racket center at -0.18 m along wrist x-axis.
 
-        Robot base: x=1.60, y=0, z=0, yaw=π (faces -X direction).
-        All computations in robot base frame.
-
-        cart = [x, y, z, roll, pitch, yaw]  (world frame)
+        cart = [x_w, y_w, z_w, roll, pitch, yaw]  (world frame, racket center)
         """
         x_w, y_w, z_w, roll, pitch, yaw = cart
 
-        x_r = -(x_w - 1.60)
-        y_r = -y_w
-        z_r = z_w
+        # Step 1: desired end-effector orientation in world frame (extrinsic XYZ = ZYX intrinsic)
+        R_des_world = _Rotation.from_euler('xyz', [roll, pitch, yaw])
 
-        L1 = 1.60
-        L2 = 0.70
-        L3 = 0.70
-        L_handle = 0.10 + 0.18
+        # Step 2: wrist-center = racket + 0.18 * wrist_x_axis_in_world
+        #   racket_link is at pos="-0.18 0 0" in handle frame, so:
+        #   p_racket = p_wrist - 0.18 * R_des[:, 0]  →  p_wrist = p_racket + 0.18 * R_des[:, 0]
+        L_handle = 0.18
+        wrist_x_world = R_des_world.as_matrix()[:, 0]
+        p_wrist_world = np.array([x_w, y_w, z_w]) + L_handle * wrist_x_world
+
+        # Step 3: transform wrist center to base frame
+        #   base_link at world [1.60, 0, 0] with R_z(π): x_base=-x_world, y_base=-y_world
+        x_r = -(p_wrist_world[0] - 1.60)
+        y_r = -p_wrist_world[1]
+        z_r =  p_wrist_world[2]
+
+        L1 = 1.60   # shoulder height
+        L2 = 0.70   # upper arm
+        L3 = 0.70   # forearm
 
         r_xy  = np.hypot(x_r, y_r)
         z_eff = z_r - L1
-        r_eff = max(r_xy - L_handle, 1e-3)
+        r_eff = max(r_xy, 1e-3)
 
-        q_waist = np.arctan2(y_r, x_r)
+        # Step 4: waist angle — arm extends along -x in base frame at q_waist=0
+        #   wrist_base.xy = R_z(q_waist) @ [-r_eff, 0] → q_waist = arctan2(-y_r, -x_r)
+        q_waist = np.arctan2(-y_r, -x_r)
 
-        D = np.clip((r_eff**2 + z_eff**2 - L2**2 - L3**2) / (2 * L2 * L3),
-                    -1.0, 1.0)
-        q_elbow    = -np.arccos(D)
+        # Step 5: 2R elbow-up IK in the arm plane
+        D = np.clip((r_eff**2 + z_eff**2 - L2**2 - L3**2) / (2 * L2 * L3), -1.0, 1.0)
+        q_elbow    = np.arccos(D)   # elbow-up (+), consistent with HOME_QPOS q_elbow=+1.0
         q_shoulder = (np.arctan2(z_eff, r_eff)
-                      - np.arctan2(L3 * np.sin(q_elbow),
-                                   L2 + L3 * np.cos(q_elbow)))
+                      - np.arctan2(L3 * np.sin(q_elbow), L2 + L3 * np.cos(q_elbow)))
 
-        q_x_wrist = np.clip(roll,  *RACKET_ROLL)
-        q_y_wrist = np.clip(pitch, *RACKET_PITCH)
-        q_z_wrist = np.clip(yaw,   *RACKET_YAW)
+        # Step 6: wrist decoupling — R_wrist = R_arm^T @ R_des_base
+        #   R_arm in base frame: R_z(q_waist) @ R_y(q_shoulder) @ R_y(q_elbow)
+        #   R_des_base = R_z(π) @ R_des_world  (R_z(π) is symmetric = its own transpose)
+        R_arm = (_Rotation.from_euler('z', q_waist) *
+                 _Rotation.from_euler('y', q_shoulder) *
+                 _Rotation.from_euler('y', q_elbow))
+        R_des_base = _Rotation.from_euler('z', np.pi) * R_des_world
+        R_wrist = R_arm.inv() * R_des_base
+        # Wrist joints are intrinsic XYZ (x_wrist→y_wrist→z_wrist in body axes)
+        q_x_wrist, q_y_wrist, q_z_wrist = R_wrist.as_euler('XYZ')
 
-        joints = np.array([
-            q_waist, q_shoulder, q_elbow,
-            q_x_wrist, q_y_wrist, q_z_wrist
-        ], dtype=np.float32)
+        q_x_wrist = np.clip(q_x_wrist, *RACKET_ROLL)
+        q_y_wrist = np.clip(q_y_wrist, *RACKET_PITCH)
+        q_z_wrist = np.clip(q_z_wrist, *RACKET_YAW)
 
-        limits_low  = np.array([-3.14, -3.14, -3.14, -1.6, -1.6, -1.6])
-        limits_high = np.array([ 3.14,  3.14,  3.14,  1.6,  1.6,  1.6])
-        return np.clip(joints, limits_low, limits_high).astype(np.float32)
+        joints = np.array([q_waist, q_shoulder, q_elbow,
+                           q_x_wrist, q_y_wrist, q_z_wrist], dtype=np.float32)
+        return np.clip(joints, JOINT_LOW, JOINT_HIGH).astype(np.float32)
 
     def _classify_contacts(self) -> dict:
-        """Classify active ball contacts into racket / arm / table_own / floor."""
-        result = {"racket": False, "arm": False, "table_own": False, "floor": False}
-        bid = self._ball_geom_id
+        """Classify active contacts involving the ball, plus racket-table contacts."""
+        result = {"racket": False, "arm": False, "table_own": False, "table_opp": False,
+                  "floor": False, "racket_table": False}
+        ball_id   = self._ball_geom_id
+        racket_id = self._racket_geom_id
+        table_ids = (self._table_own_geom_id, self._table_opp_geom_id)
         for i in range(self.data.ncon):
             c = self.data.contact[i]
             g1, g2 = c.geom1, c.geom2
-            if bid not in (g1, g2):
-                continue
-            other = g2 if g1 == bid else g1
-            if other == self._racket_geom_id:
-                result["racket"] = True
-            elif other in self._arm_geom_ids:
-                result["arm"] = True
-            elif other == self._table_own_geom_id:
-                result["table_own"] = True
-            elif other == self._floor_geom_id:
-                result["floor"] = True
+            if ball_id in (g1, g2):
+                other = g2 if g1 == ball_id else g1
+                if other == racket_id:
+                    result["racket"] = True
+                elif other in self._arm_geom_ids:
+                    result["arm"] = True
+                elif other == self._table_own_geom_id:
+                    result["table_own"] = True
+                elif other == self._table_opp_geom_id:   # [Fix1]
+                    result["table_opp"] = True
+                elif other == self._floor_geom_id:
+                    result["floor"] = True
+            elif racket_id in (g1, g2):
+                other = g2 if g1 == racket_id else g1
+                if other in table_ids:
+                    result["racket_table"] = True
         return result
 
     def _compute_reward(
         self,
-        ball_pos:    np.ndarray,
-        ball_vel:    np.ndarray,
-        racket_pos:  np.ndarray,
-        racket_quat: np.ndarray,
-        contact_this_step: bool,
+        ball_pos:          np.ndarray,
+        ball_vel:          np.ndarray,
+        racket_pos:        np.ndarray,
+        racket_quat:       np.ndarray,
+        first_contact:     bool,
+        contact_table_opp: bool,       # [Fix1] contatto fisico col tavolo avversario
     ) -> tuple[float, dict]:
         reward = 0.0
         info: dict = {}
@@ -509,7 +616,7 @@ class PingPongEnv(gym.Env):
         # ── 1. Approach + proximity (only before contact) ─────────────────
         if not self._had_contact:
             dist = float(np.linalg.norm(ball_pos - racket_pos))
-            r_approach = W_APPROACH * (self._prev_dist - dist)
+            r_approach = W_APPROACH * max(self._prev_dist - dist, 0.0)
             self._prev_dist = dist
             reward += r_approach
             info["r_approach"] = r_approach
@@ -518,37 +625,83 @@ class PingPongEnv(gym.Env):
             reward += r_proximity
             info["r_proximity"] = r_proximity
 
-        # ── 2. Contact bonus ──────────────────────────────────────────────
-        if contact_this_step:
+            # Penalità soft: racchetta vicina al torso (compenetrazione arm disabilitata in fisica)
+            # L'agente impara a non parcheggiare il braccio dentro il torso per palle centrali.
+            dist_to_torso = float(np.linalg.norm(racket_pos[:2] - _TORSO_XY))
+            r_torso_prox  = -W_TORSO_PROX * float(np.exp(-dist_to_torso / TORSO_PROX_SCALE))
+            reward += r_torso_prox
+            info["r_torso_prox"] = r_torso_prox
+
+        # ── 2. Contact bonus + velocità palla ────────────────────────────
+        if first_contact:
             reward += W_CONTACT
             info["r_contact"] = W_CONTACT
+            # Velocità palla verso il campo avversario (vx < 0 = verso -X).
+            # Scoraggia l'escort (palla quasi ferma → 0) e premia il colpo vero.
+            # Esempio: 10 m/s → +50 (= W_CONTACT), escort ≈ 0 m/s → +0.
+            vel_toward_opp = float(max(0.0, -ball_vel[0]))
+            if vel_toward_opp > 0.0:
+                r_ball_vel = W_BALL_VEL_X * vel_toward_opp
+                reward += r_ball_vel
+                info["r_ball_vel"] = r_ball_vel
 
-        # ── 3. Direction reward (post-contact) ────────────────────────────
-        if self._had_contact and self._contact_vel is not None:
-            vx_after = ball_vel[0]
-            r_dir = W_DIRECTION * max(-vx_after / 5.0, 0.0)
-            reward += r_dir
-            info["r_direction"] = r_dir
+        # ── 3. Net crossing reward (one-shot dopo il contatto) ──────────────
+        if self._had_contact and not self._net_crossed:
+            if self._prev_ball_x > 0.0 and ball_pos[0] <= 0.0:
+                self._net_crossed = True
+                reward += W_NET_CROSS   # [Fix3] era 100, ora 30
+                info["r_net_cross"] = W_NET_CROSS
 
-        # ── 4. Landing reward ─────────────────────────────────────────────
-        on_opp_x = TABLE_OPP_X[0] <= ball_pos[0] <= TABLE_OPP_X[1]
-        on_table_y = TABLE_Y[0] <= ball_pos[1] <= TABLE_Y[1]
-        just_above_table = TABLE_Z - 0.05 <= ball_pos[2] <= TABLE_Z + 0.05
-        if self._had_contact and on_opp_x and on_table_y and just_above_table:
+        # ── 3b. Dense shaping: palla vicina al tavolo avversario [Fix2] ───
+        # Attivo solo dopo il contatto, quando la palla è sul lato avversario.
+        # Guida l'agente a puntare al tavolo ricompensando la vicinanza all'area
+        # bersaglio ad ogni step — riempie il vuoto di reward tra rete e atterraggio.
+        # exp(-dist / scale): 100% sopra/dentro il tavolo, 37% a 40 cm dal bordo.
+        if self._had_contact and ball_pos[0] < 0.0:
+            dx = float(max(0.0, TABLE_OPP_X[0] - ball_pos[0],
+                                ball_pos[0] - TABLE_OPP_X[1]))
+            dy = float(max(0.0, TABLE_Y[0] - ball_pos[1],
+                                ball_pos[1] - TABLE_Y[1]))
+            dist_to_opp = float(np.sqrt(dx * dx + dy * dy))
+            r_opp_approach = W_OPP_APPROACH * float(np.exp(-dist_to_opp / OPP_APPROACH_SCALE))
+            reward += r_opp_approach
+            info["r_opp_approach"] = r_opp_approach
+
+        # ── 4. Landing reward — rilevato via contatto fisico [Fix1] ──────
+        # Sostituisce il vecchio check posizionale (z ± 0.05 ogni 20ms) che
+        # mancava le palle veloci (>10 m/s scendono >20 cm per step di controllo).
+        # Il contatto è campionato ogni 1 ms dentro il loop di simulazione.
+        if self._had_contact and contact_table_opp:
             reward += W_LANDING
             info["r_landing"] = W_LANDING
             info["success"] = True
 
         # ── 5. Failure penalties ──────────────────────────────────────────
+        oob = (
+            ball_pos[0] < OOB_X[0] or ball_pos[0] > OOB_X[1] or
+            ball_pos[1] < OOB_Y[0] or ball_pos[1] > OOB_Y[1] or
+            ball_pos[2] < OOB_Z[0] or ball_pos[2] > OOB_Z[1]
+        )
+        if oob:
+            reward += PENALTY_OOB
+            info["penalty_oob"] = PENALTY_OOB
         if self._floor_hit:
             reward += PENALTY_FLOOR
             info["penalty_floor"] = PENALTY_FLOOR
         if self._arm_hit:
             reward += PENALTY_ARM_HIT
             info["penalty_arm"] = PENALTY_ARM_HIT
+        if self._racket_table_hit:
+            reward += PENALTY_RACKET_TABLE
+            info["penalty_racket_table"] = PENALTY_RACKET_TABLE
         if self._own_bounce_count >= 2:
             reward += PENALTY_DOUBLE_BOUNCE
             info["penalty_double_bounce"] = PENALTY_DOUBLE_BOUNCE
+
+        # Doppio tocco racchetta → fallo ping pong
+        if self._racket_hit_count >= 2:
+            reward += PENALTY_DOUBLE_HIT
+            info["penalty_double_hit"] = PENALTY_DOUBLE_HIT
 
         # ── 6. Step penalty ───────────────────────────────────────────────
         reward += W_ALIVE
@@ -556,17 +709,15 @@ class PingPongEnv(gym.Env):
 
         return float(reward), info
 
-    def _check_done(self, ball_pos: np.ndarray) -> tuple[bool, bool]:
+    def _check_done(self, ball_pos: np.ndarray, contact_table_opp: bool) -> tuple[bool, bool]:
         """
         Returns (terminated, truncated).
         terminated = natural episode end (success or failure).
         truncated  = max steps reached.
         """
-        # Success: ball lands on opponent table after contact
-        on_opp_x = TABLE_OPP_X[0] <= ball_pos[0] <= TABLE_OPP_X[1]
-        on_table_y = TABLE_Y[0] <= ball_pos[1] <= TABLE_Y[1]
-        just_above_table = TABLE_Z - 0.05 <= ball_pos[2] <= TABLE_Z + 0.05
-        if self._had_contact and on_opp_x and on_table_y and just_above_table:
+        # Success: ball touches opponent table after racket contact [Fix1]
+        # Rilevato via contatto fisico (1 ms) invece del vecchio check posizionale (20 ms).
+        if self._had_contact and contact_table_opp:
             return True, False
 
         # Failure: ball out of tracking volume
@@ -586,8 +737,13 @@ class PingPongEnv(gym.Env):
         if self._arm_hit:
             return True, False
 
+
         # Failure: double bounce on robot's own half
         if self._own_bounce_count >= 2:
+            return True, False
+
+        # Failure: secondo contatto racchetta → fallo ping pong
+        if self._racket_hit_count >= 2:
             return True, False
 
         # Truncated
