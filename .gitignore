@@ -8,11 +8,12 @@ logs/
 # ── Training logs & modelli addestrati ───────────────────────────
 logs_mujoco/
 models/
-models_mujoco/
+checkpoints/
+eval
+monitors
+tb
 pingpong_tensorboard/
-*.zip
 *.pkl
-*.monitor.csv
 
 # ── Python ───────────────────────────────────────────────────────
 __pycache__/

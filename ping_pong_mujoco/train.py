@@ -64,6 +64,14 @@ DDPG_KWARGS = dict(
     policy_kwargs   = dict(
         net_arch = [400, 300],
     ),
+    # Evita la copia duplicata di next_observations (~900 MB con n_envs=12, buffer=1M).
+    # Incompatibile con handle_timeout_termination=True: gli episodi troncati a max_steps
+    # vengono trattati come terminati (Q-value non bootstrappato al confine), effetto
+    # trascurabile perché qui la maggior parte degli episodi termina naturalmente.
+    replay_buffer_kwargs = dict(
+        optimize_memory_usage      = True,
+        handle_timeout_termination = False,
+    ),
     verbose = 1,
 )
 
@@ -76,13 +84,14 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "n_eval_envs": 2,        # 4 eval env
         "vec_env": "subproc",
         "batch_size": 512,       # RTX 3060 Ti 8 GB: 256 era troppo piccolo (GPU al 20%)
+        "buffer_size": 500_000,  # 500k: ~625 MB con opt_mem (vs ~2.1 GB a 1M senza)
         "learning_starts": 10_000,
         "learning_rate": 1e-4,
         "end_learning_rate": 1e-4,
         "lr_schedule": False,
         "train_freq": 1,
         "train_unit": "step",
-        "gradient_steps": -1,    # -1 = n_envs aggiornamenti per collect step (UTD ratio 1:1)
+        "gradient_steps": -1,    # UTD 1:1: DDPG instabile ad alto UTD
         "normalize": True,
         "max_episode_steps": 500,
         "control_freq_hz": 50,
@@ -102,13 +111,14 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "n_eval_envs": 2,        # 2 eval env paralleli: eval 2× più veloce (+~400 MB RAM)
         "vec_env": "subproc",
         "batch_size": 512,       # RTX 3060 Ti 8 GB: batch più grande per GPU util
+        "buffer_size": 500_000,  # 500k: ~625 MB con opt_mem (vs ~2.1 GB a 1M senza)
         "learning_starts": 10_000,
         "learning_rate": 1e-4,
         "end_learning_rate": 1e-4,
         "lr_schedule": False,
         "train_freq": 1,
         "train_unit": "step",
-        "gradient_steps": -1,    # -1 = n_envs aggiornamenti per collect step (UTD ratio 1:1)
+        "gradient_steps": -1,    # UTD 1:1: DDPG instabile ad alto UTD
         "normalize": True,
         "max_episode_steps": 500,
         "control_freq_hz": 50,
@@ -160,12 +170,13 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "action_mode": "joints",
     },
     "cartesian_curriculum": {
-        "timesteps": 30_000_000,
+        "timesteps": 8_000_000,
         "device": "cuda",
         "n_envs": 20,
         "n_eval_envs": 2,
         "vec_env": "subproc",
         "batch_size": 512,
+        "buffer_size": 500_000,
         "learning_starts": 10_000,
         "learning_rate": 5e-5,        # LR basso: fine-tuning su modello esistente
         "end_learning_rate": 5e-5,
@@ -185,16 +196,15 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "model": None,
         "resume": True,
         "curriculum": True,
-        "curriculum_start_difficulty": 0.3,  # parte già semi-difficile (modello non è a zero)
-        "curriculum_end_fraction": 0.70,     # difficoltà=1.0 al 70% della sessione
+        "curriculum_start_difficulty": 0.7,  # parte già semi-difficile (modello non è a zero)
+        "curriculum_end_fraction": 0.7,     # difficoltà=1.0 al 70% della sessione
     },
     "visual_eval": {
         "eval": True,
         "realtime_factor": 1.0,
         "eval_episodes": 20,
-        "model": None,
+        "model": "models_mujoco\cartesian6\latest_model.zip",
         "action_mode": "cartesian",
-        "model": None,
     },
     "debug": {
         "timesteps": 10_000,
@@ -642,20 +652,24 @@ def train(args: argparse.Namespace) -> None:
 
             if rb_path is not None:
                 model.load_replay_buffer(str(rb_path))
-                buf_n_envs = model.replay_buffer.n_envs
+                buf_n_envs   = model.replay_buffer.n_envs
+                buf_opt_mem  = getattr(model.replay_buffer, "optimize_memory_usage", False)
+                cur_opt_mem  = DDPG_KWARGS.get("replay_buffer_kwargs", {}).get("optimize_memory_usage", False)
+                _mismatch = []
                 if buf_n_envs != args.n_envs:
-                    # Il buffer è stato salvato con un numero diverso di env paralleli:
-                    # non è possibile riusarlo. Si ricrea vuoto con i parametri correnti.
-                    print(f"⚠  n_envs mismatch: buffer salvato con n_envs={buf_n_envs}, "
-                          f"sessione corrente n_envs={args.n_envs}. Buffer scartato.")
-                    _opt_mem = getattr(model.replay_buffer, "optimize_memory_usage", False)
+                    _mismatch.append(f"n_envs {buf_n_envs}→{args.n_envs}")
+                if buf_opt_mem != cur_opt_mem:
+                    _mismatch.append(f"optimize_memory_usage {buf_opt_mem}→{cur_opt_mem}")
+                if _mismatch:
+                    print(f"⚠  Buffer incompatibile ({', '.join(_mismatch)}): scartato, si riparte vuoto.")
+                    rb_kwargs = dict(getattr(model, "replay_buffer_kwargs", None) or {})
+                    rb_kwargs["n_envs"] = args.n_envs
                     model.replay_buffer = type(model.replay_buffer)(
                         model.buffer_size,
                         model.observation_space,
                         model.action_space,
-                        device                = model.device,
-                        n_envs                = args.n_envs,
-                        optimize_memory_usage = _opt_mem,
+                        device = model.device,
+                        **rb_kwargs,
                     )
                 else:
                     print(f"Replay buffer caricato: {rb_path.name} ({model.replay_buffer.size()} transizioni)")
