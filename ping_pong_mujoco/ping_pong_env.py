@@ -136,17 +136,13 @@ W_OPP_APPROACH   = 5.0    # [Fix2] dense shaping: reward per step quando la pall
 OPP_APPROACH_SCALE = 0.40  # [Fix2] [m] raggio di decadimento: exp(-dist/0.40) → 37% a 40 cm dal bordo
 W_LANDING        = 500.0
 W_ALIVE         = -0.005
-W_TORSO_PROX    = 3.0    # penalità pre-contatto: racchetta vicina al torso (compenetrazione arm-torso)
-TORSO_PROX_SCALE = 0.25  # [m] exp(-1) a 25 cm dall'asse torso, ~0 oltre 1 m
 PENALTY_OOB          = -5.0
 PENALTY_FLOOR        = -3.0
 PENALTY_ARM_HIT      = -5.0
 PENALTY_RACKET_TABLE = -5.0  # racchetta tocca il tavolo → fallo fisico
+PENALTY_RACKET_TORSO = -5.0  # racchetta tocca il torso → fallo fisico
 PENALTY_DOUBLE_BOUNCE = -3.0
 PENALTY_DOUBLE_HIT   = -10.0   # secondo contatto racchetta → fallo ping pong
-
-# Centro asse torso in XY (coincide con robot base x=1.60, y=0)
-_TORSO_XY = np.array([1.60, 0.0], dtype=np.float64)
 
 
 def _quat_to_rpy(q: np.ndarray) -> np.ndarray:
@@ -186,6 +182,7 @@ class PingPongEnv(gym.Env):
         seed: Optional[int] = None,
         realtime_factor: float = 0.0,  # 1.0 = real time, 0.5 = half speed, 0.0 = unlimited
         action_mode: str = "cartesian",  # "cartesian" or "joints"
+        difficulty: float = 1.0,        # 0.0 = easy (slow balls, weak spin), 1.0 = full range
     ):
         super().__init__()
 
@@ -212,6 +209,17 @@ class PingPongEnv(gym.Env):
         self._arm_geom_ids      = frozenset(
             _gid(n) for n in ("torso_col", "upper_arm_geom", "lower_arm_geom", "handle_geom")
         )
+        self._torso_col_geom_id = _gid("torso_col")  # per rilevare racket→torso
+
+        # ── Sensor slice cache (evita sensor_adr lookup + .copy() ad ogni step) ─
+        _m = self.model
+        self._sl_ball_pos      = slice(_m.sensor_adr[_SENS_BALL_POS],      _m.sensor_adr[_SENS_BALL_POS] + 3)
+        self._sl_ball_vel      = slice(_m.sensor_adr[_SENS_BALL_VEL],      _m.sensor_adr[_SENS_BALL_VEL] + 3)
+        self._sl_racket_pos    = slice(_m.sensor_adr[_SENS_RACKET_POS],    _m.sensor_adr[_SENS_RACKET_POS] + 3)
+        self._sl_racket_quat   = slice(_m.sensor_adr[_SENS_RACKET_QUAT],   _m.sensor_adr[_SENS_RACKET_QUAT] + 4)
+        self._sl_racket_vel    = slice(_m.sensor_adr[_SENS_RACKET_VEL],    _m.sensor_adr[_SENS_RACKET_VEL] + 3)
+        self._sl_racket_angvel = slice(_m.sensor_adr[_SENS_RACKET_ANGVEL], _m.sensor_adr[_SENS_RACKET_ANGVEL] + 3)
+        self._sl_joints        = slice(_m.sensor_adr[_SENS_Q_WAIST],       _m.sensor_adr[_SENS_Q_Z_WRIST] + 1)
 
         # ── Timing ──────────────────────────────────────────────────────────
         self.max_episode_steps = max_episode_steps
@@ -255,6 +263,7 @@ class PingPongEnv(gym.Env):
         self._floor_hit              = False
         self._rng                    = np.random.default_rng(seed)
         self._prev_ball_x: float     = 0.0   # x palla allo step precedente (per net crossing)
+        self._difficulty: float      = float(np.clip(difficulty, 0.0, 1.0))
 
         # ── Rendering ────────────────────────────────────────────────────
         self.render_mode = render_mode
@@ -287,15 +296,15 @@ class PingPongEnv(gym.Env):
         # ── Ballistic trajectory: opponent half → guaranteed land on robot half ──
         # Sample spawn and target, compute velocity analytically so the ball
         # lands exactly on the robot's table. Reject trajectories that clip the net.
-        bx, by, bz, vx, vy, vz = self._sample_trajectory()
+        bx, by, bz, vx, vy, vz, spin_lim = self._sample_trajectory()
         self.data.qpos[0:3] = [bx, by, bz]
         self.data.qpos[3:7] = [1, 0, 0, 0]
         self.data.qvel[0:3] = [vx, vy, vz]
 
-        # Random topspin/backspin/sidespin
-        wx = self._rng.uniform(-LAUNCH_SPIN, LAUNCH_SPIN)
-        wy = self._rng.uniform(-LAUNCH_SPIN, LAUNCH_SPIN)
-        wz = self._rng.uniform(-LAUNCH_SPIN * 0.5, LAUNCH_SPIN * 0.5)
+        # Random topspin/backspin/sidespin (intensità scalata dalla difficoltà)
+        wx = self._rng.uniform(-spin_lim, spin_lim)
+        wy = self._rng.uniform(-spin_lim, spin_lim)
+        wz = self._rng.uniform(-spin_lim * 0.5, spin_lim * 0.5)
         self.data.qvel[3:6] = [wx, wy, wz]
 
         mujoco.mj_forward(self.model, self.data)
@@ -311,9 +320,11 @@ class PingPongEnv(gym.Env):
         self._arm_hit                = False
         self._floor_hit              = False
         self._racket_table_hit       = False
+        self._racket_torso_hit       = False
 
-        ball_pos   = _get_sensor(self.data, self.model, _SENS_BALL_POS)
-        racket_pos = _get_sensor(self.data, self.model, _SENS_RACKET_POS)
+        sd = self.data.sensordata
+        ball_pos   = sd[self._sl_ball_pos]
+        racket_pos = sd[self._sl_racket_pos]
         self._prev_dist   = float(np.linalg.norm(ball_pos - racket_pos))
         self._prev_ball_x = float(ball_pos[0])
 
@@ -327,8 +338,9 @@ class PingPongEnv(gym.Env):
         if not self._had_contact:
             denorm = self._denormalize_action(action)
             if self._action_mode == "cartesian":
-                racket_pos  = _get_sensor(self.data, self.model, _SENS_RACKET_POS)
-                racket_rpy  = _quat_to_rpy(_get_sensor(self.data, self.model, _SENS_RACKET_QUAT))
+                _sd_pre     = self.data.sensordata
+                racket_pos  = _sd_pre[self._sl_racket_pos]
+                racket_rpy  = _quat_to_rpy(_sd_pre[self._sl_racket_quat])
                 new_pose    = np.concatenate([racket_pos, racket_rpy]) + denorm
                 new_pose[0] = np.clip(new_pose[0], *RACKET_X)
                 new_pose[1] = np.clip(new_pose[1], *RACKET_Y)
@@ -336,35 +348,51 @@ class PingPongEnv(gym.Env):
                 new_pose[3] = np.clip(new_pose[3], *RACKET_ROLL)
                 new_pose[4] = np.clip(new_pose[4], *RACKET_PITCH)
                 new_pose[5] = np.clip(new_pose[5], *RACKET_YAW)
-                joint_targets = self._cartesian_to_joints(new_pose)
+                joint_targets = self._cartesian_to_joints(new_pose, elbow_up=False)
             else:
                 joint_targets = np.clip(self.data.ctrl + denorm, JOINT_LOW, JOINT_HIGH)
             self.data.ctrl[:] = joint_targets
 
         # ── Simulate one control period, accumulate contacts ─────────────
         _t0 = time.monotonic()
-        contact_racket      = False
-        contact_arm         = False
-        contact_floor       = False
-        table_own_contact   = False
-        contact_table_opp   = False   # [Fix1] rilevato ogni ms, non ogni 20ms
+        contact_racket       = False
+        contact_arm          = False
+        contact_floor        = False
+        table_own_contact    = False
+        contact_table_opp    = False
         contact_racket_table = False
+        contact_racket_torso = False
+
+        # Copia geom ID in locali: evita 20× lookup attributo per control step
+        _ball_id      = self._ball_geom_id
+        _racket_id    = self._racket_geom_id
+        _floor_id     = self._floor_geom_id
+        _own_id       = self._table_own_geom_id
+        _opp_id       = self._table_opp_geom_id
+        _arm_ids      = self._arm_geom_ids
+        _torso_col_id = self._torso_col_geom_id
+        _model     = self.model
+        _data      = self.data
 
         for _ in range(self._sim_steps_per_ctrl):
-            mujoco.mj_step(self.model, self.data)
-            c = self._classify_contacts()
-            if c["racket"]:
-                contact_racket    = True
-            if c["arm"]:
-                contact_arm       = True
-            if c["floor"]:
-                contact_floor     = True
-            if c["table_own"]:
-                table_own_contact = True
-            if c["table_opp"]:                        # [Fix1]
-                contact_table_opp = True
-            if c["racket_table"]:
-                contact_racket_table = True
+            mujoco.mj_step(_model, _data)
+            for i in range(_data.ncon):
+                _c = _data.contact[i]
+                g1 = _c.geom1
+                g2 = _c.geom2
+                if g1 == _ball_id or g2 == _ball_id:
+                    other = g2 if g1 == _ball_id else g1
+                    if other == _racket_id:       contact_racket    = True
+                    elif other in _arm_ids:       contact_arm       = True
+                    elif other == _own_id:        table_own_contact = True
+                    elif other == _opp_id:        contact_table_opp = True
+                    elif other == _floor_id:      contact_floor     = True
+                elif g1 == _racket_id or g2 == _racket_id:
+                    other = g2 if g1 == _racket_id else g1
+                    if other == _own_id or other == _opp_id:
+                        contact_racket_table = True
+                    elif other == _torso_col_id:
+                        contact_racket_torso = True
 
         self._step_count += 1
 
@@ -386,6 +414,8 @@ class PingPongEnv(gym.Env):
             self._floor_hit = True
         if contact_racket_table:
             self._racket_table_hit = True
+        if contact_racket_torso:
+            self._racket_torso_hit = True
 
         # Own-side bounce counter: rising edge per control step
         if table_own_contact and not self._prev_table_own_contact:
@@ -393,10 +423,11 @@ class PingPongEnv(gym.Env):
         self._prev_table_own_contact = table_own_contact
 
         # ── Read state ───────────────────────────────────────────────────
-        ball_pos    = _get_sensor(self.data, self.model, _SENS_BALL_POS)
-        ball_vel    = _get_sensor(self.data, self.model, _SENS_BALL_VEL)
-        racket_pos  = _get_sensor(self.data, self.model, _SENS_RACKET_POS)
-        racket_quat = _get_sensor(self.data, self.model, _SENS_RACKET_QUAT)
+        sd = self.data.sensordata
+        ball_pos    = sd[self._sl_ball_pos]
+        ball_vel    = sd[self._sl_ball_vel]
+        racket_pos  = sd[self._sl_racket_pos]
+        racket_quat = sd[self._sl_racket_quat]
 
         reward, info = self._compute_reward(
             ball_pos, ball_vel, racket_pos, racket_quat, first_contact, contact_table_opp
@@ -433,26 +464,25 @@ class PingPongEnv(gym.Env):
             self._renderer.close()
             self._renderer = None
 
+    def set_difficulty(self, difficulty: float) -> None:
+        self._difficulty = float(np.clip(difficulty, 0.0, 1.0))
+
     # ════════════════════════════════════════════════════════════════════════
     # Internal helpers
     # ════════════════════════════════════════════════════════════════════════
 
     def _get_obs(self) -> np.ndarray:
-        ball_pos    = _get_sensor(self.data, self.model, _SENS_BALL_POS)
-        ball_vel    = _get_sensor(self.data, self.model, _SENS_BALL_VEL)
-        racket_pos  = _get_sensor(self.data, self.model, _SENS_RACKET_POS)
-        racket_quat = _get_sensor(self.data, self.model, _SENS_RACKET_QUAT)
-        racket_rpy  = _quat_to_rpy(racket_quat)
-        racket_vel    = _get_sensor(self.data, self.model, _SENS_RACKET_VEL)
-        racket_angvel = _get_sensor(self.data, self.model, _SENS_RACKET_ANGVEL)
-        parts = [ball_pos, ball_vel, racket_pos, racket_rpy, racket_vel, racket_angvel]
+        sd = self.data.sensordata
+        parts = [
+            sd[self._sl_ball_pos],
+            sd[self._sl_ball_vel],
+            sd[self._sl_racket_pos],
+            _quat_to_rpy(sd[self._sl_racket_quat]),
+            sd[self._sl_racket_vel],
+            sd[self._sl_racket_angvel],
+        ]
         if self._action_mode == "joints":
-            joint_pos = np.array([
-                _get_sensor(self.data, self.model, idx)[0]
-                for idx in (_SENS_Q_WAIST, _SENS_Q_SHOULDER, _SENS_Q_ELBOW,
-                            _SENS_Q_X_WRIST, _SENS_Q_Y_WRIST, _SENS_Q_Z_WRIST)
-            ], dtype=np.float32)
-            parts.append(joint_pos)
+            parts.append(sd[self._sl_joints])
         return np.concatenate(parts).astype(np.float32)
 
     def _sample_trajectory(self) -> tuple:
@@ -469,6 +499,12 @@ class PingPongEnv(gym.Env):
         Rejects trajectories that clip the net (z < NET_Z+margin at x=0).
         Falls back to a safe default after 300 failed attempts.
         """
+        # difficulty=0: solo palle lente (t_min=0.55s), spin debole (5 rad/s)
+        # difficulty=1: range completo (t_min=0.30s), spin pieno (25 rad/s)
+        _T_MIN_EASY = 0.55
+        t_min   = _T_MIN_EASY - self._difficulty * (_T_MIN_EASY - _T_FLIGHT[0])
+        spin_lim = 5.0 + self._difficulty * (LAUNCH_SPIN - 5.0)
+
         rng = self._rng
         for _ in range(300):
             x0 = rng.uniform(*_SPAWN_X)
@@ -476,7 +512,7 @@ class PingPongEnv(gym.Env):
             z0 = rng.uniform(*_SPAWN_Z)
             xT = rng.uniform(*_LAND_X)
             yT = rng.uniform(*_LAND_Y)
-            t  = rng.uniform(*_T_FLIGHT)
+            t  = rng.uniform(t_min, _T_FLIGHT[1])
 
             vx = (xT - x0) / t
             vy = (yT - y0) / t
@@ -493,7 +529,7 @@ class PingPongEnv(gym.Env):
             if z_at_net < NET_Z + 0.05:
                 continue
 
-            return x0, y0, z0, vx, vy, vz
+            return x0, y0, z0, vx, vy, vz, spin_lim
 
         # Fallback: guaranteed safe trajectory
         x0, y0, z0 = -0.60, 0.0, TABLE_Z + 0.40
@@ -501,13 +537,13 @@ class PingPongEnv(gym.Env):
         vx = (xT - x0) / t
         vy = 0.0
         vz = (TABLE_Z - z0) / t + 0.5 * _G * t
-        return x0, y0, z0, vx, vy, vz
+        return x0, y0, z0, vx, vy, vz, spin_lim
 
     def _denormalize_action(self, action: np.ndarray) -> np.ndarray:
         t = (action + 1.0) / 2.0
         return self._act_low + t * (self._act_high - self._act_low)
 
-    def _cartesian_to_joints(self, cart: np.ndarray) -> np.ndarray:
+    def _cartesian_to_joints(self, cart: np.ndarray, elbow_up: bool = True) -> np.ndarray:
         """
         Analytic IK for the 6-DOF arm (spherical-wrist decoupling).
 
@@ -516,7 +552,9 @@ class PingPongEnv(gym.Env):
           Wrist (x/y/z joints) co-located at end of L2+L3 chain.
           Racket center at -0.18 m along wrist x-axis.
 
-        cart = [x_w, y_w, z_w, roll, pitch, yaw]  (world frame, racket center)
+        cart      = [x_w, y_w, z_w, roll, pitch, yaw]  (world frame, racket center)
+        elbow_up  = True  → q_elbow > 0 (elbow bends upward, default)
+                    False → q_elbow < 0 (elbow bends downward, better for torso zone)
         """
         x_w, y_w, z_w, roll, pitch, yaw = cart
 
@@ -548,9 +586,9 @@ class PingPongEnv(gym.Env):
         #   wrist_base.xy = R_z(q_waist) @ [-r_eff, 0] → q_waist = arctan2(-y_r, -x_r)
         q_waist = np.arctan2(-y_r, -x_r)
 
-        # Step 5: 2R elbow-up IK in the arm plane
+        # Step 5: 2R IK in the arm plane
         D = np.clip((r_eff**2 + z_eff**2 - L2**2 - L3**2) / (2 * L2 * L3), -1.0, 1.0)
-        q_elbow    = np.arccos(D)   # elbow-up (+), consistent with HOME_QPOS q_elbow=+1.0
+        q_elbow    = np.arccos(D) if elbow_up else -np.arccos(D)
         q_shoulder = (np.arctan2(z_eff, r_eff)
                       - np.arctan2(L3 * np.sin(q_elbow), L2 + L3 * np.cos(q_elbow)))
 
@@ -572,6 +610,142 @@ class PingPongEnv(gym.Env):
         joints = np.array([q_waist, q_shoulder, q_elbow,
                            q_x_wrist, q_y_wrist, q_z_wrist], dtype=np.float32)
         return np.clip(joints, JOINT_LOW, JOINT_HIGH).astype(np.float32)
+
+    def _cartesian_to_joints_7dof(
+        self,
+        cart: np.ndarray,
+        ball_pos: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
+        """
+        Analytic IK per il braccio a 7 DOF con arm-angle parameterization.
+
+        Catena cinematica (base frame, yaw=π in world):
+          waist(z) → shoulder_pitch(y) → shoulder_roll(x_arm)  ← DOF EXTRA
+          → elbow_pitch(y_arm) → x_wrist → y_wrist → z_wrist
+
+        Il giunto shoulder_roll crea 1 DOF di ridondanza: per una qualsiasi
+        posizione del centro polso esiste una famiglia 1-parametrica di soluzioni
+        parameterizzate dall'arm-angle ψ (rotazione del piano del braccio attorno
+        all'asse spalla→polso).  Qui ψ viene scelto automaticamente per tenere
+        il gomito LONTANO dalla palla, riducendo il rischio di arm hit nella
+        zona torso.
+
+        NOTE — per usare questo metodo servono anche:
+          • nuovo giunto shoulder_roll nel MJCF (tra shoulder e elbow)
+          • HOME_QPOS a 7 elementi  (aggiungere 0.0 in posizione 2)
+          • JOINT_LOW/HIGH a 7 elementi (aggiungere ±SHOULDER_ROLL_LIM)
+          • data.ctrl di dimensione 7 (automatico dopo cambio MJCF)
+          • in joints mode: azione e osservazione a 7 DOF (rompe i pesi)
+          • in cartesian mode: azione e osservazione INVARIATE  ← compatibile
+        """
+        x_w, y_w, z_w, roll, pitch, yaw = cart
+
+        # ── Step 1: orientazione desiderata + centro polso ─────────────────
+        R_des_world   = _Rotation.from_euler('xyz', [roll, pitch, yaw])
+        L_handle      = 0.18
+        p_wrist_world = (np.array([x_w, y_w, z_w])
+                         + L_handle * R_des_world.as_matrix()[:, 0])
+
+        # ── Step 2: trasformazione in base frame (identica alla 6-DOF) ─────
+        x_r = -(p_wrist_world[0] - 1.60)
+        y_r = -p_wrist_world[1]
+        z_r =  p_wrist_world[2]
+
+        L1, L2, L3 = 1.60, 0.70, 0.70
+        p_shoulder = np.array([0.0, 0.0, L1])
+        p_wrist_b  = np.array([x_r, y_r, z_r])
+
+        # ── Step 3: vettore spalla→polso ───────────────────────────────────
+        v_sw = p_wrist_b - p_shoulder
+        d    = float(np.linalg.norm(v_sw))
+        d    = max(d, 1e-6)
+        e_sw = v_sw / d                         # versore spalla→polso
+
+        # ── Step 4: angolo di gomito (invariante rispetto a ψ) ─────────────
+        # La distanza spalla-polso determina univocamente q_elbow tramite
+        # la legge dei coseni — l'arm-angle non cambia questa relazione.
+        D_elbow = np.clip((d**2 - L2**2 - L3**2) / (2 * L2 * L3), -1.0, 1.0)
+        q_elbow = np.arccos(D_elbow)            # elbow-up, coerente con 6-DOF
+
+        # ── Step 5: frame di riferimento per l'arm-angle ψ ─────────────────
+        # q_waist iniziale (dal polso, come nel 6-DOF) serve per definire
+        # l'asse y del piano del braccio — il riferimento per ψ=0.
+        q_waist_init = np.arctan2(-y_r, -x_r)
+        # e_arm_perp: asse y del frame braccio dopo la rotazione waist —
+        #             è la direzione "laterale" (fuori dal piano del braccio).
+        e_arm_perp = np.array([-np.sin(q_waist_init), np.cos(q_waist_init), 0.0])
+        # e_ref: direzione "elbow-up" nel piano del braccio, perpendicolare a e_sw.
+        #        cross(e_sw, e_arm_perp) riproduce la soluzione elbow-up del 6-DOF
+        #        quando ψ=0 (il segno è critico: inverso di cross(e_arm_perp, e_sw)).
+        e_ref = np.cross(e_sw, e_arm_perp)
+        e_ref_norm = np.linalg.norm(e_ref)
+        if e_ref_norm < 1e-6:                   # e_sw quasi parallelo a e_arm_perp
+            e_ref = np.array([0.0, 0.0, -1.0])  # fallback verso il basso
+        else:
+            e_ref = e_ref / e_ref_norm
+        # e_perp = e_arm_perp: ψ positivo porta il gomito nel senso di e_arm_perp
+        e_perp = e_arm_perp
+
+        # ── Step 6: scelta di ψ per evitare l'arm hit ──────────────────────
+        # Strategia: swing del gomito nella direzione OPPOSTA alla y della palla
+        # (in world frame) → gomito si allontana dalla palla.
+        # Offset extra nella zona torso (x_r piccolo) anche quando la palla è centrata.
+        if ball_pos is not None:
+            psi = float(np.clip(float(ball_pos[1]) * 1.5, -np.pi / 3, np.pi / 3))
+            if abs(x_r) < 0.5:                  # zona torso: spinta laterale fissa
+                direction = np.sign(psi) if abs(psi) > 1e-6 else 1.0
+                psi = float(np.clip(psi + direction * 0.40, -np.pi / 3, np.pi / 3))
+        else:
+            psi = 0.0                            # nessun hint → piano 6-DOF (ψ=0)
+
+        # ── Step 7: posizione del gomito in base frame ─────────────────────
+        # Il gomito si trova sul cerchio di centro (p_shoulder + proj e_sw)
+        # con raggio L2*sin(alpha), dove alpha è l'angolo spalla del triangolo.
+        cos_alpha = np.clip((d**2 + L2**2 - L3**2) / (2 * d * L2), -1.0, 1.0)
+        alpha     = np.arccos(cos_alpha)
+        # e_n: versore dalla retta spalla-polso verso il gomito, ruotato di ψ
+        e_n     = np.cos(psi) * e_ref + np.sin(psi) * e_perp
+        p_elbow = p_shoulder + L2 * (np.cos(alpha) * e_sw + np.sin(alpha) * e_n)
+
+        # ── Step 8: q_waist dalla direzione orizzontale del gomito ──────────
+        q_waist = np.arctan2(-p_elbow[1], -p_elbow[0])
+
+        # ── Step 9: q_shoulder_pitch dalla direzione dell'avambraccio ───────
+        v_ua    = (p_elbow - p_shoulder) / L2   # versore upper arm, base frame
+        R_w_inv = _Rotation.from_euler('z', -q_waist)
+        v_ua_arm = R_w_inv.apply(v_ua)          # in post-waist frame (y ≈ 0)
+        q_shoulder_pitch = np.arctan2(v_ua_arm[2], -v_ua_arm[0])
+
+        # ── Step 10: q_shoulder_roll dalla direzione del forearm ────────────
+        # Nel frame post-(waist + shoulder_pitch), il forearm segue:
+        #   v_fa = R_x(q_sr) @ R_y(q_ep) @ [-1,0,0]
+        #        = [-cos(q_ep),  -sin(q_sr)*sin(q_ep),  cos(q_sr)*sin(q_ep)]
+        # Dalla componente y e z di v_fa in quel frame ricaviamo q_sr.
+        v_fa   = (p_wrist_b - p_elbow) / L3     # versore forearm, base frame
+        R_arm2 = (_Rotation.from_euler('z', q_waist)
+                  * _Rotation.from_euler('y', q_shoulder_pitch))
+        v_fa_sp = R_arm2.inv().apply(v_fa)      # in post-(waist+sp) frame
+        q_shoulder_roll = np.arctan2(-v_fa_sp[1], v_fa_sp[2])
+
+        # ── Step 11: wrist decoupling (ora include shoulder_roll) ───────────
+        R_arm_full = (_Rotation.from_euler('z', q_waist)
+                      * _Rotation.from_euler('y', q_shoulder_pitch)
+                      * _Rotation.from_euler('x', q_shoulder_roll)
+                      * _Rotation.from_euler('y', q_elbow))
+        R_des_base = _Rotation.from_euler('z', np.pi) * R_des_world
+        R_wrist    = R_arm_full.inv() * R_des_base
+        q_x_wrist, q_y_wrist, q_z_wrist = R_wrist.as_euler('XYZ')
+
+        # ── Clip ai limiti di giunto ────────────────────────────────────────
+        # SHOULDER_ROLL_LIM va aggiunto alle costanti globali e al MJCF.
+        SHOULDER_ROLL_LIM = np.pi / 2           # ±90°: range fisicamente sensato
+        joints = np.array([
+            q_waist, q_shoulder_pitch, q_shoulder_roll, q_elbow,
+            q_x_wrist, q_y_wrist, q_z_wrist,
+        ], dtype=np.float32)
+        low  = np.array([-3.14, -3.14, -SHOULDER_ROLL_LIM, -3.14, -1.6, -1.6, -1.6])
+        high = np.array([ 3.14,  3.14,  SHOULDER_ROLL_LIM,  3.14,  1.6,  1.6,  1.6])
+        return np.clip(joints, low, high).astype(np.float32)
 
     def _classify_contacts(self) -> dict:
         """Classify active contacts involving the ball, plus racket-table contacts."""
@@ -625,12 +799,6 @@ class PingPongEnv(gym.Env):
             reward += r_proximity
             info["r_proximity"] = r_proximity
 
-            # Penalità soft: racchetta vicina al torso (compenetrazione arm disabilitata in fisica)
-            # L'agente impara a non parcheggiare il braccio dentro il torso per palle centrali.
-            dist_to_torso = float(np.linalg.norm(racket_pos[:2] - _TORSO_XY))
-            r_torso_prox  = -W_TORSO_PROX * float(np.exp(-dist_to_torso / TORSO_PROX_SCALE))
-            reward += r_torso_prox
-            info["r_torso_prox"] = r_torso_prox
 
         # ── 2. Contact bonus + velocità palla ────────────────────────────
         if first_contact:
@@ -694,6 +862,9 @@ class PingPongEnv(gym.Env):
         if self._racket_table_hit:
             reward += PENALTY_RACKET_TABLE
             info["penalty_racket_table"] = PENALTY_RACKET_TABLE
+        if self._racket_torso_hit:
+            reward += PENALTY_RACKET_TORSO
+            info["penalty_racket_torso"] = PENALTY_RACKET_TORSO
         if self._own_bounce_count >= 2:
             reward += PENALTY_DOUBLE_BOUNCE
             info["penalty_double_bounce"] = PENALTY_DOUBLE_BOUNCE

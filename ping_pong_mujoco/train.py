@@ -70,9 +70,9 @@ DDPG_KWARGS = dict(
 
 PRESET_CONFIGS: dict[str, dict[str, object]] = {
     "cartesian_fast": {
-        "timesteps": 20_000_000,
+        "timesteps": 50_000_000,
         "device": "cuda",
-        "n_envs": 16,            # post-fix torch (run_train.py): worker commit ~200 MB; 36 proc totali ok
+        "n_envs": 20,            # post-fix torch (run_train.py): worker commit ~200 MB; 36 proc totali ok
         "n_eval_envs": 2,        # 4 eval env
         "vec_env": "subproc",
         "batch_size": 512,       # RTX 3060 Ti 8 GB: 256 era troppo piccolo (GPU al 20%)
@@ -159,13 +159,42 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "realtime_factor": 0.0,
         "action_mode": "joints",
     },
+    "cartesian_curriculum": {
+        "timesteps": 30_000_000,
+        "device": "cuda",
+        "n_envs": 20,
+        "n_eval_envs": 2,
+        "vec_env": "subproc",
+        "batch_size": 512,
+        "learning_starts": 10_000,
+        "learning_rate": 5e-5,        # LR basso: fine-tuning su modello esistente
+        "end_learning_rate": 5e-5,
+        "lr_schedule": False,
+        "train_freq": 1,
+        "train_unit": "step",
+        "gradient_steps": -1,
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 50_000,
+        "eval_episodes": 100,
+        "realtime_factor": 0.0,
+        "action_mode": "cartesian",
+        "model": None,
+        "resume": True,
+        "curriculum": True,
+        "curriculum_start_difficulty": 0.3,  # parte già semi-difficile (modello non è a zero)
+        "curriculum_end_fraction": 0.70,     # difficoltà=1.0 al 70% della sessione
+    },
     "visual_eval": {
         "eval": True,
         "realtime_factor": 1.0,
         "eval_episodes": 20,
         "model": None,
         "action_mode": "cartesian",
-        "model": "models_mujoco\cartesian6\latest_model.zip",
+        "model": None,
     },
     "debug": {
         "timesteps": 10_000,
@@ -285,6 +314,61 @@ class TqdmProgressCallback(BaseCallback):
             self._pbar = None
 
 
+# ── Curriculum ────────────────────────────────────────────────────────────
+
+class CurriculumCallback(BaseCallback):
+    """
+    Aumenta linearmente la difficoltà dell'ambiente da start_difficulty a 1.0
+    nell'arco della sessione di training corrente.
+
+    - Prima del warmup (fraction < warmup=0.05): difficoltà fissa a start_difficulty
+    - Tra warmup e end_fraction: rampa lineare → 1.0
+    - Dopo end_fraction: difficoltà fissa a 1.0
+    - Eval env: sempre a difficoltà 1.0 (non viene toccato)
+    """
+
+    def __init__(
+        self,
+        session_timesteps: int,
+        start_difficulty: float = 0.3,
+        warmup_fraction: float = 0.05,
+        end_fraction: float = 0.70,
+        verbose: int = 1,
+    ):
+        super().__init__(verbose)
+        self._session_ts        = session_timesteps
+        self._start_difficulty  = start_difficulty
+        self._warmup            = warmup_fraction
+        self._end               = end_fraction
+        self._current_difficulty = -1.0   # forza aggiornamento al primo step
+        self._start_ts           = 0
+
+    def _on_training_start(self) -> None:
+        self._start_ts = self.num_timesteps
+        self._apply(self._start_difficulty)
+
+    def _on_step(self) -> bool:
+        progress = (self.num_timesteps - self._start_ts) / max(1, self._session_ts)
+        if progress < self._warmup:
+            d = self._start_difficulty
+        elif progress >= self._end:
+            d = 1.0
+        else:
+            t = (progress - self._warmup) / (self._end - self._warmup)
+            d = self._start_difficulty + t * (1.0 - self._start_difficulty)
+
+        if abs(d - self._current_difficulty) >= 0.01:
+            self._apply(d)
+        self.logger.record("curriculum/difficulty", self._current_difficulty)
+        return True
+
+    def _apply(self, difficulty: float) -> None:
+        self._current_difficulty = difficulty
+        self.training_env.env_method("set_difficulty", difficulty)
+        if self.verbose >= 1:
+            print(f"[Curriculum] difficulty → {difficulty:.2f}  ({self.num_timesteps:,} steps)")
+
+
 # ── Run naming ─────────────────────────────────────────────────────────────
 
 def _run_prefix(action_mode: str) -> str:
@@ -356,7 +440,8 @@ def make_env(seed: int = 0, render: bool = False, realtime_factor: float = 0.0,
              log_dir: Path = MODEL_DIR, action_mode: str = "cartesian",
              max_episode_steps: int = 500,
              control_freq_hz: int = 50,
-             sim_freq_hz: int = 1000) -> PingPongEnv:
+             sim_freq_hz: int = 1000,
+             difficulty: float = 1.0) -> PingPongEnv:
     env = PingPongEnv(
         max_episode_steps = max_episode_steps,
         control_freq_hz   = control_freq_hz,
@@ -365,6 +450,7 @@ def make_env(seed: int = 0, render: bool = False, realtime_factor: float = 0.0,
         seed              = seed,
         realtime_factor   = realtime_factor,
         action_mode       = action_mode,
+        difficulty        = difficulty,
     )
     log_dir.mkdir(parents=True, exist_ok=True)
     return Monitor(env, str(log_dir / f"monitor_{seed}"))
@@ -376,6 +462,7 @@ def make_env_fn(
     args: argparse.Namespace,
     *,
     render: bool = False,
+    difficulty: float = 1.0,
 ) -> Callable[[], PingPongEnv]:
     def _factory() -> PingPongEnv:
         return make_env(
@@ -387,6 +474,7 @@ def make_env_fn(
             max_episode_steps=args.max_episode_steps,
             control_freq_hz=args.control_freq_hz,
             sim_freq_hz=args.sim_freq_hz,
+            difficulty=difficulty,
         )
     return _factory
 
@@ -463,7 +551,8 @@ def train(args: argparse.Namespace) -> None:
     print("=" * 60)
 
     # ── Environments ──────────────────────────────────────────────────────
-    train_env_fns = [make_env_fn(i, run_dir, args) for i in range(args.n_envs)]
+    init_difficulty = args.curriculum_start_difficulty if args.curriculum else 1.0
+    train_env_fns = [make_env_fn(i, run_dir, args, difficulty=init_difficulty) for i in range(args.n_envs)]
     VecEnvCls = SubprocVecEnv if args.vec_env == "subproc" else DummyVecEnv
     train_env = VecEnvCls(train_env_fns) if args.n_envs > 1 else DummyVecEnv(train_env_fns)
 
@@ -625,7 +714,15 @@ def train(args: argparse.Namespace) -> None:
         eval_cb.best_mean_reward = _prev_best
         print(f"Eval callback: best_mean_reward ripristinato a {_prev_best:.2f}")
 
-    callbacks = CallbackList([checkpoint_cb, eval_cb, RollingFPSCallback(window_seconds=60.0), TqdmProgressCallback()])
+    cb_list = [checkpoint_cb, eval_cb, RollingFPSCallback(window_seconds=60.0), TqdmProgressCallback()]
+    if args.curriculum:
+        cb_list.append(CurriculumCallback(
+            session_timesteps      = args.timesteps,
+            start_difficulty       = args.curriculum_start_difficulty,
+            end_fraction           = args.curriculum_end_fraction,
+            verbose                = 1,
+        ))
+    callbacks = CallbackList(cb_list)
 
     # ── Training ──────────────────────────────────────────────────────────
     try:
@@ -744,7 +841,10 @@ def main() -> None:
     parser.add_argument("--model",              type=str,   default=None,
                         help="Path to a model .zip or a run folder")
     parser.add_argument("--eval-episodes",      type=int,   default=20)
-    parser.add_argument("--render-eval",        action="store_true")
+    parser.add_argument("--render-eval",                 action="store_true")
+    parser.add_argument("--curriculum",                  action="store_true")
+    parser.add_argument("--curriculum-start-difficulty", type=float, default=0.3)
+    parser.add_argument("--curriculum-end-fraction",     type=float, default=0.70)
     parser.add_argument("--realtime-factor",    type=float, default=0.0)
     parser.add_argument("--action-mode",        type=str,   default="cartesian",
                         choices=["cartesian", "joints"])
