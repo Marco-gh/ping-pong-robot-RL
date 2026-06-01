@@ -928,11 +928,11 @@ class PingPongEnv(gym.Env):
             import mujoco.viewer
             self._renderer = mujoco.viewer.launch_passive(self.model, self.data)
             ball_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "ball")
-            self._renderer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
-            self._renderer.cam.trackbodyid = ball_id
-            self._renderer.cam.distance = 4.0
-            self._renderer.cam.azimuth = 135
+            self._renderer.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+            self._renderer.cam.distance  = 5.5
+            self._renderer.cam.azimuth   = 160
             self._renderer.cam.elevation = -20
+            self._renderer.cam.lookat[:] = [0.0, 0.0, 0.85]
         except Exception as e:
             print(f"[PingPongEnv] Viewer unavailable: {e}")
             self._renderer = None
