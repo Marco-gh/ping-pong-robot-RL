@@ -31,7 +31,7 @@
     <physics name="default_physics" type="ode">
       <max_step_size>0.002</max_step_size>
       <real_time_factor>1</real_time_factor>
-      <real_time_update_rate>1</real_time_update_rate>
+      <real_time_update_rate>500</real_time_update_rate>
     </physics>
 
     <light name="sun" type="directional">
@@ -357,10 +357,10 @@
         <sensor name="ball_contact_sensor" type="contact">
           <contact>
             <collision>ball_collision</collision>
-            <topic>/ball/contacts</topic>
           </contact>
+          <topic>/ball/contacts</topic>
           <always_on>true</always_on>
-          <update_rate>100</update_rate>
+          <update_rate>0</update_rate>
         </sensor>
 
         <visual name="visual">

@@ -203,7 +203,8 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "eval": True,
         "realtime_factor": 1.0,
         "eval_episodes": 20,
-        "model": "models_mujoco\cartesian6\latest_model.zip",
+        #"model": "models_mujoco\cartesian6\latest_model.zip",
+        "model": "models_mujoco/cartesian6/latest_model.zip",
         "action_mode": "cartesian",
     },
     "debug": {

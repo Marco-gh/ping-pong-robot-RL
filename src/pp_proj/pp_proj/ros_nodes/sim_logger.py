@@ -128,15 +128,23 @@ class SimLogger:
         if not bd:
             return
         sub = f' sub={steps_executed}/{n_steps}' if steps_executed is not None else ''
+        total = float(bd.get('total', 0.0))
+        done = bool(bd.get('done', False))
+        hit_bonus = float(bd.get('hit_bonus', 0.0))
+        dist_shaping = float(bd.get('dist_shaping', 0.0))
+        approach = float(bd.get('approach', 0.0))
+        vx_toward = float(bd.get('vx_toward', 0.0))
+        z_safe = float(bd.get('z_safe', 0.0))
+        terminal = float(bd.get('terminal', 0.0))
         self._f_reward.write(
             f'[shot={shot:4d} step={ep_step:3d}]{sub} '
-            f'total={bd["total"]:+.4f} done={bd["done"]} | '
-            f'hit={bd["hit_bonus"]:+.4f} '
-            f'shape={bd["dist_shaping"]:+.4f} '
-            f'appr={bd["approach"]:+.4f} '
-            f'vx={bd["vx_toward"]:+.4f} '
-            f'z={bd["z_safe"]:+.4f} '
-            f'term={bd["terminal"]:+.4f}\n'
+            f'total={total:+.4f} done={done} | '
+            f'hit={hit_bonus:+.4f} '
+            f'shape={dist_shaping:+.4f} '
+            f'appr={approach:+.4f} '
+            f'vx={vx_toward:+.4f} '
+            f'z={z_safe:+.4f} '
+            f'term={terminal:+.4f}\n'
         )
 
     # ------------------------------------------------------------------ #

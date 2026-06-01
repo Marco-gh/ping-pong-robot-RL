@@ -3,7 +3,7 @@ from pp_proj.launch.config import (
     MIN_BALL_X, MAX_BALL_X,
     MIN_BALL_Y, MAX_BALL_Y,
     MIN_BALL_Z, MAX_BALL_Z,
-    TABLETOP_HEIGHT, NET_HEIGHT, BALL_RADIUS,
+    TABLETOP_HEIGHT, NET_HEIGHT, BALL_RADIUS, RACKET_LINK_RADIUS,
 )
 
 # Reward values
@@ -11,6 +11,9 @@ RACKET_HIT_REWARD = 25.0
 POINT_SCORED_REWARD = 100.0
 POINT_LOST_REWARD = -10.0
 FAULT_REWARD = -5.0
+
+FALLBACK_RACKET_HIT_DIST = RACKET_LINK_RADIUS + BALL_RADIUS + 0.04
+FALLBACK_TABLE_TOUCH_Z = TABLETOP_HEIGHT + BALL_RADIUS + 0.03
 
 DIST_SHAPING_SCALE = 3.0
 APPROACH_REWARD_SCALE = 0.25
@@ -93,7 +96,8 @@ class PingPongReferee:
                     _log('table_own', True, reason)
                     return True, reason, POINT_LOST_REWARD
 
-            if 'table_top_opponent_collision' in pair:
+            # SDF usa 'table_top_other_collision' per il campo avversario
+            if 'table_top_other_collision' in pair or 'table_top_opponent_collision' in pair:
                 if self._racket_hit:
                     reason = 'Punto valido: pallina a terra nel campo avversario.'
                     _log('table_opp', True, reason)
@@ -123,7 +127,10 @@ class PingPongReferee:
                 _log('net', False)
                 return False, '', 0.0
 
-        raise RuntimeError(f'Contatto non previsto: {pair}')
+            # Contatto con oggetto non rilevante (gambe tavolo, ecc.): ignora senza crashare
+            self._logger.debug(f'Contatto ignorato: {pair}')
+
+        return False, '', 0.0
 
     def get_reward(self, ball_pos, ball_vel, racket_pos, racket_vel) -> tuple[bool, float]:
 
@@ -163,12 +170,34 @@ class PingPongReferee:
             bd['terminal'] = terminal
             return _done(terminal, f'Pallina fuori dai limiti ({oob_reason})')
 
+        # Fallback posizionale: la pallina è scesa sotto il piano del tavolo (0.5m).
+        # Termina l'episodio quando il contact bridge non funziona o i contatti non arrivano.
+        if ball_pos[2] < 0.5:
+            terminal = POINT_LOST_REWARD if self._racket_hit else 0.0
+            bd['terminal'] = terminal
+            return _done(terminal, f'Pallina caduta (z={ball_pos[2]:.2f} < 0.5)')
+
         if racket_pos is None or not np.all(np.isfinite(racket_pos)):
             self._logger.warning('racket_pos non valida in get_reward.', terminal_reward=0.0)
             return _done(reward)
 
         if not np.all(np.isfinite(racket_vel)):
             racket_vel = np.zeros(3, dtype=np.float64)
+
+        dist_to_racket = float(np.linalg.norm(ball_pos - racket_pos))
+        if not self._racket_hit and np.isfinite(dist_to_racket) and dist_to_racket <= FALLBACK_RACKET_HIT_DIST:
+            # Fallback when Gazebo contact callbacks are late/missed: recognize the
+            # first hit from geometry + approach instead of leaving the episode in shaping-only mode.
+            approach_vec = ball_pos - racket_pos
+            approach_norm = np.linalg.norm(approach_vec)
+            if approach_norm > 1e-6:
+                closing_speed = float(np.dot(ball_vel - racket_vel, approach_vec / approach_norm))
+                if closing_speed < 0.0:
+                    self._racket_hit = True
+                    self._hit_bonus_pending = True
+                    self._logger.info(
+                        f'Fallback racket hit detected (dist={dist_to_racket:.3f}m, closing={closing_speed:.3f}m/s).'
+                    )
 
         if not self._racket_hit:
             if self._has_bounced:
@@ -211,6 +240,9 @@ class PingPongReferee:
             if ball_pos[2] > min_safe_z:
                 bd['z_safe'] = POST_HIT_Z_REWARD
                 reward += POST_HIT_Z_REWARD
+
+            if ball_pos[2] <= FALLBACK_TABLE_TOUCH_Z and ball_pos[0] <= 0.0 and ball_vel[2] <= 0.0:
+                return _done(POINT_SCORED_REWARD, 'Punto valido: palla a terra nel campo avversario.')
 
         self.last_reward_breakdown = {**bd, 'total': reward, 'done': False}
         return False, reward

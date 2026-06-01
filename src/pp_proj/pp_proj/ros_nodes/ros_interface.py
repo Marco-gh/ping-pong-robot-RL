@@ -6,17 +6,19 @@ from rclpy.node import Node
 from std_msgs.msg import Float64, Bool
 from geometry_msgs.msg import PoseStamped
 from std_srvs.srv import Trigger
+from ros_gz_interfaces.srv import ControlWorld
 from tf2_msgs.msg import TFMessage
-from pp_proj_interfaces.srv import StepSim
+from pp_proj_interfaces.msg import StepInfo
 from scipy.spatial.transform import Rotation
 import pp_proj.ros_nodes.kinematic as kin
 from pp_proj.launch.config import *
-from pp_proj.ros_nodes.sim_logger import SimLogger
 
 RESET_EPISODE_WAIT_DEADLINE = 5
 RESET_EPISODE_WAIT_POLLING_TIME = 0.001
 
-STEP_SIMULATION_WAIT_DEADLINE = 1
+# Timeout di sicurezza per step_simulation(): se il SimulationManager non pubblica
+# entro questo tempo qualcosa è andato storto (simulation bloccata, reset in corso, ecc.)
+STEP_INFO_TIMEOUT = 1.0
 
 class RosInterface(Node):
 
@@ -71,54 +73,58 @@ class RosInterface(Node):
             qos_reliable,
         )
 
+        self.create_subscription(
+            StepInfo,
+            '/simulation_manager/step_info',
+            self._step_info_cb,
+            qos_reliable,
+        )
+
         # ============================================================
         # Service clients:
         #  - reset_episode (to SimulationManager)
-        #  - step_sim (to SimulationManager)
+        #  - world control (Gazebo unpause watchdog)
         # ============================================================
 
         self._reset_episode_client = self.create_client(
             Trigger,
             '/simulation_manager/reset_episode',
         )
-
-        self._step_sim_client = self.create_client(
-            StepSim,
-            '/simulation_manager/step_sim',
+        self._control_world_client = self.create_client(
+            ControlWorld,
+            '/world/ping_pong_world/control',
         )
 
         # ============================================================
-        # Internal variables:
-        #  - ball pose
-        #  - racket pose + rpy
-        #  - monitor racket pose + rpy from FK
+        # Internal variables
         # ============================================================
 
+        # Pose state (aggiornato dai callback ROS)
         self._ball_pos = np.zeros(3, dtype=np.float32)
         self._racket_pos = np.zeros(3, dtype=np.float32)
         self._racket_rpy = np.zeros(3, dtype=np.float32)
 
-        # Racket position and orientation calculate from joint positions using FK and 
-        # used to monitor the difference with the desired pose from the agent.
-        self._racket_pos_monitor = np.zeros(3, dtype=np.float32)
-        self._racket_rpy_monitor = np.zeros(3, dtype=np.float32)
+        # Velocità stimate via differenze finite + EMA (α=0.8)
+        self._ball_vel = np.zeros(3, dtype=np.float32)
+        self._racket_vel = np.zeros(3, dtype=np.float32)
+        self._racket_angvel = np.zeros(3, dtype=np.float32)
+
+        # Stato precedente per le differenze finite
+        self._ball_prev_pos: np.ndarray | None = None
+        self._ball_prev_time: float = 0.0
+        self._racket_prev_pos: np.ndarray | None = None
+        self._racket_prev_rpy: np.ndarray | None = None
+        self._racket_prev_time: float = 0.0
 
         # Segnalato dal SimulationManager quando reset_episode è completato
-        # (palla posizionata, sim in pausa pronta a partire).
         self._episode_ready = False
 
-        # Cache dell'ultimo risultato di step_sim, letta da get_reward_and_done()
+        # Cache dell'ultimo StepInfo ricevuto da SimulationManager
         self._last_reward: float = 0.0
         self._last_episode_done: bool = False
         self._last_termination_reason: str = ''
-
-        # Snapshot di ball/racket catturati subito dopo che step_sim risponde.
-        # Usati da log_obs_comparison per confrontare con ciò che get_state restituisce all'env.
-        self._ball_pos_post_step: np.ndarray = None
-        self._racket_pos_post_step: np.ndarray = None
-        self._racket_rpy_post_step: np.ndarray = None
-
-        self._sim_logger = SimLogger(self.get_logger())
+        # Event sbloccato ogni volta che arriva un nuovo StepInfo (usato da step_simulation)
+        self._step_info_event = threading.Event()
 
         # ====== END OF INIT ============================================================
 
@@ -130,32 +136,35 @@ class RosInterface(Node):
     # ============================================================
 
     def _ball_cb(self, msg: PoseStamped):
-        """Updates ball position from the pose message."""
-
+        """Updates ball position and estimates ball velocity via finite differences (EMA α=0.8)."""
         ball_pos = np.array(
-            [
-                msg.pose.position.x,
-                msg.pose.position.y,
-                msg.pose.position.z,
-            ],
+            [msg.pose.position.x, msg.pose.position.y, msg.pose.position.z],
             dtype=np.float64,
         )
-
         if not np.all(np.isfinite(ball_pos)):
             self.get_logger().warning(f'Ball Pose invalid: {ball_pos}.')
             return
 
+        now = self.get_clock().now().nanoseconds * 1e-9
         with self._lock:
-            # Writer: ROS Executor Thread (Gazebo topic) | Reader: Gym Main Thread (get_state)
+            if self._ball_prev_pos is not None:
+                dt = now - self._ball_prev_time
+                if 1e-4 < dt < 0.5:
+                    vel = (ball_pos - self._ball_prev_pos) / dt
+                    self._ball_vel = (0.8 * vel + 0.2 * self._ball_vel).astype(np.float32)
             self._ball_pos = ball_pos.astype(np.float32)
+            self._ball_prev_pos = ball_pos.copy()
+            self._ball_prev_time = now
 
     def _racket_cb(self, msg: TFMessage):
-        """Extracts racket_link pose from the world dynamic_pose/info TFMessage.
-        racket_link is always the last transform (child_frame_id is empty in this topic).
-        """
+        """Extracts racket_link pose and estimates linear/angular velocity via finite differences (EMA α=0.8)."""
         if not msg.transforms:
             return
-        tf = msg.transforms[-1]
+        tf = next(
+            (candidate for candidate in msg.transforms
+             if getattr(candidate, 'child_frame_id', '').endswith('racket_link')),
+            msg.transforms[-1],
+        )
         t = tf.transform.translation
         r = tf.transform.rotation
         racket_pos = np.array([t.x, t.y, t.z], dtype=np.float64)
@@ -165,52 +174,61 @@ class RosInterface(Node):
         if not np.all(np.isfinite(quat)) or np.linalg.norm(quat) < 1e-8:
             return
         racket_rpy = Rotation.from_quat(quat).as_euler('xyz', degrees=False)
+
+        now = self.get_clock().now().nanoseconds * 1e-9
         with self._lock:
-            # Writer: ROS Executor Thread (Gazebo topic) | Reader: Gym Main Thread (get_state)
+            if self._racket_prev_pos is not None:
+                dt = now - self._racket_prev_time
+                if 1e-4 < dt < 0.5:
+                    vel = (racket_pos - self._racket_prev_pos) / dt
+                    drpy = racket_rpy - self._racket_prev_rpy
+                    drpy = (drpy + np.pi) % (2 * np.pi) - np.pi  # wrap to [-π, π]
+                    angvel = drpy / dt
+                    self._racket_vel    = (0.8 * vel    + 0.2 * self._racket_vel).astype(np.float32)
+                    self._racket_angvel = (0.8 * angvel + 0.2 * self._racket_angvel).astype(np.float32)
             self._racket_pos = racket_pos.astype(np.float32)
             self._racket_rpy = racket_rpy.astype(np.float32)
+            self._racket_prev_pos  = racket_pos.copy()
+            self._racket_prev_rpy  = racket_rpy.copy()
+            self._racket_prev_time = now
 
     def _episode_ready_cb(self, msg: Bool):
         with self._lock:
-            # Writer: ROS Executor Thread (SimulationManager topic) | Reader: Gym Main Thread (reset_episode wait loop)
             self._episode_ready = bool(msg.data)
 
+    def _step_info_cb(self, msg: StepInfo):
+        """Riceve reward + done pubblicati dal timer real-time di SimulationManager."""
+        with self._lock:
+            self._last_reward = float(msg.reward)
+            self._last_episode_done = bool(msg.episode_done)
+            self._last_termination_reason = msg.message if msg.episode_done else ''
+        self._step_info_event.set()
+
     # ============================================================
-    # API exposed to the RL scripts:
-    #  - get_state
-    #  - get_reward_and_done
-    #  - send_command
-    #  - reset_episode
-    #  - step_simulation
-    #  - wait_for_simulation_manager
+    # API exposed to the inference loop (main.py)
     # ============================================================
 
-    def get_state(self) -> np.ndarray:
+    def get_full_state(self) -> np.ndarray:
         """
-            Returns ball position and racket pose (position + orientation) as a single array:
-
-            [ball_x, ball_y, ball_z,
-             racket_x, racket_y, racket_z,
-             racket_roll, racket_pitch, racket_yaw]
+        Returns 18-D observation matching MuJoCo training format (raw units):
+            [ball_pos(3), ball_vel(3), racket_pos(3), racket_rpy(3), racket_vel(3), racket_angvel(3)]
+        Units: m, m/s, rad, rad/s.
         """
         with self._lock:
-            # Reader: Gym Main Thread (get_state) | Writer: ROS Executor Thread (Gazebo topics - _ball_cb, _dynamic_pose_cb)
-            state = np.concatenate(
-                [
-                    self._ball_pos.copy(),
-                    self._racket_pos.copy(),
-                    self._racket_rpy.copy(),
-                ]
-            ).astype(np.float32)
-
-        return state
+            return np.concatenate([
+                self._ball_pos.copy(),
+                self._ball_vel.copy(),
+                self._racket_pos.copy(),
+                self._racket_rpy.copy(),
+                self._racket_vel.copy(),
+                self._racket_angvel.copy(),
+            ]).astype(np.float32)
 
 
     def get_reward_and_done(self) -> tuple[float, bool]:
-        """
-            Returns reward and episode done flag.
-        """
-        return self._last_reward, self._last_episode_done
+        """Returns reward and episode done flag from the last StepInfo message."""
+        with self._lock:
+            return self._last_reward, self._last_episode_done
 
 
     def send_command(self, target_pose: np.ndarray):
@@ -249,12 +267,26 @@ class RosInterface(Node):
 
     def reset_episode(self):
         """
-            Calls the reset_episode service of the SimulationManager and waits
-            for the ball to be positioned.
+        Chiama il servizio reset_episode di SimulationManager e aspetta
+        che la pallina venga posizionata (episode_ready).
+        Cancella anche l'event step_info per evitare stale signals del
+        vecchio episodio.
         """
         with self._lock:
-            # Writer: Gym Main Thread (here) | Reader: Gym Main Thread (wait loop below), Writer: ROS Executor Thread (SimulationManager topic - _episode_ready_cb)
             self._episode_ready = False
+            self._last_reward = 0.0
+            self._last_episode_done = False
+            self._last_termination_reason = ''
+            # Resetta lo stato per la stima delle velocità: evita che l'EMA
+            # dell'episodio precedente contamini il primo passo del nuovo.
+            self._ball_prev_pos = None
+            self._ball_prev_time = 0.0
+            self._ball_vel = np.zeros(3, dtype=np.float32)
+            self._racket_prev_pos = None
+            self._racket_prev_time = 0.0
+            self._racket_vel    = np.zeros(3, dtype=np.float32)
+            self._racket_angvel = np.zeros(3, dtype=np.float32)
+        self._step_info_event.clear()
 
         self._call_trigger_service(
             self._reset_episode_client,
@@ -281,57 +313,26 @@ class RosInterface(Node):
 
     def step_simulation(self, dt: float):
         """
-            Calls the step_sim service to advance the simulation by dt seconds.
-            Waits for the service response and updates the cached reward and done flag.
+        Modalità real-time: si blocca finché SimulationManager non pubblica
+        il prossimo StepInfo (reward + done) sul topic simulation_manager/step_info.
+        dt è usato come timeout minimo di sicurezza (5× per margine).
         """
-        steps = max(1, int(dt / SIMULATION_STEP_SIZE))
-        req = StepSim.Request()
-        req.n_steps = steps
-
-        event = threading.Event()
-        future = self._step_sim_client.call_async(req)
-        # Aggiunge una funzione chiamata quando il future è completato (ovvero quando
-        # arriva la risposta del servizio) per sbloccare l'attesa.
-        future.add_done_callback(lambda _: event.set())
-
-        # Il thread rimane bloccato qui finché non arriva la risposta del servizio o non scade il timeout.
-        # Messo in pause dal kernel : zero cicli di attesa attiva, solo sleep quando il servizio non ha
-        # ancora risposto.
-        if not event.wait(timeout=STEP_SIMULATION_WAIT_DEADLINE):
-            raise RuntimeError(f'step_sim: timeout dopo {STEP_SIMULATION_WAIT_DEADLINE}s')
-
-        result = future.result()
-        if result is None:
-            raise RuntimeError('step_sim: nessuna risposta')
-
-        self._last_reward = float(result.reward)
-        self._last_episode_done = bool(result.episode_done)
-        self._last_termination_reason = result.message if result.episode_done else ''
-
-        with self._lock:
-            if self._ball_pos is not None:
-                self._ball_pos_post_step = self._ball_pos.copy()
-            if self._racket_pos is not None:
-                self._racket_pos_post_step = self._racket_pos.copy()
-            if self._racket_rpy is not None:
-                self._racket_rpy_post_step = self._racket_rpy.copy()
+        self._unpause_world()
+        self._step_info_event.clear()
+        timeout = max(dt * 5, STEP_INFO_TIMEOUT)
+        if not self._step_info_event.wait(timeout=timeout):
+            self.get_logger().warning(
+                f'step_simulation: nessun StepInfo ricevuto entro {timeout:.2f}s.'
+            )
+            self._unpause_world()
+            self._step_info_event.wait(timeout=0.5)
 
     def wait_for_simulation_manager(self, timeout: float = 60.0):
-        """
-            Waits for the SimulationManager services to be available.
-            Must be called before the first reset.
-        """
-        services = [
-            (self._reset_episode_client, 'reset_episode'),
-            (self._step_sim_client, 'step_sim'),
-        ]
-
-        for client, name in services:
-            if not client.wait_for_service(timeout_sec=timeout):
-                raise RuntimeError(
-                    f'Service {name} not available after {timeout}s'
-                )
-
+        """Aspetta che il servizio reset_episode di SimulationManager sia disponibile."""
+        if not self._reset_episode_client.wait_for_service(timeout_sec=timeout):
+            raise RuntimeError(
+                f'Service reset_episode not available after {timeout}s'
+            )
         return True
 
     # ============================================================
@@ -339,18 +340,6 @@ class RosInterface(Node):
     #  - _call_trigger_service
     #  - _clip_joints
     # ============================================================
-
-    def log_obs_comparison(self, ep: int, step: int, ball_env: np.ndarray,
-                           rack_pos_env: np.ndarray, rack_rpy_env: np.ndarray):
-        if (self._ball_pos_post_step is not None
-                and self._racket_pos_post_step is not None
-                and self._racket_rpy_post_step is not None):
-            self._sim_logger.log_obs(
-                ep, step,
-                ball_env, self._ball_pos_post_step,
-                rack_pos_env, self._racket_pos_post_step,
-                rack_rpy_env, self._racket_rpy_post_step,
-            )
 
     def _call_trigger_service(self, client, name: str, timeout: float = 1.0):
         """
@@ -389,6 +378,18 @@ class RosInterface(Node):
             )
         
         return result
+
+    def _unpause_world(self):
+        """Try to keep Gazebo running; harmless if it is already unpaused."""
+        if not self._control_world_client.wait_for_service(timeout_sec=0.2):
+            return
+
+        req = ControlWorld.Request()
+        req.world_control.pause = False
+        future = self._control_world_client.call_async(req)
+        deadline = time.time() + 0.5
+        while not future.done() and time.time() < deadline:
+            time.sleep(0.01)
 
     def _clip_joints(self, q: np.ndarray) -> np.ndarray:
         """

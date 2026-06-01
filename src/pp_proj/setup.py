@@ -28,6 +28,7 @@ setup(
     entry_points={
         'console_scripts': [
             'simulation_manager = pp_proj.ros_nodes.simulation_manager:main',
+            'rl_agent = pp_proj.rl_agent.main:main',
         ],
     },
 )

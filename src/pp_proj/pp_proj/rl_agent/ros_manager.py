@@ -14,9 +14,9 @@ class RosManager:
     """
     Gestisce RosInterface in un thread separato.
 
-    Serve perché l'ambiente Gymnasium chiama metodi bloccanti
-    come reset_episode(), start_episode() e send_command(),
-    mentre ROS deve continuare a ricevere callback.
+    Il loop di valutazione chiama metodi bloccanti (reset_episode,
+    send_command, step_simulation) mentre ROS deve continuare a
+    ricevere callback: il thread dedicato risolve il conflitto.
     """
 
     def __init__(self):

@@ -61,8 +61,9 @@ def generate_launch_description():
             output='screen',
             arguments=[
 
-                # Contact sensor: Gazebo -> ROS
+                # Contact sensor: Gazebo -> ROS (entrambi i possibili topic path)
                 '/ball/contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts',
+                '/world/ping_pong_world/model/ping_pong_ball/link/ball_link/sensor/ball_contact_sensor/contact@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts',
 
                 # World control services
                 '/world/ping_pong_world/control@ros_gz_interfaces/srv/ControlWorld',
