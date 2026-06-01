@@ -29,7 +29,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 import numpy as np
 import torch
-from stable_baselines3 import DDPG
+from stable_baselines3 import DDPG, SAC
 from stable_baselines3.common.callbacks import (
     BaseCallback,
     CheckpointCallback,
@@ -70,6 +70,27 @@ DDPG_KWARGS = dict(
     # trascurabile perché qui la maggior parte degli episodi termina naturalmente.
     replay_buffer_kwargs = dict(
         optimize_memory_usage      = True,
+        handle_timeout_termination = False,
+    ),
+    verbose = 1,
+)
+
+
+SAC_KWARGS = dict(
+    learning_rate   = 3e-4,
+    buffer_size     = 1_000_000,
+    learning_starts = 10_000,
+    batch_size      = 256,
+    tau             = 0.005,
+    gamma           = 0.99,
+    train_freq      = (1, "step"),
+    gradient_steps  = 1,
+    ent_coef        = "auto",
+    policy_kwargs   = dict(
+        net_arch = [400, 300],
+    ),
+    # SAC gestisce optimize_memory_usage internamente (non supportato via replay_buffer_kwargs).
+    replay_buffer_kwargs = dict(
         handle_timeout_termination = False,
     ),
     verbose = 1,
@@ -131,44 +152,6 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "model": None,
         "resume": False,
     },
-    "single_episode_cartesian": {
-        "timesteps": 2_000_000,
-        "device": "cuda",
-        "n_envs": 1,
-        "vec_env": "dummy",
-        "batch_size": 256,
-        "learning_starts": 10_000,
-        "train_freq": 1,
-        "train_unit": "episode",
-        "gradient_steps": -1,
-        "normalize": True,
-        "max_episode_steps": 500,
-        "control_freq_hz": 50,
-        "sim_freq_hz": 1000,
-        "checkpoint_freq": 50_000,
-        "eval_freq": 20_000,
-        "realtime_factor": 0.0,
-        "action_mode": "cartesian",
-    },
-    "single_episode_joints": {
-        "timesteps": 2_000_000,
-        "device": "cuda",
-        "n_envs": 1,
-        "vec_env": "dummy",
-        "batch_size": 256,
-        "learning_starts": 10_000,
-        "train_freq": 1,
-        "train_unit": "episode",
-        "gradient_steps": -1,
-        "normalize": True,
-        "max_episode_steps": 500,
-        "control_freq_hz": 50,
-        "sim_freq_hz": 1000,
-        "checkpoint_freq": 50_000,
-        "eval_freq": 20_000,
-        "realtime_factor": 0.0,
-        "action_mode": "joints",
-    },
     "cartesian_curriculum": {
         "timesteps": 8_000_000,
         "device": "cuda",
@@ -194,10 +177,42 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "realtime_factor": 0.0,
         "action_mode": "cartesian",
         "model": None,
+        "resume": False,
+        "curriculum": True,
+        "curriculum_start_difficulty": 0,  # parte già semi-difficile (modello non è a zero)
+        "curriculum_end_fraction": 0.7,     # difficoltà=1.0 al 70% della sessione
+    },
+    "cartesian_sac": {
+        "timesteps": 2_000_000,
+        "device": "cuda",
+        "n_envs": 8,
+        "n_eval_envs": 4,
+        "vec_env": "subproc",
+        "batch_size": 512,
+        "buffer_size": 500_000,
+        "learning_starts": 10_000,
+        "learning_rate": 3e-4,
+        "end_learning_rate": 3e-4,
+        "lr_schedule": False,
+        "train_freq": 1,
+        "train_unit": "step",
+        "gradient_steps": -1,
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 50_000,
+        "eval_episodes": 100,
+        "realtime_factor": 0.0,
+        "action_mode": "cartesian",
+        "algo": "sac",
+        "model": None,
         "resume": True,
         "curriculum": True,
-        "curriculum_start_difficulty": 0.7,  # parte già semi-difficile (modello non è a zero)
-        "curriculum_end_fraction": 0.7,     # difficoltà=1.0 al 70% della sessione
+        "curriculum_start_difficulty": 1.0,
+        "curriculum_end_difficulty": 2.0,
+        "curriculum_end_fraction": 0.70,
     },
     "visual_eval": {
         "eval": True,
@@ -206,6 +221,14 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         #"model": "models_mujoco\cartesian6\latest_model.zip",
         "model": "models_mujoco/cartesian6/latest_model.zip",
         "action_mode": "cartesian",
+    },
+    "visual_eval_sac": {
+        "eval": True,
+        "realtime_factor": 1.0,
+        "eval_episodes": 20,
+        "model": "models_mujoco\sac_cartesian5\latest_model.zip",
+        "action_mode": "cartesian",
+        "algo": "sac",
     },
     "debug": {
         "timesteps": 10_000,
@@ -229,6 +252,31 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
 
 
 # ── Callbacks personalizzati ───────────────────────────────────────────────
+
+class LatestModelCallback(BaseCallback):
+    """
+    Saves latest_model.zip, latest_replay_buffer.pkl, and vecnormalize.pkl
+    at every checkpoint interval so the files are always up-to-date after a crash.
+    """
+
+    def __init__(self, run_dir: Path, save_freq: int, normalize: bool = False,
+                 train_env=None, verbose: int = 1):
+        super().__init__(verbose)
+        self._run_dir   = run_dir
+        self._save_freq = save_freq
+        self._normalize = normalize
+        self._train_env = train_env
+
+    def _on_step(self) -> bool:
+        if self.n_calls % self._save_freq == 0:
+            self.model.save(str(self._run_dir / "latest_model"))
+            self.model.save_replay_buffer(str(self._run_dir / "latest_replay_buffer"))
+            if self._normalize and self._train_env is not None:
+                self._train_env.save(str(self._run_dir / "vecnormalize.pkl"))
+            if self.verbose >= 1:
+                print(f"  → latest_model aggiornato ({self.num_timesteps:,} steps)")
+        return True
+
 
 class EvalCallbackWithBuffer(EvalCallback):
     """
@@ -342,6 +390,7 @@ class CurriculumCallback(BaseCallback):
         self,
         session_timesteps: int,
         start_difficulty: float = 0.3,
+        end_difficulty: float = 1.0,
         warmup_fraction: float = 0.05,
         end_fraction: float = 0.70,
         verbose: int = 1,
@@ -349,6 +398,7 @@ class CurriculumCallback(BaseCallback):
         super().__init__(verbose)
         self._session_ts        = session_timesteps
         self._start_difficulty  = start_difficulty
+        self._end_difficulty    = end_difficulty
         self._warmup            = warmup_fraction
         self._end               = end_fraction
         self._current_difficulty = -1.0   # forza aggiornamento al primo step
@@ -366,7 +416,7 @@ class CurriculumCallback(BaseCallback):
             d = 1.0
         else:
             t = (progress - self._warmup) / (self._end - self._warmup)
-            d = self._start_difficulty + t * (1.0 - self._start_difficulty)
+            d = self._start_difficulty + t * (self._end_difficulty - self._start_difficulty)
 
         if abs(d - self._current_difficulty) >= 0.01:
             self._apply(d)
@@ -382,13 +432,15 @@ class CurriculumCallback(BaseCallback):
 
 # ── Run naming ─────────────────────────────────────────────────────────────
 
-def _run_prefix(action_mode: str) -> str:
-    return "joints" if action_mode == "joints" else "cartesian"
+def _run_prefix(action_mode: str, algo: str = "ddpg") -> str:
+    mode = "joints" if action_mode == "joints" else "cartesian"
+    # DDPG mantiene il prefisso storico (cartesian1, joints1) per backward compat.
+    return mode if algo == "ddpg" else f"{algo}_{mode}"
 
 
-def _next_run_name(base: Path, action_mode: str) -> str:
-    """Return the next available name: joints1, joints2, cartesian1, ..."""
-    prefix = _run_prefix(action_mode)
+def _next_run_name(base: Path, action_mode: str, algo: str = "ddpg") -> str:
+    """Return the next available name: joints1, joints2, cartesian1, sac_cartesian1, ..."""
+    prefix = _run_prefix(action_mode, algo)
     nums = []
     if base.exists():
         for d in base.iterdir():
@@ -399,9 +451,9 @@ def _next_run_name(base: Path, action_mode: str) -> str:
     return f"{prefix}{max(nums, default=0) + 1}"
 
 
-def _latest_run_dir(base: Path, action_mode: str) -> Path | None:
-    """Return the most recently modified run dir for the given action mode."""
-    prefix = _run_prefix(action_mode)
+def _latest_run_dir(base: Path, action_mode: str, algo: str = "ddpg") -> Path | None:
+    """Return the most recently modified run dir for the given action mode and algo."""
+    prefix = _run_prefix(action_mode, algo)
     dirs = [
         d for d in base.iterdir()
         if d.is_dir() and d.name.startswith(prefix) and d.name[len(prefix):].isdigit()
@@ -528,7 +580,7 @@ def train(args: argparse.Namespace) -> None:
             if resume_dir.name == "checkpoints":
                 resume_dir = resume_dir.parent
         else:
-            resume_dir = _latest_run_dir(MODEL_DIR, args.action_mode)
+            resume_dir = _latest_run_dir(MODEL_DIR, args.action_mode, args.algo)
 
         if resume_dir:
             vec_normalize_path = resume_dir / "vecnormalize.pkl"
@@ -537,14 +589,14 @@ def train(args: argparse.Namespace) -> None:
         run_name = resume_dir.name
         run_dir  = resume_dir
     else:
-        run_name = _next_run_name(MODEL_DIR, args.action_mode)
+        run_name = _next_run_name(MODEL_DIR, args.action_mode, args.algo)
         run_dir  = MODEL_DIR / run_name
 
     run_dir.mkdir(parents=True, exist_ok=True)
     _append_params(run_dir, args, resumed=bool(args.resume and resume_dir))
 
     print("=" * 60)
-    print("  Ping Pong Robot — DDPG Training")
+    print(f"  Ping Pong Robot — {args.algo.upper()} Training")
     print(f"  Run name    : {run_name}")
     print(f"  Action mode : {args.action_mode}")
     print(f"  Device      : {args.device}")
@@ -590,24 +642,27 @@ def train(args: argparse.Namespace) -> None:
             eval_env  = VecNormalize(eval_env,  norm_obs=True, norm_reward=False,
                                      training=False, clip_obs=10.0)
 
-    # ── Action noise ──────────────────────────────────────────────────────
-    n_actions = train_env.action_space.shape[0]
-    action_noise = NormalActionNoise(
-        mean  = np.zeros(n_actions),
-        sigma = 0.15 * np.ones(n_actions),
-    )
+    # ── Action noise (solo DDPG; SAC esplora via entropia) ────────────────
+    if args.algo == "ddpg":
+        n_actions = train_env.action_space.shape[0]
+        action_noise = NormalActionNoise(
+            mean  = np.zeros(n_actions),
+            sigma = 0.15 * np.ones(n_actions),
+        )
+    else:
+        action_noise = None
 
     lr_value = custom_lr_schedule(args.learning_rate, args.end_learning_rate) if args.lr_schedule else args.learning_rate
 
-    ddpg_kwargs = dict(DDPG_KWARGS)
-    ddpg_kwargs.update(
-        batch_size      = args.batch_size,
-        buffer_size     = args.buffer_size,
-        learning_starts = args.learning_starts,
-        learning_rate   = lr_value,
-        train_freq      = (args.train_freq, args.train_unit),
-        gradient_steps  = args.gradient_steps,
-    )
+    base_kwargs = dict(SAC_KWARGS if args.algo == "sac" else DDPG_KWARGS)
+    algo_kwargs = {**base_kwargs,
+        "batch_size":      args.batch_size,
+        "buffer_size":     args.buffer_size,
+        "learning_starts": args.learning_starts,
+        "learning_rate":   lr_value,
+        "train_freq":      (args.train_freq, args.train_unit),
+        "gradient_steps":  args.gradient_steps,
+    }
 
     # ── Model ─────────────────────────────────────────────────────────────
     if args.resume and resume_dir:
@@ -622,13 +677,11 @@ def train(args: argparse.Namespace) -> None:
 
         if target_model.exists():
             print(f"Resuming from {target_model}")
-            model = DDPG.load(
-                str(target_model.with_suffix("")),
-                env          = train_env,
-                action_noise = action_noise,
-                learning_rate = lr_value,
-                device       = args.device,
-            )
+            AlgoCls = SAC if args.algo == "sac" else DDPG
+            load_kwargs = dict(env=train_env, learning_rate=lr_value, device=args.device)
+            if action_noise is not None:
+                load_kwargs["action_noise"] = action_noise
+            model = AlgoCls.load(str(target_model.with_suffix("")), **load_kwargs)
             # Cerca il buffer sincronizzato con il modello caricato,
             # poi prova l'altro file fisso, infine fallback ai vecchi .pkl numerati.
             _rb_candidates = []
@@ -655,7 +708,7 @@ def train(args: argparse.Namespace) -> None:
                 model.load_replay_buffer(str(rb_path))
                 buf_n_envs   = model.replay_buffer.n_envs
                 buf_opt_mem  = getattr(model.replay_buffer, "optimize_memory_usage", False)
-                cur_opt_mem  = DDPG_KWARGS.get("replay_buffer_kwargs", {}).get("optimize_memory_usage", False)
+                cur_opt_mem  = base_kwargs.get("replay_buffer_kwargs", {}).get("optimize_memory_usage", False)
                 _mismatch = []
                 if buf_n_envs != args.n_envs:
                     _mismatch.append(f"n_envs {buf_n_envs}→{args.n_envs}")
@@ -681,13 +734,11 @@ def train(args: argparse.Namespace) -> None:
             print(f"Nessun modello trovato in {target_model}. Inizio da zero.")
 
     if not args.resume or not resume_dir:
-        model = DDPG(
-            policy       = "MlpPolicy",
-            env          = train_env,
-            action_noise = action_noise,
-            device       = args.device,
-            **ddpg_kwargs,
-        )
+        AlgoCls = SAC if args.algo == "sac" else DDPG
+        create_kwargs = dict(policy="MlpPolicy", env=train_env, device=args.device, **algo_kwargs)
+        if action_noise is not None:
+            create_kwargs["action_noise"] = action_noise
+        model = AlgoCls(**create_kwargs)
 
     print(f"Model running on device: {model.device}")
 
@@ -729,11 +780,26 @@ def train(args: argparse.Namespace) -> None:
         eval_cb.best_mean_reward = _prev_best
         print(f"Eval callback: best_mean_reward ripristinato a {_prev_best:.2f}")
 
-    cb_list = [checkpoint_cb, eval_cb, RollingFPSCallback(window_seconds=60.0), TqdmProgressCallback()]
+    latest_cb = LatestModelCallback(
+        run_dir    = run_dir,
+        save_freq  = ckpt_freq,
+        normalize  = args.normalize,
+        train_env  = train_env if args.normalize else None,
+        verbose    = 1,
+    )
+    # Callback stack (ordine irrilevante):
+    #   CheckpointCallback     — numbered .zip checkpoints in /checkpoints/
+    #   EvalCallbackWithBuffer — periodic evaluation + best_model.zip + best_replay_buffer.pkl
+    #   LatestModelCallback    — latest_model.zip + latest_replay_buffer.pkl ad ogni checkpoint
+    #   RollingFPSCallback     — throughput env-steps/sec su finestra 60 s → TensorBoard
+    #   TqdmProgressCallback   — barra tqdm con ETA e ep reward
+    #   CurriculumCallback     — (opzionale) rampa lineare difficulty 0→1
+    cb_list = [checkpoint_cb, eval_cb, latest_cb, RollingFPSCallback(window_seconds=60.0), TqdmProgressCallback()]
     if args.curriculum:
         cb_list.append(CurriculumCallback(
             session_timesteps      = args.timesteps,
             start_difficulty       = args.curriculum_start_difficulty,
+            end_difficulty         = args.curriculum_end_difficulty,
             end_fraction           = args.curriculum_end_fraction,
             verbose                = 1,
         ))
@@ -790,7 +856,8 @@ def evaluate(args: argparse.Namespace) -> None:
         env.norm_reward = False
         print(f"Loaded VecNormalize statistics from {vec_normalize_path}")
 
-    model = DDPG.load(model_path, env=env)
+    AlgoCls = SAC if args.algo == "sac" else DDPG
+    model = AlgoCls.load(model_path, env=env)
 
     n_episodes = args.eval_episodes
     successes  = 0
@@ -850,6 +917,7 @@ def main() -> None:
     parser.add_argument("--sim-freq-hz",        type=int,   default=1000)
     parser.add_argument("--checkpoint-freq",    type=int,   default=50_000)
     parser.add_argument("--eval-freq",          type=int,   default=20_000)
+    parser.add_argument("--algo",               type=str,   default="ddpg", choices=["ddpg", "sac"])
     parser.add_argument("--resume",             action="store_true")
     parser.add_argument("--normalize",          action="store_true")
     parser.add_argument("--eval",               action="store_true")
@@ -859,6 +927,7 @@ def main() -> None:
     parser.add_argument("--render-eval",                 action="store_true")
     parser.add_argument("--curriculum",                  action="store_true")
     parser.add_argument("--curriculum-start-difficulty", type=float, default=0.3)
+    parser.add_argument("--curriculum-end-difficulty",   type=float, default=1.0)
     parser.add_argument("--curriculum-end-fraction",     type=float, default=0.70)
     parser.add_argument("--realtime-factor",    type=float, default=0.0)
     parser.add_argument("--action-mode",        type=str,   default="cartesian",

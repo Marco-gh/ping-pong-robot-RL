@@ -25,14 +25,14 @@ def test_random_rollout(n_episodes: int = 3, max_steps: int = 200):
 
     for ep in range(n_episodes):
         obs, info = env.reset(seed=ep)
-        assert obs.shape == (9,), f"Bad obs shape: {obs.shape}"
+        assert obs.shape == (18,), f"Bad obs shape: {obs.shape}"  # 18-D cartesian mode
 
         ep_return = 0.0
         steps = 0
         for _ in range(max_steps):
             action = env.action_space.sample()
             obs, reward, terminated, truncated, info = env.step(action)
-            assert obs.shape == (9,)
+            assert obs.shape == (18,)
             assert np.isfinite(reward), f"Non-finite reward: {reward}"
             ep_return += reward
             steps += 1
@@ -72,7 +72,7 @@ def test_ik_sanity():
     obs, _ = env.reset()
     import mujoco
     mujoco.mj_forward(env.model, env.data)
-    racket_pos = obs[3:6]
+    racket_pos = obs[6:9]   # obs layout: [ball_pos(3), ball_vel(3), racket_pos(3), ...]
     print(f"  Racket pos at home: {racket_pos.round(3)}")
     # Racket should be on robot side (x > 0) and above table
     assert racket_pos[0] > 0.0, "Racket should be on robot side (x > 0)"
