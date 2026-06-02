@@ -46,7 +46,7 @@ class SimLogger:
         self._f_reward.write(
             '# Per-step reward breakdown\n'
             '# format: [shot=N step=M] total=X done=B'
-            ' | hit=X shape=X appr=X vx=X z=X term=X\n\n'
+            ' | appr=X prox=X cont=X bvel=X net=X opp=X land=X alive=X oob=X floor=X\n\n'
         )
 
         self._f_contacts = open(os.path.join(log_dir, 'contacts.log'), 'w', buffering=1)
@@ -128,23 +128,21 @@ class SimLogger:
         if not bd:
             return
         sub = f' sub={steps_executed}/{n_steps}' if steps_executed is not None else ''
-        total = float(bd.get('total', 0.0))
-        done = bool(bd.get('done', False))
-        hit_bonus = float(bd.get('hit_bonus', 0.0))
-        dist_shaping = float(bd.get('dist_shaping', 0.0))
-        approach = float(bd.get('approach', 0.0))
-        vx_toward = float(bd.get('vx_toward', 0.0))
-        z_safe = float(bd.get('z_safe', 0.0))
-        terminal = float(bd.get('terminal', 0.0))
+        total   = float(bd.get('total', 0.0))
+        done    = bool(bd.get('done', False))
         self._f_reward.write(
             f'[shot={shot:4d} step={ep_step:3d}]{sub} '
             f'total={total:+.4f} done={done} | '
-            f'hit={hit_bonus:+.4f} '
-            f'shape={dist_shaping:+.4f} '
-            f'appr={approach:+.4f} '
-            f'vx={vx_toward:+.4f} '
-            f'z={z_safe:+.4f} '
-            f'term={terminal:+.4f}\n'
+            f'appr={bd.get("r_approach", 0.0):+.4f} '
+            f'prox={bd.get("r_proximity", 0.0):+.4f} '
+            f'cont={bd.get("r_contact", 0.0):+.4f} '
+            f'bvel={bd.get("r_ball_vel", 0.0):+.4f} '
+            f'net={bd.get("r_net_cross", 0.0):+.4f} '
+            f'opp={bd.get("r_opp_approach", 0.0):+.4f} '
+            f'land={bd.get("r_landing", 0.0):+.4f} '
+            f'alive={bd.get("r_alive", 0.0):+.4f} '
+            f'oob={bd.get("penalty_oob", 0.0):+.4f} '
+            f'floor={bd.get("penalty_floor", 0.0):+.4f}\n'
         )
 
     # ------------------------------------------------------------------ #

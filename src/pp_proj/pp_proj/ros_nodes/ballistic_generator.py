@@ -1,14 +1,15 @@
 """
 Generatore di traiettorie balistiche per il Gazebo deployment.
 
-I parametri replicano esattamente quelli di training in
-ping_pong_mujoco/ping_pong_env.py, così le traiettorie viste dal
-modello in Gazebo rimangono nella distribuzione su cui è stato addestrato.
+I parametri di default sono modalità "easy": tempo di volo minimo 0.55 s (palline
+lente), uguale alla modalità difficulty=0 di MuJoCo. Per riprodurre esattamente
+la distribuzione di training completa usare _T_FLIGHT = (0.30, 0.65).
 """
 import numpy as np
 from pp_proj.launch.config import G, TABLETOP_HEIGHT, NET_HEIGHT
 
-# Mirror di ping_pong_mujoco/ping_pong_env.py
+# Modalità easy: palline lente (t_min 0.55 s = easy mode MuJoCo, difficulty=0)
+# Training completo: _T_FLIGHT = (0.30, 0.65)
 _SPAWN_X  = (-1.30, -0.05)
 _SPAWN_Y  = (-0.60,  0.60)
 _SPAWN_Z  = (TABLETOP_HEIGHT + 0.02, TABLETOP_HEIGHT + 1.00)  # (0.78, 1.76) m
@@ -16,7 +17,7 @@ _SPAWN_Z  = (TABLETOP_HEIGHT + 0.02, TABLETOP_HEIGHT + 1.00)  # (0.78, 1.76) m
 _LAND_X   = (0.10, 1.20)
 _LAND_Y   = (-0.60, 0.60)
 
-_T_FLIGHT = (0.30, 0.65)   # secondi
+_T_FLIGHT = (0.55, 0.65)   # easy: solo palline lente (0.55–0.65 s di volo)
 
 _NET_Z = TABLETOP_HEIGHT + NET_HEIGHT   # 0.9125 m
 

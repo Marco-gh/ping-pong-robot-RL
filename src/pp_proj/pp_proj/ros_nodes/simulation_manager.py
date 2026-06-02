@@ -1,4 +1,5 @@
 from enum import Enum
+import time
 import threading
 import numpy as np
 import rclpy
@@ -32,7 +33,7 @@ class SimulationPhase(Enum):
 POST_RESET_SETTLE_STEPS = 8
 
 # Numero di step usati per riportare il braccio alla home pose prima del serve.
-HOME_SETTLE_STEPS = 100
+HOME_SETTLE_SECONDS = 1.5   # secondi reali per il PD controller di raggiungere HOME_QPOS
 
 HOME_QPOS = np.array([0.0, -0.5, 1.0, 0.0, 0.0, 0.0], dtype=np.float64)
 
@@ -388,11 +389,7 @@ class SimulationManager(Node):
         self._prev_racket_pos = None
         self._prev_racket_time = None
 
-        # Riporta il braccio alla stessa home pose all'inizio di ogni episodio.
-        self._publish_home_pose()
-        await self._step_sim_async(HOME_SETTLE_STEPS)
-
-        # Tieni la pallina in una posa sicura mentre il braccio rientra.
+        # Metti la pallina in posizione sicura e riporta il braccio a HOME_QPOS.
         safe_req = SetBallState.Request()
         safe_req.pose = Pose()
         safe_req.pose.position.x = -0.685
@@ -400,12 +397,6 @@ class SimulationManager(Node):
         safe_req.pose.position.z = 1.80
         safe_req.pose.orientation.w = 1.0
         safe_req.twist = Twist()
-        safe_req.twist.linear.x = 0.0
-        safe_req.twist.linear.y = 0.0
-        safe_req.twist.linear.z = 0.0
-        safe_req.twist.angular.x = 0.0
-        safe_req.twist.angular.y = 0.0
-        safe_req.twist.angular.z = 0.0
         safe_resp = await self.set_ball_state_client.call_async(safe_req)
 
         if safe_resp is None or not safe_resp.success:
@@ -415,6 +406,12 @@ class SimulationManager(Node):
             response.success = False
             response.message = f'reset_episode fallito: {msg}'
             return response
+
+        # Invia HOME_QPOS, abilita la fisica in real-time e aspetta che il PD converga.
+        # time.sleep blocca solo questo thread (MultiThreadedExecutor continua a girare).
+        self._publish_home_pose()
+        await self._unpause_sim()
+        time.sleep(HOME_SETTLE_SECONDS)
 
         p0, p_target, _, v0 = bg.sample_trajectory()
         self.get_logger().info(

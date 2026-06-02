@@ -317,8 +317,8 @@ class RosInterface(Node):
         il prossimo StepInfo (reward + done) sul topic simulation_manager/step_info.
         dt è usato come timeout minimo di sicurezza (5× per margine).
         """
-        self._unpause_world()
         self._step_info_event.clear()
+        self._unpause_world()
         timeout = max(dt * 5, STEP_INFO_TIMEOUT)
         if not self._step_info_event.wait(timeout=timeout):
             self.get_logger().warning(

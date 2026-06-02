@@ -67,12 +67,12 @@ JOINT_NAMES = [
 ]
 # Joint limits (defined in the SDF file)
 JOINT_LIMITS = {
-    "waist_joint": (-np.pi/2, np.pi/2),
-    "shoulder_joint": (-np.pi/2, np.pi/2),
-    "elbow_joint": (-np.pi/2, np.pi/2),
-    "x_wrist_joint": (-np.pi/2, np.pi/2),
-    "y_wrist_joint": (-np.pi/2, np.pi/2),
-    "z_wrist_joint": (-np.pi/2, np.pi/2)
+    "waist_joint":    (-3.14, 3.14),
+    "shoulder_joint": (-3.14, 3.14),
+    "elbow_joint":    (-3.14, 3.14),
+    "x_wrist_joint":  (-1.6,  1.6),
+    "y_wrist_joint":  (-1.6,  1.6),
+    "z_wrist_joint":  (-1.6,  1.6),
 }
 
 # For ball launching

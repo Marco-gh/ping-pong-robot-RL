@@ -10,86 +10,58 @@ def inverse_kinematics_pingpong(target_pos, target_orientation=None) -> tuple[li
         args:
             target_pos: desired position of the racket as [x, y, z] in meters
             target_orientation: desired orientation of the racket as roll, pitch, yaw in radians
-                If None, it is assumed that the racket should be oriented with the approach axis pointing downward (n_vector = [0, 0, -1])
+                If None, the racket orientation is treated as identity.
         returns:
             q_cmd: list of 6 angles [waist, shoulder, elbow, wrist_x, wrist_y, wrist_z] in radians, to be sent to Gazebo
     """
 
     computation_start = time.time()
+    target_pos = np.asarray(target_pos, dtype=np.float64).reshape(3)
 
     if target_orientation is None:
-        target_rot_matrix = np.eye(3)
+        target_rot_world = Rotation.identity()
     else:
         roll, pitch, yaw = target_orientation
-        target_rot_matrix = np.array([
-            [np.cos(yaw)*np.cos(pitch), np.sin(roll)*np.sin(yaw) + np.cos(roll)*np.cos(yaw)*np.sin(pitch), -np.cos(roll)*np.sin(yaw) + np.sin(roll)*np.cos(yaw)*np.sin(pitch)],
-            [-np.sin(yaw)*np.cos(pitch), np.cos(roll)*np.cos(yaw) - np.sin(roll)*np.sin(yaw)*np.sin(pitch), np.sin(roll)*np.sin(yaw) + np.cos(roll)*np.cos(yaw)*np.sin(pitch)],
-            [np.sin(pitch), -np.cos(pitch)*np.sin(roll), np.cos(pitch)*np.cos(roll)]
-        ])
+        target_rot_world = Rotation.from_euler('xyz', [roll, pitch, yaw])
 
-    # Asse di approccio (n_vector) è la prima colonna della matrice di rotazione desiderata
-    n_vector = target_rot_matrix[:, 0] 
-    # Calcola la posizione del polso (wc) sottraendo la lunghezza della racchetta (L4) lungo l'asse di approccio
-    wrist_pos = target_pos - L4 * n_vector
+    racket_offset = 0.18
+    wrist_pos_world = target_pos + racket_offset * target_rot_world.as_matrix()[:, 0]
 
-    q1 = np.arctan2(wrist_pos[1], wrist_pos[0])
-    # Distanza lungo il piano XY del polso e altezza rispetto alla base
-    r = np.sqrt(wrist_pos[0]**2 + wrist_pos[1]**2)
-    h = wrist_pos[2] - L1
-    
-    # Teorema del coseno 
-    D_sq = r**2 + h**2
-    cos_q3 = (D_sq - L2**2 - L3**2) / (2 * L2 * L3)
-    cos_q3 = np.clip(cos_q3, -1.0, 1.0)
-    q3_math = np.arccos(cos_q3)
+    x_r = -(wrist_pos_world[0] - ROBOT_BASE_X)
+    y_r = -wrist_pos_world[1]
+    z_r = wrist_pos_world[2]
 
-    q2_math = np.arctan2(h, r) - np.arctan2(L3 * np.sin(q3_math), L2 + L3 * np.cos(q3_math))
+    r_xy = np.hypot(x_r, y_r)
+    z_eff = z_r - L1
+    r_eff = max(r_xy, 1e-3)
 
-    # q2_temp = (np.pi / 2) + q2_math
-    q2_gazebo = -q2_math
-    q3_gazebo = -q3_math
+    # Gazebo: base_link ha orientamento identity nel model frame (il model è piazzato a R_z(π)
+    # nel world). Il braccio si estende lungo +x_model a q_waist=0, ovvero verso il tavolo.
+    # MuJoCo invece ha R_z(π) baked-in nel base_link, quindi usava arctan2(-y,-x).
+    q_waist = np.arctan2(y_r, x_r)
 
-    q23 = q2_math + q3_math
-    c1, s1 = np.cos(q1), np.sin(q1)
-    c23, s23 = np.cos(q23), np.sin(q23)
+    D = np.clip((r_eff**2 + z_eff**2 - L2**2 - L3**2) / (2 * L2 * L3), -1.0, 1.0)
+    q_elbow = -np.arccos(D)
+    q_shoulder = np.arctan2(z_eff, r_eff) - np.arctan2(L3 * np.sin(q_elbow), L2 + L3 * np.cos(q_elbow))
 
-    # Matrice di rotazione del frame dopo il giunto 3
-    R03 = np.array([
-        [c1 * c23, -s1, -c1 * s23],
-        [s1 * c23,  c1, -s1 * s23],
-        [s23,       0,   c23]
-    ])
+    R_arm = (
+        Rotation.from_euler('z', q_waist)
+        * Rotation.from_euler('y', q_shoulder)
+        * Rotation.from_euler('y', q_elbow)
+    )
+    R_des_base = Rotation.from_euler('z', np.pi) * target_rot_world
+    q_x_wrist, q_y_wrist, q_z_wrist = (R_arm.inv() * R_des_base).as_euler('XYZ')
 
-    # Rotazione che deve essere coperta dal polso tramite la 
-    # trasposta di R03 moltiplicata per la matrice di rotazione desiderata
-    R_wrist = R03.T @ target_rot_matrix
+    q_out = [
+        q_waist,
+        q_shoulder,
+        q_elbow,
+        np.clip(q_x_wrist, -np.pi, np.pi),
+        np.clip(q_y_wrist, -np.pi, np.pi),
+        np.clip(q_z_wrist, -np.pi, np.pi),
+    ]
 
-    # Estrazione angoli Euler sequenza X-Y-Z (Intrinsic)
-    # R_wrist = Rx(q4) * Ry(q5) * Rz(q6)
-    q5 = np.arcsin(np.clip(R_wrist[0, 2], -1.0, 1.0))
-
-    if np.abs(np.cos(q5)) > 1e-6:
-        q4 = np.arctan2(-R_wrist[1, 2], R_wrist[2, 2])
-        q6 = np.arctan2(-R_wrist[0, 1], R_wrist[0, 0])
-    else:
-        # Gimbal lock: q5 è +-90 gradi, q4 e q6 si sovrappongono
-        # -> ne scegliamo uno
-        q4 = np.arctan2(R_wrist[2, 1], R_wrist[1, 1])
-        q6 = 0.0
-
-    # Mapping per gazebo
-    q2_gazebo = -q2_math
-    q3_gazebo = -q3_math
-    
-    # Per possibili modifiche future, per ora q4, q5, q6 invariati
-    q4_gazebo = q4
-    q5_gazebo = q5
-    q6_gazebo = q6
-
-    q_out = [q1, q2_gazebo, q3_gazebo, q4_gazebo, q5_gazebo, q6_gazebo]
-    
     computation_time = time.time() - computation_start
-    # Normalizzazione tra -pi e pi
     return [(q + np.pi) % (2 * np.pi) - np.pi for q in q_out], computation_time
 
 
@@ -99,53 +71,47 @@ def forward_kinematics(q, world_frame=False):
     q: lista/array di 6 angoli [waist, shoulder, elbow, q4, q5, q6] (in radianti Gazebo)
     """
 
-    q1 = q[0]
-    q2_m = -q[1]
-    q3_m = -q[2]
-    q4, q5, q6 = q[3], q[4], q[5]
+    q_waist = q[0]
+    q_shoulder = q[1]
+    q_elbow = q[2]
+    q_x_wrist, q_y_wrist, q_z_wrist = q[3], q[4], q[5]
 
-    r_wrist = L2 * np.cos(q2_m) + L3 * np.cos(q2_m + q3_m)
-    z_wrist = L1 + L2 * np.sin(q2_m) + L3 * np.sin(q2_m + q3_m)
+    q23 = q_shoulder + q_elbow
+    r_wrist = L2 * np.cos(q_shoulder) + L3 * np.cos(q23)
+    z_wrist = L1 + L2 * np.sin(q_shoulder) + L3 * np.sin(q23)
 
-    x_wrist = r_wrist * np.cos(q1)
-    y_wrist = r_wrist * np.sin(q1)
+    x_wrist = r_wrist * np.cos(q_waist)
+    y_wrist = r_wrist * np.sin(q_waist)
     pos_wrist = np.array([x_wrist, y_wrist, z_wrist])
 
-    c1, s1 = np.cos(q1), np.sin(q1)
-    c23, s23 = np.cos(q2_m + q3_m), np.sin(q2_m + q3_m)
-    
+    c1, s1 = np.cos(q_waist), np.sin(q_waist)
+    c23, s23 = np.cos(q23), np.sin(q23)
+
     R03 = np.array([
         [c1 * c23, -s1, -c1 * s23],
         [s1 * c23,  c1, -s1 * s23],
         [s23,       0,   c23]
     ])
 
-    c4, s4 = np.cos(q4), np.sin(q4)
-    c5, s5 = np.cos(q5), np.sin(q5)
-    c6, s6 = np.cos(q6), np.sin(q6)
+    Rx = np.array([[1, 0, 0], [0, np.cos(q_x_wrist), -np.sin(q_x_wrist)], [0, np.sin(q_x_wrist), np.cos(q_x_wrist)]])
+    Ry = np.array([[np.cos(q_y_wrist), 0, np.sin(q_y_wrist)], [0, 1, 0], [-np.sin(q_y_wrist), 0, np.cos(q_y_wrist)]])
+    Rz = np.array([[np.cos(q_z_wrist), -np.sin(q_z_wrist), 0], [np.sin(q_z_wrist), np.cos(q_z_wrist), 0], [0, 0, 1]])
 
-    Rx = np.array([[1, 0, 0], [0, c4, -s4], [0, s4, c4]])
-    Ry = np.array([[c5, 0, s5], [0, 1, 0], [-s5, 0, c5]])
-    Rz = np.array([[c6, -s6, 0], [s6, c6, 0], [0, 0, 1]])
-    
-    R36 = Rx @ Ry @ Rz
+    R06 = R03 @ (Rx @ Ry @ Rz)
 
-    R06 = R03 @ R36
-    
-    # x_axis rappresenta l'asse x locale della base della racchetta nel sistema
-    # di riferimento globale, che è anche l'asse di approccio. La posizione della racchetta
-    # è calcolata partendo dalla posizione del polso (pos_wrist) e aggiungendo la lunghezza
-    # della racchetta (L4) lungo l'asse di approccio (x_axis).
     x_axis = R06[:, 0]
-    racket_pose = pos_wrist + L4 * x_axis
+    racket_pose = pos_wrist + 0.18 * x_axis
 
     if world_frame:
-        # Robot to world frame traslation
-        racket_pose = racket_pose + np.array([ROBOT_BASE_X, ROBOT_BASE_Y, ROBOT_BASE_Z])
-        # Robot to world frame rotation
-        R06 = R06 @ ROBOT_BASE_ROTATION
+        # Transform from model frame to world frame: R_z(π) rotation + model origin offset.
+        # x_world = ROBOT_BASE_X - x_model (not +) because R_z(π)[0,0] = -1.
+        racket_pose = np.array([
+            ROBOT_BASE_X - racket_pose[0],
+            ROBOT_BASE_Y - racket_pose[1],
+            ROBOT_BASE_Z + racket_pose[2],
+        ])
+        R06 = ROBOT_BASE_ROTATION @ R06
 
-    # Racket orientation in Roll-Pitch-Yaw angles
     racket_orientation = Rotation.from_matrix(R06).as_euler('xyz', degrees=False).astype(np.float32)
-        
+
     return racket_pose, racket_orientation
