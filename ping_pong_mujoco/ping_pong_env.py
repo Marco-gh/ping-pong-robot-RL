@@ -104,7 +104,9 @@ LAUNCH_SPIN = 25.0                   # max angular speed [rad/s]
 _G = 9.81
 
 # IK home configuration [waist, shoulder, elbow, x_wrist, y_wrist, z_wrist]
-HOME_QPOS = np.array([0.0, -0.5, 1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+# waist=0: arm faces the field; racket ≈ (0.75, 0, 1.09) — center field, 33 cm above table
+# base_link euler=0 → waist=0 aligns with -x_world (toward table)
+HOME_QPOS = np.array([0.0, 0.5, -1.8, 0.0, 0.0, 0.0], dtype=np.float32)
 
 # Joint limits [waist, shoulder, elbow, x_wrist, y_wrist, z_wrist]
 JOINT_LOW  = np.array([-3.14, -3.14, -3.14, -1.6, -1.6, -1.6], dtype=np.float32)
@@ -288,6 +290,10 @@ class PingPongEnv(gym.Env):
         self._prev_ball_x: float     = 0.0   # x palla allo step precedente (per net crossing)
         self._difficulty: float      = float(np.clip(difficulty, 0.0, 2.0))
         self._ball_flight_time: float = 0.0  # tempo di volo spawn→primo rimbalzo [s]
+        self._second_contact_pos:  Optional[np.ndarray] = None
+        self._second_contact_type: str = ""   # "racket" | "arm" | "table"
+        self._landing_pos:  Optional[np.ndarray] = None
+        self._landing_type: str = ""           # "opp_table" | "oob" | "floor" | "own_table"
 
         # ── Rendering ────────────────────────────────────────────────────
         self.render_mode = render_mode
@@ -349,6 +355,10 @@ class PingPongEnv(gym.Env):
         self._racket_torso_hit       = False
         self._spawn_pos  = np.array(self.data.qpos[0:3], dtype=np.float32)
         self._bounce_pos: Optional[np.ndarray] = None
+        self._second_contact_pos  = None
+        self._second_contact_type = ""
+        self._landing_pos  = None
+        self._landing_type = ""
 
         sd = self.data.sensordata
         ball_pos   = sd[self._sl_ball_pos]
@@ -379,13 +389,15 @@ class PingPongEnv(gym.Env):
             self._had_contact = True
 
         # Latch failure flags — persist until episode end
+        _arm_first = cr.arm and not self._arm_hit
         if cr.arm:          self._arm_hit          = True
         if cr.floor:        self._floor_hit         = True
         if cr.racket_table: self._racket_table_hit  = True
         if cr.racket_torso: self._racket_torso_hit  = True
 
         # Own-side bounce counter — rising edge only (one count per landing, not per sim step)
-        if cr.table_own and not self._prev_table_own_contact:
+        _table_own_new = cr.table_own and not self._prev_table_own_contact
+        if _table_own_new:
             self._own_bounce_count += 1
             if self._bounce_pos is None and cr.bounce_capture is not None:
                 self._bounce_pos = cr.bounce_capture
@@ -401,9 +413,12 @@ class PingPongEnv(gym.Env):
         reward, info = self._compute_reward(
             ball_pos, ball_vel, racket_pos, racket_quat, first_contact, cr.table_opp,
             first_racket_normal=cr.first_racket_normal,
+            arm_first=_arm_first, table_own_new=_table_own_new,
         )
         self._prev_ball_x = float(ball_pos[0])   # aggiorna dopo reward (usato al prossimo step)
         terminated, truncated = self._check_done(ball_pos, cr.table_opp)
+        info["landing_pos"]  = self._landing_pos
+        info["landing_type"] = self._landing_type
         obs = self._get_obs()
 
         if self.render_mode == "human":
@@ -607,7 +622,7 @@ class PingPongEnv(gym.Env):
         """
         Analytic IK for the 6-DOF arm (spherical-wrist decoupling).
 
-        Kinematic chain (base frame, yaw=π in world):
+        Kinematic chain (base frame, yaw=0 in world):
           shoulder at [0, 0, L1=1.60], arm links extend along -x at q=0.
           Wrist (x/y/z joints) co-located at end of L2+L3 chain.
           Racket center at -0.18 m along wrist x-axis.
@@ -629,9 +644,9 @@ class PingPongEnv(gym.Env):
         p_wrist_world = np.array([x_w, y_w, z_w]) + L_handle * wrist_x_world
 
         # Step 3: transform wrist center to base frame
-        #   base_link at world [1.60, 0, 0] with R_z(π): x_base=-x_world, y_base=-y_world
-        x_r = -(p_wrist_world[0] - 1.60)
-        y_r = -p_wrist_world[1]
+        #   base_link at world [1.60, 0, 0] with R_z(0): x_base=+x_world, y_base=+y_world
+        x_r =  p_wrist_world[0] - 1.60
+        y_r =  p_wrist_world[1]
         z_r =  p_wrist_world[2]
 
         L1 = 1.60   # shoulder height
@@ -658,7 +673,7 @@ class PingPongEnv(gym.Env):
         R_arm = (_Rotation.from_euler('z', q_waist) *
                  _Rotation.from_euler('y', q_shoulder) *
                  _Rotation.from_euler('y', q_elbow))
-        R_des_base = _Rotation.from_euler('z', np.pi) * R_des_world
+        R_des_base = R_des_world   # base frame aligned with world (yaw=0)
         R_wrist = R_arm.inv() * R_des_base
         # Wrist joints are intrinsic XYZ (x_wrist→y_wrist→z_wrist in body axes)
         q_x_wrist, q_y_wrist, q_z_wrist = R_wrist.as_euler('XYZ')
@@ -748,8 +763,10 @@ class PingPongEnv(gym.Env):
         racket_pos:         np.ndarray,
         racket_quat:        np.ndarray,
         first_contact:      bool,
-        contact_table_opp:  bool,       # [Fix1] contatto fisico col tavolo avversario
-        first_racket_normal: Optional[np.ndarray] = None,  # contact normal captured during loop
+        contact_table_opp:  bool,
+        first_racket_normal: Optional[np.ndarray] = None,
+        arm_first:          bool = False,
+        table_own_new:      bool = False,
     ) -> tuple[float, dict]:
         reward = 0.0
         info: dict = {
@@ -851,6 +868,20 @@ class PingPongEnv(gym.Env):
         reward += W_ALIVE
         info["r_alive"] = W_ALIVE
 
+        # ── Traccia secondo contatto e landing per diagnostica ────────────
+        if self._second_contact_pos is None:
+            if first_contact:
+                self._second_contact_pos  = ball_pos.copy()
+                self._second_contact_type = "racket"
+            elif arm_first:
+                self._second_contact_pos  = ball_pos.copy()
+                self._second_contact_type = "arm"
+            elif table_own_new and self._own_bounce_count == 2 and not self._had_contact:
+                self._second_contact_pos  = ball_pos.copy()
+                self._second_contact_type = "table"
+        info["second_contact_pos"]  = self._second_contact_pos
+        info["second_contact_type"] = self._second_contact_type
+
         return float(reward), info
 
     def _check_done(self, ball_pos: np.ndarray, contact_table_opp: bool) -> tuple[bool, bool]:
@@ -859,38 +890,45 @@ class PingPongEnv(gym.Env):
         terminated = natural episode end (success or failure).
         truncated  = max steps reached.
         """
-        # Success: ball touches opponent table after racket contact [Fix1]
-        # Rilevato via contatto fisico (1 ms) invece del vecchio check posizionale (20 ms).
+        # Success
         if self._had_contact and contact_table_opp:
+            if self._landing_pos is None:
+                self._landing_pos  = ball_pos.copy()
+                self._landing_type = "opp_table"
             return True, False
 
-        # Failure: ball out of tracking volume
         oob = (
             ball_pos[0] < OOB_X[0] or ball_pos[0] > OOB_X[1] or
             ball_pos[1] < OOB_Y[0] or ball_pos[1] > OOB_Y[1] or
             ball_pos[2] < OOB_Z[0] or ball_pos[2] > OOB_Z[1]
         )
         if oob:
+            if self._had_contact and self._landing_pos is None:
+                self._landing_pos  = ball_pos.copy()
+                self._landing_type = "oob"
             return True, False
 
-        # Failure: ball touches the floor
         if self._floor_hit:
+            if self._had_contact and self._landing_pos is None:
+                self._landing_pos  = ball_pos.copy()
+                self._landing_type = "floor"
             return True, False
 
-        # Failure: ball touches arm body (not racket)
         if self._arm_hit:
             return True, False
 
-
-        # Failure: double bounce on robot's own half
         if self._own_bounce_count >= 2:
+            if self._had_contact and self._landing_pos is None:
+                self._landing_pos  = ball_pos.copy()
+                self._landing_type = "own_table"
             return True, False
 
-        # Failure: secondo contatto racchetta → fallo ping pong
         if self._racket_hit_count >= 2:
+            if self._had_contact and self._landing_pos is None:
+                self._landing_pos  = ball_pos.copy()
+                self._landing_type = "own_table"
             return True, False
 
-        # Truncated
         if self._step_count >= self.max_episode_steps:
             return False, True
 

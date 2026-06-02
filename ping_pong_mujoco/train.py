@@ -41,6 +41,7 @@ from stable_baselines3.common.noise import NormalActionNoise
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 from ping_pong_env import PingPongEnv
+from two_player_env import TwoPlayerPingPongEnv
 
 
 # ── Paths ─────────────────────────────────────────────────────────────────
@@ -183,7 +184,7 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "curriculum_end_fraction": 0.7,     # difficoltà=1.0 al 70% della sessione
     },
     "cartesian_sac": {
-        "timesteps": 2_000_000,
+        "timesteps": 2_500_000,
         "device": "cuda",
         "n_envs": 8,
         "n_eval_envs": 4,
@@ -211,8 +212,18 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "resume": True,
         "curriculum": True,
         "curriculum_start_difficulty": 1.0,
-        "curriculum_end_difficulty": 2.0,
-        "curriculum_end_fraction": 0.70,
+        "curriculum_end_difficulty": 1.0,
+        "curriculum_end_fraction": 0.00,
+    },
+    "visual_eval_two_player": {
+        "eval":            True,
+        "two_player":      True,
+        "realtime_factor": 1.0,
+        "eval_episodes":   10,
+        "model":           "models_mujoco/sac_cartesian5/best_model.zip",
+        "opponent_model":  None,   # None → stesso modello dell'agente (self-play)
+        "action_mode":     "cartesian",
+        "algo":            "sac",
     },
     "visual_eval": {
         "eval": True,
@@ -224,7 +235,7 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
     },
     "visual_eval_sac": {
         "eval": True,
-        "realtime_factor": 1.0,
+        "realtime_factor": 0.25,
         "eval_episodes": 20,
         "model": "models_mujoco\sac_cartesian5\latest_model.zip",
         "action_mode": "cartesian",
@@ -413,7 +424,7 @@ class CurriculumCallback(BaseCallback):
         if progress < self._warmup:
             d = self._start_difficulty
         elif progress >= self._end:
-            d = 1.0
+            d = self._end_difficulty
         else:
             t = (progress - self._warmup) / (self._end - self._warmup)
             d = self._start_difficulty + t * (self._end_difficulty - self._start_difficulty)
@@ -428,6 +439,23 @@ class CurriculumCallback(BaseCallback):
         self.training_env.env_method("set_difficulty", difficulty)
         if self.verbose >= 1:
             print(f"[Curriculum] difficulty → {difficulty:.2f}  ({self.num_timesteps:,} steps)")
+
+
+# ── Opponent wrapper ──────────────────────────────────────────────────────
+
+class _NormalizedOpponent:
+    """
+    Wraps an SB3 policy + VecNormalize stats for use as frozen opponent in TwoPlayerPingPongEnv.
+    The raw obs_b from the env is normalized with the same stats used during training.
+    """
+    def __init__(self, model, vec_normalize=None):
+        self._model = model
+        self._vn    = vec_normalize
+
+    def predict(self, obs: np.ndarray, deterministic: bool = True):
+        if self._vn is not None:
+            obs = self._vn.normalize_obs(obs)
+        return self._model.predict(obs, deterministic=deterministic)
 
 
 # ── Run naming ─────────────────────────────────────────────────────────────
@@ -886,6 +914,97 @@ def evaluate(args: argparse.Namespace) -> None:
     print(f"Mean return : {np.mean(ep_returns):.2f} ± {np.std(ep_returns):.2f}")
 
 
+# ── Two-player visual evaluation ──────────────────────────────────────────
+
+def evaluate_two_player(args: argparse.Namespace) -> None:
+    """
+    Visual evaluation: robot A (trained agent) vs robot B (frozen opponent).
+    By default both sides use the same model (self-play mirror).
+    Override with --opponent-model for asymmetric match-ups.
+    """
+    # ── Resolve agent model path ──────────────────────────────────────────
+    if args.model:
+        agent_path = Path(args.model)
+        run_dir    = agent_path.parent if agent_path.is_file() else agent_path
+        if run_dir.name == "checkpoints":
+            run_dir = run_dir.parent
+        model_path = str(agent_path.with_suffix("")) if agent_path.suffix == ".zip" else str(agent_path)
+    else:
+        run_dir = _latest_run_dir(MODEL_DIR, args.action_mode, args.algo)
+        if run_dir is None:
+            raise FileNotFoundError(f"Nessuna run trovata in {MODEL_DIR}. Usa --model.")
+        model_path = str(run_dir / "best_model")
+
+    opp_path = str(
+        Path(args.opponent_model).with_suffix("")
+        if args.opponent_model
+        else Path(model_path)
+    )
+
+    print("=" * 60)
+    print("  Two-Player Visual Evaluation")
+    print(f"  Agent    : {model_path}")
+    print(f"  Opponent : {opp_path}  {'(self-play)' if opp_path == str(Path(model_path)) else ''}")
+    print("=" * 60)
+
+    # ── VecNormalize stats (used for both agent obs and opponent obs_b) ───
+    vn_path = run_dir / "vecnormalize.pkl"
+    vn = None
+    if vn_path.exists():
+        _dummy = DummyVecEnv([lambda: PingPongEnv(action_mode=args.action_mode)])
+        vn = VecNormalize.load(str(vn_path), _dummy)
+        vn.training   = False
+        vn.norm_reward = False
+        print(f"  VecNorm  : {vn_path}")
+
+    # ── Create two-player env (no opponent yet, render_mode=human) ────────
+    tp_env = TwoPlayerPingPongEnv(
+        opponent         = None,
+        render_mode      = "human",
+        realtime_factor  = args.realtime_factor,
+        max_episode_steps= 1000,
+        seed             = 42,
+    )
+
+    # ── Load models ───────────────────────────────────────────────────────
+    AlgoCls = SAC if args.algo == "sac" else DDPG
+    agent   = AlgoCls.load(model_path)
+    opp_raw = AlgoCls.load(opp_path)
+    tp_env.set_opponent(_NormalizedOpponent(opp_raw, vn))
+
+    # ── Eval loop ─────────────────────────────────────────────────────────
+    returns   = []
+    landings  = 0
+    concedes  = 0
+
+    for ep in range(args.eval_episodes):
+        obs_raw, _ = tp_env.reset()
+        obs = vn.normalize_obs(obs_raw) if vn is not None else obs_raw
+        ep_return = 0.0
+        step = 0
+        while True:
+            action, _ = agent.predict(obs, deterministic=True)
+            obs_raw, reward, terminated, truncated, info = tp_env.step(action)
+            obs = vn.normalize_obs(obs_raw) if vn is not None else obs_raw
+            ep_return += float(reward)
+            step += 1
+            if terminated or truncated:
+                break
+
+        returns.append(ep_return)
+        scored  = "r_landing_a"  in info
+        conceded= "r_concede"    in info
+        if scored:   landings += 1
+        if conceded: concedes += 1
+        print(f"  ep {ep+1:3d}: steps={step:4d}  return={ep_return:8.1f}"
+              f"  {'✓ score' if scored else '✗ concede' if conceded else '—'}")
+
+    tp_env.close()
+    print(f"\n  Scored  : {landings}/{args.eval_episodes}")
+    print(f"  Conceded: {concedes}/{args.eval_episodes}")
+    print(f"  Mean return: {np.mean(returns):.2f} ± {np.std(returns):.2f}")
+
+
 # ── CLI ───────────────────────────────────────────────────────────────────
 
 def main() -> None:
@@ -925,6 +1044,10 @@ def main() -> None:
                         help="Path to a model .zip or a run folder")
     parser.add_argument("--eval-episodes",      type=int,   default=20)
     parser.add_argument("--render-eval",                 action="store_true")
+    parser.add_argument("--two-player",                  action="store_true",
+                        help="Avvia valutazione visiva two-player (usa con --eval)")
+    parser.add_argument("--opponent-model",    type=str, default=None,
+                        help="Modello avversario per visual_eval_two_player (default: stesso di --model)")
     parser.add_argument("--curriculum",                  action="store_true")
     parser.add_argument("--curriculum-start-difficulty", type=float, default=0.3)
     parser.add_argument("--curriculum-end-difficulty",   type=float, default=1.0)
@@ -941,7 +1064,10 @@ def main() -> None:
         parser.error(str(exc))
 
     if args.eval:
-        evaluate(args)
+        if getattr(args, "two_player", False):
+            evaluate_two_player(args)
+        else:
+            evaluate(args)
     else:
         train(args)
 
