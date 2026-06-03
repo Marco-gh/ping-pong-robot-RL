@@ -1,117 +1,210 @@
 import time
-from pp_proj.launch.config import TORSO_LINK_LENGTH as L1, UPPER_ARM_LINK_LENGTH as L2, LOWER_ARM_LINK_LENGTH as L3, HANDLE_LINK_LENGTH as L4
-from pp_proj.launch.config import ROBOT_BASE_X, ROBOT_BASE_Y, ROBOT_BASE_Z, ROBOT_BASE_ROTATION
-
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from pp_proj.launch.config import (
+    TORSO_LINK_LENGTH as L1,
+    UPPER_ARM_LINK_LENGTH as L2,
+    LOWER_ARM_LINK_LENGTH as L3,
+    RACKET_CENTER_OFFSET,
+    ROBOT_BASE_X,
+    ROBOT_BASE_Y,
+    ROBOT_BASE_Z,
+    ROBOT_BASE_ROTATION,
+)
+
+
+_BASE_T = np.array([ROBOT_BASE_X, ROBOT_BASE_Y, ROBOT_BASE_Z], dtype=np.float64)
+_BASE_R = Rotation.from_matrix(np.asarray(ROBOT_BASE_ROTATION, dtype=np.float64))
+
+
+def _wrap_pi(q):
+    q = np.asarray(q, dtype=np.float64)
+    return (q + np.pi) % (2.0 * np.pi) - np.pi
+
+
 def inverse_kinematics_pingpong(target_pos, target_orientation=None) -> tuple[list, float]:
     """
-        args:
-            target_pos: desired position of the racket as [x, y, z] in meters
-            target_orientation: desired orientation of the racket as roll, pitch, yaw in radians
-                If None, the racket orientation is treated as identity.
-        returns:
-            q_cmd: list of 6 angles [waist, shoulder, elbow, wrist_x, wrist_y, wrist_z] in radians, to be sent to Gazebo
-    """
+    IK coerente con il modello SDF Gazebo.
 
-    computation_start = time.time()
+    Input:
+        target_pos:
+            posizione del centro racchetta in WORLD frame [x, y, z].
+
+        target_orientation:
+            orientazione racchetta in WORLD frame, Euler xyz [roll, pitch, yaw].
+
+    Output:
+        q_cmd:
+            [waist, shoulder, elbow, x_wrist, y_wrist, z_wrist]
+
+    Convenzione SDF:
+        - il modello robot è incluso nel world con yaw = pi;
+        - nel model frame il braccio si estende lungo +x;
+        - shoulder/elbow ruotano attorno a +y;
+        - con la convenzione right-hand, Ry(q) manda +x verso -z per q positivo;
+        - la racchetta è davanti al polso lungo +x_racket di RACKET_CENTER_OFFSET.
+
+    Nota importante:
+        RACKET_CENTER_OFFSET è la distanza polso -> centro racchetta.
+        NON usare HANDLE_LINK_LENGTH per questo offset.
+    """
+    t0 = time.time()
+
     target_pos = np.asarray(target_pos, dtype=np.float64).reshape(3)
 
     if target_orientation is None:
-        target_rot_world = Rotation.identity()
+        R_target_world = Rotation.identity()
     else:
-        roll, pitch, yaw = target_orientation
-        target_rot_world = Rotation.from_euler('xyz', [roll, pitch, yaw])
+        R_target_world = Rotation.from_euler(
+            'xyz',
+            np.asarray(target_orientation, dtype=np.float64).reshape(3),
+            degrees=False,
+        )
 
-    racket_offset = 0.18
-    wrist_pos_world = target_pos + racket_offset * target_rot_world.as_matrix()[:, 0]
+    # Centro del polso in WORLD frame.
+    # R_target_world.as_matrix()[:, 0] è l'asse +x del frame racchetta nel world.
+    p_wrist_world = (
+        target_pos
+        - RACKET_CENTER_OFFSET * R_target_world.as_matrix()[:, 0]
+    )
 
-    x_r = -(wrist_pos_world[0] - ROBOT_BASE_X)
-    y_r = -wrist_pos_world[1]
-    z_r = wrist_pos_world[2]
+    # WORLD -> MODEL frame.
+    p_wrist_model = _BASE_R.inv().as_matrix() @ (p_wrist_world - _BASE_T)
+    x_m, y_m, z_m = p_wrist_model
 
-    r_xy = np.hypot(x_r, y_r)
-    z_eff = z_r - L1
-    r_eff = max(r_xy, 1e-3)
+    r_xy = float(np.hypot(x_m, y_m))
+    r_eff = max(r_xy, 1e-6)
 
-    # Gazebo: base_link ha orientamento identity nel model frame (il model è piazzato a R_z(π)
-    # nel world). Il braccio si estende lungo +x_model a q_waist=0, ovvero verso il tavolo.
-    # MuJoCo invece ha R_z(π) baked-in nel base_link, quindi usava arctan2(-y,-x).
-    q_waist = np.arctan2(y_r, x_r)
+    # Per Ry(q), q positivo porta +x verso -z.
+    # Quindi uso la quota "verso il basso" rispetto alla spalla.
+    z_down = L1 - z_m
 
-    D = np.clip((r_eff**2 + z_eff**2 - L2**2 - L3**2) / (2 * L2 * L3), -1.0, 1.0)
-    q_elbow = -np.arccos(D)
-    q_shoulder = np.arctan2(z_eff, r_eff) - np.arctan2(L3 * np.sin(q_elbow), L2 + L3 * np.cos(q_elbow))
+    q_waist = np.arctan2(y_m, x_m)
 
-    R_arm = (
+    D = np.clip(
+        (r_eff**2 + z_down**2 - L2**2 - L3**2) / (2.0 * L2 * L3),
+        -1.0,
+        1.0,
+    )
+
+    # Ramo gomito piegato coerente con la posa HOME usata nel progetto.
+    q_elbow = np.arccos(D)
+
+    q_shoulder = (
+        np.arctan2(z_down, r_eff)
+        - np.arctan2(L3 * np.sin(q_elbow), L2 + L3 * np.cos(q_elbow))
+    )
+
+    # Orientazione del braccio in MODEL frame:
+    # R_arm = Rz(waist) * Ry(shoulder) * Ry(elbow)
+    R_arm_model = (
         Rotation.from_euler('z', q_waist)
         * Rotation.from_euler('y', q_shoulder)
         * Rotation.from_euler('y', q_elbow)
     )
-    R_des_base = Rotation.from_euler('z', np.pi) * target_rot_world
-    q_x_wrist, q_y_wrist, q_z_wrist = (R_arm.inv() * R_des_base).as_euler('XYZ')
 
-    q_out = [
+    # WORLD orientation -> MODEL orientation.
+    R_target_model = _BASE_R.inv() * R_target_world
+
+    # Wrist residual rotation, con ordine dei joint wrist: x -> y -> z.
+    R_wrist = R_arm_model.inv() * R_target_model
+    q_x_wrist, q_y_wrist, q_z_wrist = R_wrist.as_euler('XYZ', degrees=False)
+
+    q = _wrap_pi([
         q_waist,
         q_shoulder,
         q_elbow,
-        np.clip(q_x_wrist, -np.pi, np.pi),
-        np.clip(q_y_wrist, -np.pi, np.pi),
-        np.clip(q_z_wrist, -np.pi, np.pi),
-    ]
-
-    computation_time = time.time() - computation_start
-    return [(q + np.pi) % (2 * np.pi) - np.pi for q in q_out], computation_time
-
-
-def forward_kinematics(q, world_frame=False):
-    """
-    Calcola la posa (posizione + rotazione) della racchetta partendo dagli angoli.
-    q: lista/array di 6 angoli [waist, shoulder, elbow, q4, q5, q6] (in radianti Gazebo)
-    """
-
-    q_waist = q[0]
-    q_shoulder = q[1]
-    q_elbow = q[2]
-    q_x_wrist, q_y_wrist, q_z_wrist = q[3], q[4], q[5]
-
-    q23 = q_shoulder + q_elbow
-    r_wrist = L2 * np.cos(q_shoulder) + L3 * np.cos(q23)
-    z_wrist = L1 + L2 * np.sin(q_shoulder) + L3 * np.sin(q23)
-
-    x_wrist = r_wrist * np.cos(q_waist)
-    y_wrist = r_wrist * np.sin(q_waist)
-    pos_wrist = np.array([x_wrist, y_wrist, z_wrist])
-
-    c1, s1 = np.cos(q_waist), np.sin(q_waist)
-    c23, s23 = np.cos(q23), np.sin(q23)
-
-    R03 = np.array([
-        [c1 * c23, -s1, -c1 * s23],
-        [s1 * c23,  c1, -s1 * s23],
-        [s23,       0,   c23]
+        q_x_wrist,
+        q_y_wrist,
+        q_z_wrist,
     ])
 
-    Rx = np.array([[1, 0, 0], [0, np.cos(q_x_wrist), -np.sin(q_x_wrist)], [0, np.sin(q_x_wrist), np.cos(q_x_wrist)]])
-    Ry = np.array([[np.cos(q_y_wrist), 0, np.sin(q_y_wrist)], [0, 1, 0], [-np.sin(q_y_wrist), 0, np.cos(q_y_wrist)]])
-    Rz = np.array([[np.cos(q_z_wrist), -np.sin(q_z_wrist), 0], [np.sin(q_z_wrist), np.cos(q_z_wrist), 0], [0, 0, 1]])
+    return q.tolist(), time.time() - t0
 
-    R06 = R03 @ (Rx @ Ry @ Rz)
 
-    x_axis = R06[:, 0]
-    racket_pose = pos_wrist + 0.18 * x_axis
+def forward_kinematics(q, world_frame=True):
+    """
+    FK coerente con la IK e con il modello SDF.
+
+    Args:
+        q:
+            [waist, shoulder, elbow, x_wrist, y_wrist, z_wrist]
+        world_frame:
+            True  -> ritorna posa racchetta in WORLD frame.
+            False -> ritorna posa racchetta in MODEL frame.
+
+    Returns:
+        racket_pos, racket_rpy
+    """
+    q = np.asarray(q, dtype=np.float64).reshape(6)
+    q_waist, q_shoulder, q_elbow, q_x_wrist, q_y_wrist, q_z_wrist = q
+
+    Rz_waist = Rotation.from_euler('z', q_waist)
+    Ry_shoulder = Rotation.from_euler('y', q_shoulder)
+    Ry_elbow = Rotation.from_euler('y', q_elbow)
+
+    R01 = Rz_waist
+    R02 = R01 * Ry_shoulder
+    R03 = R02 * Ry_elbow
+
+    # Posizione polso in MODEL frame.
+    p_shoulder = np.array([0.0, 0.0, L1], dtype=np.float64)
+    p_elbow = p_shoulder + R02.as_matrix() @ np.array([L2, 0.0, 0.0], dtype=np.float64)
+    p_wrist = p_elbow + R03.as_matrix() @ np.array([L3, 0.0, 0.0], dtype=np.float64)
+
+    R_wrist = (
+        Rotation.from_euler('x', q_x_wrist)
+        * Rotation.from_euler('y', q_y_wrist)
+        * Rotation.from_euler('z', q_z_wrist)
+    )
+
+    R_racket_model = R03 * R_wrist
+
+    # Centro racchetta: polso + offset lungo +x del frame racchetta.
+    p_racket_model = (
+        p_wrist
+        + R_racket_model.as_matrix()
+        @ np.array([RACKET_CENTER_OFFSET, 0.0, 0.0], dtype=np.float64)
+    )
 
     if world_frame:
-        # Transform from model frame to world frame: R_z(π) rotation + model origin offset.
-        # x_world = ROBOT_BASE_X - x_model (not +) because R_z(π)[0,0] = -1.
-        racket_pose = np.array([
-            ROBOT_BASE_X - racket_pose[0],
-            ROBOT_BASE_Y - racket_pose[1],
-            ROBOT_BASE_Z + racket_pose[2],
-        ])
-        R06 = ROBOT_BASE_ROTATION @ R06
+        p_racket = _BASE_T + _BASE_R.as_matrix() @ p_racket_model
+        R_racket = _BASE_R * R_racket_model
+    else:
+        p_racket = p_racket_model
+        R_racket = R_racket_model
 
-    racket_orientation = Rotation.from_matrix(R06).as_euler('xyz', degrees=False).astype(np.float32)
+    rpy = R_racket.as_euler('xyz', degrees=False)
+    return p_racket.astype(np.float32), rpy.astype(np.float32)
 
-    return racket_pose, racket_orientation
+
+def self_test():
+    """
+    Test rapido:
+        q -> FK -> IK
+
+    Per i casi non singolari deve restituire q circa uguale.
+    """
+    tests = [
+        np.array([0.0, -0.5, 1.0, 0.0, 0.0, 0.0]),
+        np.array([0.0, -0.4815, 1.0051, 0.0, 0.0067, 0.0]),
+        np.array([0.1, -0.8, 1.8, 0.2, -1.2, 0.1]),
+    ]
+
+    for q in tests:
+        p, rpy = forward_kinematics(q, world_frame=True)
+        q2, _ = inverse_kinematics_pingpong(p, rpy)
+        q2 = np.asarray(q2)
+        err = _wrap_pi(q2 - q)
+
+        print('q       =', np.round(q, 4))
+        print('p_fk    =', np.round(p, 4))
+        print('rpy_fk  =', np.round(rpy, 4))
+        print('q_ik_fk =', np.round(q2, 4))
+        print('err     =', np.round(err, 6), 'max=', np.max(np.abs(err)))
+        print()
+
+
+if __name__ == '__main__':
+    self_test()

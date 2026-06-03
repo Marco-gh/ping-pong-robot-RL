@@ -41,6 +41,8 @@ class PingPongReferee:
 
     def reset(self):
         self._has_bounced = False
+        self._prev_own_table_contact = False   # rising-edge filter per rimbalzi tavolo
+        self._prev_racket_contact = False      # rising-edge filter per contatto racchetta
         self._racket_hit = False
         self._hit_bonus_pending = False
         self._prev_dist = None
@@ -49,11 +51,15 @@ class PingPongReferee:
         self._own_bounce_count = 0
         self._arm_hit = False
         self._floor_hit = False
-        self._racket_table_hit = False
         self._racket_torso_hit = False
         self._racket_hit_count = 0
         self.last_reward_breakdown = {}
         self.termination_reason = ''
+
+    def reset_step_contacts(self):
+        """Chiamato ogni tick del timer (50 Hz) per reimpostare i filtri rising-edge."""
+        self._prev_own_table_contact = False
+        self._prev_racket_contact = False
 
     def check_out_of_bounds(self, pos: np.ndarray):
         x, y, z = pos
@@ -102,20 +108,26 @@ class PingPongReferee:
                 return True, reason, PENALTY_RACKET_TORSO
 
             if 'table_top_own_collision' in pair:
-                if not self._has_bounced:
-                    self._has_bounced = True
-                    self._own_bounce_count = 1
-                    cp = contact.positions[0]
-                    actual = np.array([cp.x, cp.y, cp.z])
-                    if self._sim_logger is not None and self.expected_p_target is not None:
-                        self._sim_logger.log_bounce(self.shot_count, self.expected_p_target, actual)
+                # Rising-edge: un rimbalzo fisico genera più Contacts message (500 Hz).
+                # Contiamo solo il fronte di salita; reset_step_contacts() reimposta il
+                # flag ogni tick del timer di controllo (50 Hz), quindi ogni rimbalzo
+                # fisico viene contato al massimo una volta per periodo di controllo.
+                if not self._prev_own_table_contact:
+                    self._prev_own_table_contact = True
+                    self._own_bounce_count += 1
+                    if not self._has_bounced:
+                        self._has_bounced = True
+                        if contact.positions:
+                            cp = contact.positions[0]
+                            actual = np.array([cp.x, cp.y, cp.z])
+                            if self._sim_logger is not None and self.expected_p_target is not None:
+                                self._sim_logger.log_bounce(self.shot_count, self.expected_p_target, actual)
+                    if self._own_bounce_count >= 2:
+                        reason = 'Fallo: doppio rimbalzo sul lato proprio.'
+                        _log('table_own', True, reason)
+                        return True, reason, PENALTY_DOUBLE_BOUNCE
                     _log('table_own', False)
-                    return False, '', 0.0
-                self._own_bounce_count += 1
-                self._racket_table_hit = True
-                reason = 'Fallo: doppio rimbalzo sul lato proprio.'
-                _log('table_own', True, reason)
-                return True, reason, PENALTY_DOUBLE_BOUNCE
+                continue  # stesso rimbalzo fisico: ignora e processa il prossimo contatto
 
             if 'table_top_other_collision' in pair or 'table_top_opponent_collision' in pair:
                 if self._racket_hit:
@@ -126,20 +138,22 @@ class PingPongReferee:
                 return False, '', 0.0
 
             if 'racket_collision' in pair or 'handle_collision' in pair:
+                # Nessun requisito di rimbalzo prima del colpo: il modello MuJoCo
+                # può intercettare la pallina in volo (prima del rimbalzo).
+                # Rising-edge: stesso contatto fisico genera più Contacts msg a 500 Hz.
                 obj = 'racket' if 'racket_collision' in pair else 'handle'
-                self._racket_hit_count += 1
-                if not self._has_bounced:
-                    reason = 'Fallo: colpo prima del rimbalzo.'
+                if not self._prev_racket_contact:
+                    self._prev_racket_contact = True
+                    self._racket_hit_count += 1
+                    if not self._racket_hit:
+                        self._racket_hit = True
+                        self._hit_bonus_pending = True
+                        _log(obj, False)
+                        return False, '', 0.0
+                    reason = 'Fallo: doppio colpo della racchetta.'
                     _log(obj, True, reason)
-                    return True, reason, PENALTY_RACKET_TABLE
-                if not self._racket_hit:
-                    self._racket_hit = True
-                    self._hit_bonus_pending = True
-                    _log(obj, False)
-                    return False, '', 0.0
-                reason = 'Fallo: doppio colpo della racchetta.'
-                _log(obj, True, reason)
-                return True, reason, PENALTY_DOUBLE_HIT
+                    return True, reason, PENALTY_DOUBLE_HIT
+                continue  # stesso contatto fisico: ignora
 
             if 'net_collision' in pair:
                 _log('net', False)
@@ -153,7 +167,7 @@ class PingPongReferee:
         bd = dict.fromkeys(
             ('r_approach', 'r_proximity', 'r_contact', 'r_ball_vel', 'r_net_cross',
              'r_opp_approach', 'r_landing', 'r_alive', 'penalty_oob', 'penalty_floor',
-             'penalty_arm', 'penalty_racket_table', 'penalty_racket_torso',
+             'penalty_arm', 'penalty_racket_torso',
              'penalty_double_bounce', 'penalty_double_hit'),
             0.0,
         )
@@ -165,11 +179,11 @@ class PingPongReferee:
             return True, total
 
         if ball_pos is None:
-            self._logger.warning('ball_pos è None in get_reward.', terminal_reward=0.0)
+            self._logger.warning('ball_pos è None in get_reward.')
             return _done(0.0)
 
         if not np.all(np.isfinite(ball_pos)):
-            self._logger.warning('ball_pos non finita in get_reward.', terminal_reward=0.0)
+            self._logger.warning('ball_pos non finita in get_reward.')
             return _done(0.0)
 
         if not np.all(np.isfinite(ball_vel)):
@@ -186,7 +200,7 @@ class PingPongReferee:
 
         is_oob, oob_reason = self.check_out_of_bounds(ball_pos)
         if is_oob:
-            self._logger.warning(f'Pallina fuori dai limiti ({oob_reason}).', terminal_reward=PENALTY_OOB)
+            self._logger.warning(f'Pallina fuori dai limiti ({oob_reason}). reward={PENALTY_OOB}')
             bd['penalty_oob'] = PENALTY_OOB
             reward += PENALTY_OOB
             return _done(reward, f'Pallina fuori dai limiti ({oob_reason})')
@@ -206,11 +220,6 @@ class PingPongReferee:
             reward += PENALTY_RACKET_TORSO
             return _done(reward, 'Fallo: racchetta sul torso.')
 
-        if self._racket_table_hit:
-            bd['penalty_racket_table'] = PENALTY_RACKET_TABLE
-            reward += PENALTY_RACKET_TABLE
-            return _done(reward, 'Fallo: colpo prima del rimbalzo.')
-
         if self._own_bounce_count >= 2:
             bd['penalty_double_bounce'] = PENALTY_DOUBLE_BOUNCE
             reward += PENALTY_DOUBLE_BOUNCE
@@ -222,7 +231,7 @@ class PingPongReferee:
             return _done(reward, 'Fallo: doppio colpo della racchetta.')
 
         if racket_pos is None or not np.all(np.isfinite(racket_pos)):
-            self._logger.warning('racket_pos non valida in get_reward.', terminal_reward=0.0)
+            self._logger.warning('racket_pos non valida in get_reward.')
             return _done(reward)
 
         dist_to_racket = float(np.linalg.norm(ball_pos - racket_pos))

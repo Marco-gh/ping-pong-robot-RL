@@ -131,7 +131,8 @@ echo "=========================================="
 echo "🤖 5. Avvio agente RL..."
 echo "=========================================="
 
-python3 src/pp_proj/pp_proj/rl_agent/main.py
+# python3 src/pp_proj/pp_proj/rl_agent/main.py
+python3 -m pp_proj.rl_agent.main "$@"
 
 echo ""
 echo "✅ Agente RL terminato."
