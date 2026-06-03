@@ -6,12 +6,12 @@
   ── Convenzioni coordinate ──────────────────────────────────────────────
     +X  verso lato avversario (da robot verso tavolo)
     +Z  verticale su
-    Robot base: x=1.60 y=0 z=0, yaw=π → braccio punta verso -X (tavolo)
+    Robot base: x=1.60 y=0 z=0, yaw=0 → braccio punta verso -X (tavolo) con waist=0
     Tavolo: superficie superiore z=0.76, centro x=0
     Spawn palla: lato avversario (x<0), z≈1.50
 
   ── Catena cinematica (pos in frame genitore) ────────────────────────
-    base_link [x=1.60, yaw=π, fisso al mondo]
+    base_link [x=1.60, yaw=0, fisso al mondo]
       └─[waist Z]   → torso_link      (z+0.80)
            └─[shoulder Y] → upper_arm_link (z+0.80 nel frame torso)
                 └─[elbow Y]  → lower_arm_link (x-0.70)
@@ -211,7 +211,7 @@
          BRACCIO MANIPOLATORE
          Fisso al mondo: x=1.60 y=0 z=0, yaw=π
     ═════════════════════════════════════════ -->
-    <body name="base_link" pos="1.60 0 0" euler="0 0 3.14159265359">
+    <body name="base_link" pos="1.60 0 0" euler="0 0 0">
       <inertial pos="0 0 0" mass="0.001" diaginertia="1e-6 1e-6 1e-6"/>
 
       <!-- Torso (cilindro, gira su Z) -->
@@ -345,8 +345,8 @@
   -->
   <keyframe>
     <key name="home"
-         qpos="-0.685 0 1.50  1 0 0 0  0 -0.5 1.0 0 0 0"
-         ctrl="0 -0.5 1.0 0 0 0"/>
+         qpos="-0.685 0 1.50  1 0 0 0  0 0.5 -1.8 0 0 0"
+         ctrl="0 0.5 -1.8 0 0 0"/>
   </keyframe>
 
 </mujoco>

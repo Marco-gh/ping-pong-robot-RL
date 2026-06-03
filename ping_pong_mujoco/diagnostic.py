@@ -1,16 +1,16 @@
 """
 diagnostic.py — Distribuzione visiva degli episodi di evaluation.
 
-Lancia N episodi e genera un campo da ping pong visto dall'alto con:
-  × = posizione di spawn (campo avversario)
-  ● = punto di primo rimbalzo (campo robot)
-  frecce = traiettoria spawn → rimbalzo
-  colore = categoria di esito
+4 scatter plot in griglia 2×2:
+  ① Spawn  + frecce direzione (lunghezza ∝ 1/flight_time → frecce lunghe = palla veloce)
+  ② Primo rimbalzo sul campo robot
+  ③ Secondo contatto  (◆ racchetta | × braccio | ■ 2° rimbalzo tavolo)
+  ④ Landing dopo colpo  (○ tavolo avv. | △ OOB | ▽ pavimento | ■ tavolo proprio)
 
 Uso:
     cd ping_pong_mujoco
-    python diagnostic.py --model ../models_mujoco/sac_cartesian5/latest_model.zip --episodes 200
-    python diagnostic.py --model ../models_mujoco/sac_cartesian5/latest_model.zip --episodes 200 --save diag.png
+    python diagnostic.py --model ../models_mujoco/sac_cartesian5/latest_model.zip --episodes 400
+    python diagnostic.py --model ../models_mujoco/sac_cartesian5/latest_model.zip --episodes 400 --save diag.png
 """
 
 from __future__ import annotations
@@ -32,15 +32,15 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from ping_pong_mujoco.ping_pong_env import PingPongEnv, TABLE_OWN_X, TABLE_OPP_X, TABLE_Y
 
-# ── Categorie di esito (ordinate dal peggio al meglio) ────────────────────────
+# ── Outcome ───────────────────────────────────────────────────────────────────
 OUTCOME_ORDER = ['not_touched', 'arm_foul', 'touched', 'net_crossed', 'point']
 
 OUTCOME_COLORS = {
-    'not_touched': '#555555',   # grigio scuro
-    'arm_foul':    '#8e44ad',   # viola
-    'touched':     '#e74c3c',   # rosso
-    'net_crossed': '#f1c40f',   # giallo
-    'point':       '#27ae60',   # verde
+    'not_touched': '#555555',
+    'arm_foul':    '#8e44ad',
+    'touched':     '#e74c3c',
+    'net_crossed': '#f1c40f',
+    'point':       '#27ae60',
 }
 
 OUTCOME_LABELS = {
@@ -51,8 +51,20 @@ OUTCOME_LABELS = {
     'point':       'Punto',
 }
 
+# ── Secondo contatto ──────────────────────────────────────────────────────────
+_SC_COLORS = {'racket': '#27ae60', 'arm': '#8e44ad', 'table': '#e74c3c', '': '#aaaaaa'}
+_SC_LABELS = {'racket': 'Racchetta', 'arm': 'Braccio/torso', 'table': '2° rimbalzo tavolo', '': '?'}
+_SC_MARKERS = {'racket': 'D', 'arm': 'X', 'table': 's', '': 'o'}
 
-# ── Logica di classificazione ─────────────────────────────────────────────────
+# ── Landing ───────────────────────────────────────────────────────────────────
+_LND_COLORS  = {'opp_table': '#27ae60', 'oob': '#f39c12', 'floor': '#e74c3c',
+                'own_table': '#e67e22', '': '#aaaaaa'}
+_LND_LABELS  = {'opp_table': 'Tavolo avversario', 'oob': 'Fuori campo',
+                'floor': 'Pavimento', 'own_table': 'Tavolo proprio', '': '?'}
+_LND_MARKERS = {'opp_table': 'o', 'oob': '^', 'floor': 'v', 'own_table': 's', '': 'o'}
+
+
+# ── Classificazione ───────────────────────────────────────────────────────────
 
 def classify(had_contact: bool, arm_hit: bool, net_crossed: bool, success: bool) -> str:
     if success:      return 'point'
@@ -71,6 +83,8 @@ def run_episodes(model, vec_env, n_episodes: int) -> list[dict]:
 
         ep_data: dict = dict(
             spawn=None, bounce=None,
+            second_contact=None, second_contact_type='',
+            landing=None, landing_type='',
             had_contact=False, arm_hit=False, net_crossed=False, success=False,
             ep_return=0.0, ball_flight_time=None,
         )
@@ -78,8 +92,8 @@ def run_episodes(model, vec_env, n_episodes: int) -> list[dict]:
         while not done:
             action, _ = model.predict(obs, deterministic=True)
             obs, reward, dones, infos = vec_env.step(action)
-            done   = bool(dones[0])
-            info   = infos[0]
+            done = bool(dones[0])
+            info = infos[0]
             ep_data['ep_return'] += float(reward[0])
 
             if ep_data['spawn'] is None and info.get('spawn_pos') is not None:
@@ -88,6 +102,13 @@ def run_episodes(model, vec_env, n_episodes: int) -> list[dict]:
                 ep_data['bounce'] = np.array(info['bounce_pos'], dtype=float)
             if ep_data['ball_flight_time'] is None and info.get('ball_flight_time') is not None:
                 ep_data['ball_flight_time'] = float(info['ball_flight_time'])
+            if ep_data['second_contact'] is None and info.get('second_contact_pos') is not None:
+                ep_data['second_contact']      = np.array(info['second_contact_pos'], dtype=float)
+                ep_data['second_contact_type'] = info.get('second_contact_type', '')
+            # landing viene aggiornato ogni step (check_done lo imposta all'ultimo step)
+            if info.get('landing_pos') is not None:
+                ep_data['landing']      = np.array(info['landing_pos'], dtype=float)
+                ep_data['landing_type'] = info.get('landing_type', '')
 
             if 'r_contact'   in info: ep_data['had_contact'] = True
             if 'penalty_arm' in info: ep_data['arm_hit']     = True
@@ -100,127 +121,224 @@ def run_episodes(model, vec_env, n_episodes: int) -> list[dict]:
         )
         results.append(ep_data)
 
-        symbol = {'point': '✓', 'net_crossed': '↗', 'touched': '~',
-                  'arm_foul': '✗', 'not_touched': '·'}[ep_data['outcome']]
-        print(f"  ep {ep+1:4d}/{n_episodes}  {symbol}  {ep_data['outcome']:<28s}"
+        sym = {'point': '✓', 'net_crossed': '↗', 'touched': '~',
+               'arm_foul': '✗', 'not_touched': '·'}[ep_data['outcome']]
+        print(f"  ep {ep+1:4d}/{n_episodes}  {sym}  {ep_data['outcome']:<28s}"
               f"return={ep_data['ep_return']:+8.1f}")
 
     return results
 
 
-# ── Plot ──────────────────────────────────────────────────────────────────────
+# ── Helpers grafici ───────────────────────────────────────────────────────────
 
-def _draw_table(ax, include_opponent: bool = True) -> None:
-    """Disegna sfondo, tavolo, rete e torso su un asse."""
-    ax.axvspan(-2.0,           TABLE_OPP_X[0], color='#e8e8e8', zorder=0)
-    ax.axvspan(TABLE_OWN_X[1], 2.2,            color='#e8e8e8', zorder=0)
-    if include_opponent:
+def _draw_table(ax, side: str = 'both') -> None:
+    if side in ('both', 'opp'):
         ax.add_patch(mpatches.FancyBboxPatch(
             (TABLE_OPP_X[0], TABLE_Y[0]),
             TABLE_OPP_X[1] - TABLE_OPP_X[0], TABLE_Y[1] - TABLE_Y[0],
-            boxstyle="square,pad=0", linewidth=1.5,
+            boxstyle='square,pad=0', linewidth=1.5,
             edgecolor='#444', facecolor='#d6eaf8', zorder=1,
         ))
-    ax.add_patch(mpatches.FancyBboxPatch(
-        (TABLE_OWN_X[0], TABLE_Y[0]),
-        TABLE_OWN_X[1] - TABLE_OWN_X[0], TABLE_Y[1] - TABLE_Y[0],
-        boxstyle="square,pad=0", linewidth=1.5,
-        edgecolor='#444', facecolor='#d5f5e3', zorder=1,
-    ))
+    if side in ('both', 'own'):
+        ax.add_patch(mpatches.FancyBboxPatch(
+            (TABLE_OWN_X[0], TABLE_Y[0]),
+            TABLE_OWN_X[1] - TABLE_OWN_X[0], TABLE_Y[1] - TABLE_Y[0],
+            boxstyle='square,pad=0', linewidth=1.5,
+            edgecolor='#444', facecolor='#d5f5e3', zorder=1,
+        ))
     ax.plot([0, 0], [TABLE_Y[0], TABLE_Y[1]],
-            color='#222', linewidth=3, zorder=2, solid_capstyle='round')
-    ax.plot([TABLE_OWN_X[1], TABLE_OWN_X[1]], [TABLE_Y[0], TABLE_Y[1]],
-            color='#444', linewidth=1.5, linestyle='--', zorder=2, alpha=0.6)
+            color='#222', linewidth=2.5, zorder=2, solid_capstyle='round')
     ax.add_patch(plt.Circle((1.60, 0), 0.11, color='#5d6d7e', zorder=3))
     ax.text(1.60, 0, 'torso', ha='center', va='center',
-            fontsize=7, color='white', fontweight='bold', zorder=4)
+            fontsize=6, color='white', fontweight='bold', zorder=4)
 
 
-def plot_results(results: list[dict], save_path: Optional[Path] = None) -> None:
+def _setup_ax(ax, xlim, ylim, title):
+    ax.set_xlim(*xlim)
+    ax.set_ylim(*ylim)
+    ax.set_aspect('equal')
+    ax.set_xlabel('X (m)', fontsize=9)
+    ax.set_ylabel('Y (m)', fontsize=9)
+    ax.set_title(title, fontsize=10, fontweight='bold')
+    ax.grid(True, alpha=0.25, linewidth=0.5)
+
+
+# ── Plot ──────────────────────────────────────────────────────────────────────
+
+def plot_results(results: list[dict], save_path: Optional[Path] = None,
+                 hide_points: bool = True) -> None:
+    skip = {'point'} if hide_points else set()
     by_outcome = {k: [ep for ep in results if ep['outcome'] == k]
                   for k in OUTCOME_ORDER}
     n_total = len(results)
 
-    fig = plt.figure(figsize=(24, 7), layout='constrained')
-    gs  = fig.add_gridspec(1, 4, width_ratios=[3, 2, 1, 1.5])
-    ax      = fig.add_subplot(gs[0])   # campo completo
-    ax_zoom = fig.add_subplot(gs[1])   # zoom campo robot
-    axb     = fig.add_subplot(gs[2])   # bar chart
-    ax_spd  = fig.add_subplot(gs[3])   # distribuzione velocità iniziale
+    fig = plt.figure(figsize=(26, 13), layout='constrained')
+    gs  = fig.add_gridspec(2, 3, width_ratios=[2.2, 2.2, 1.1])
+    ax1 = fig.add_subplot(gs[0, 0])
+    ax2 = fig.add_subplot(gs[0, 1])
+    ax3 = fig.add_subplot(gs[1, 0])
+    ax4 = fig.add_subplot(gs[1, 1])
+    axb = fig.add_subplot(gs[0, 2])
+    axf = fig.add_subplot(gs[1, 2])
 
-    # ── Pannello 1: campo completo ────────────────────────────────────────────
-    _draw_table(ax, include_opponent=True)
+    _FULL_XLIM = (-1.55, 2.05)
+    _FULL_YLIM = (-1.0,  1.0)
+    _OWN_XLIM  = (-0.10, 1.80)
+    _OWN_YLIM  = (TABLE_Y[0] - 0.12, TABLE_Y[1] + 0.12)
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # ① Spawn + frecce direzione
+    # ═══════════════════════════════════════════════════════════════════════════
+    _draw_table(ax1, side='both')
+    ax1.axvspan(-3.0, TABLE_OPP_X[0], color='#f2f2f2', zorder=0)
+    ax1.axvspan(TABLE_OWN_X[1], 2.5,  color='#f2f2f2', zorder=0)
+
+    _REF_T   = 0.30   # tempo di riferimento (palla più veloce)
+    _MAX_LEN = 0.42   # lunghezza freccia al tempo di riferimento [m]
 
     for outcome in OUTCOME_ORDER:
-        color = OUTCOME_COLORS[outcome]
-        eps   = by_outcome[outcome]
-        if not eps:
+        if outcome in skip:
             continue
-        spawns  = [ep['spawn']  for ep in eps if ep['spawn']  is not None]
-        bounces = [ep['bounce'] for ep in eps if ep['bounce'] is not None]
+        color = OUTCOME_COLORS[outcome]
+        valid = [ep for ep in by_outcome[outcome] if ep['spawn'] is not None]
+        sx = [ep['spawn'][0] for ep in valid]
+        sy = [ep['spawn'][1] for ep in valid]
+        ax1.scatter(sx, sy, marker='x', s=26, c=color, alpha=0.55,
+                    linewidths=1.2, zorder=5)
+        for ep in valid:
+            if ep['bounce'] is None or ep['ball_flight_time'] is None:
+                continue
+            dx = ep['bounce'][0] - ep['spawn'][0]
+            dy = ep['bounce'][1] - ep['spawn'][1]
+            dist = np.hypot(dx, dy)
+            if dist < 1e-3:
+                continue
+            alen = _MAX_LEN * (_REF_T / ep['ball_flight_time'])
+            ux, uy = dx / dist * alen, dy / dist * alen
+            ax1.annotate('',
+                xy=(ep['spawn'][0] + ux, ep['spawn'][1] + uy),
+                xytext=(ep['spawn'][0], ep['spawn'][1]),
+                arrowprops=dict(arrowstyle='->', color=color, alpha=0.40, lw=0.8),
+                zorder=4)
 
-        for ep in eps:
-            if ep['spawn'] is not None and ep['bounce'] is not None:
-                ax.annotate('',
-                    xy=(ep['bounce'][0], ep['bounce'][1]),
-                    xytext=(ep['spawn'][0], ep['spawn'][1]),
-                    arrowprops=dict(arrowstyle='->', color=color, alpha=0.18, lw=0.7),
-                    zorder=2,
-                )
-        if spawns:
-            ax.scatter([p[0] for p in spawns], [p[1] for p in spawns],
-                       marker='x', s=30, c=color, alpha=0.55, linewidths=1.2, zorder=5)
-        if bounces:
-            s = 18 if outcome == 'point' else 55
-            ax.scatter([p[0] for p in bounces], [p[1] for p in bounces],
-                       marker='o', s=s, c=color, alpha=0.85,
-                       edgecolors='white', linewidths=0.5, zorder=6)
-
-    ax.set_xlim(-1.55, 2.05)
-    ax.set_ylim(-1.0,  1.0)
-    ax.set_aspect('equal')
-    ax.set_xlabel('X — asse longitudinale (m)', fontsize=10)
-    ax.set_ylabel('Y — asse laterale (m)', fontsize=10)
-    ax.set_title("Vista dall'alto — spawn (×) e primo rimbalzo (●)", fontsize=11)
-    ax.grid(True, alpha=0.25, linewidth=0.5)
-    ax.text(-0.685, 0.88, 'Campo avversario', ha='center',
-            fontsize=8, color='#2471a3', style='italic')
-    ax.text( 0.685, 0.88, 'Campo robot', ha='center',
-            fontsize=8, color='#1e8449', style='italic')
-
-    legend_items = [
-        Line2D([0], [0], marker='o', color='w',
-               markerfacecolor=OUTCOME_COLORS[k], markersize=9,
-               label=f"{OUTCOME_LABELS[k]}  ({len(by_outcome[k])})")
+    _setup_ax(ax1, _FULL_XLIM, _FULL_YLIM,
+              '① Spawn  ×  +  freccia = direzione / velocità')
+    ax1.text(-0.68, 0.90, 'Campo avversario', ha='center', fontsize=7.5,
+             color='#2471a3', style='italic')
+    ax1.text( 0.68, 0.90, 'Campo robot',      ha='center', fontsize=7.5,
+             color='#1e8449', style='italic')
+    ax1.legend(handles=[
+        Line2D([0],[0], marker='x', color=OUTCOME_COLORS[k], markersize=7,
+               linestyle='None', label=f"{OUTCOME_LABELS[k]} ({len(by_outcome[k])})")
         for k in reversed(OUTCOME_ORDER)
-    ]
-    ax.legend(handles=legend_items, loc='lower left', fontsize=8.5,
-              framealpha=0.92, edgecolor='#ccc')
+    ], loc='lower left', fontsize=7.5, framealpha=0.92, edgecolor='#ccc')
 
-    # ── Pannello 2: zoom campo robot ──────────────────────────────────────────
-    _draw_table(ax_zoom, include_opponent=False)
+    # ═══════════════════════════════════════════════════════════════════════════
+    # ② Primo rimbalzo (campo robot)
+    # ═══════════════════════════════════════════════════════════════════════════
+    _draw_table(ax2, side='own')
+    ax2.axvspan(-0.3, TABLE_OWN_X[0], color='#f2f2f2', zorder=0)
+    ax2.axvspan(TABLE_OWN_X[1], 2.0,  color='#f2f2f2', zorder=0)
 
     for outcome in OUTCOME_ORDER:
+        if outcome in skip:
+            continue
         color   = OUTCOME_COLORS[outcome]
         bounces = [ep['bounce'] for ep in by_outcome[outcome] if ep['bounce'] is not None]
         if bounces:
-            s = 22 if outcome == 'point' else 80
-            ax_zoom.scatter([p[0] for p in bounces], [p[1] for p in bounces],
-                            marker='o', s=s, c=color, alpha=0.85,
-                            edgecolors='white', linewidths=0.6, zorder=5)
+            s = 18 if outcome == 'point' else 52
+            ax2.scatter([p[0] for p in bounces], [p[1] for p in bounces],
+                        marker='o', s=s, c=color, alpha=0.80,
+                        edgecolors='white', linewidths=0.5, zorder=5)
 
-    ax_zoom.set_xlim(-0.05, 1.85)
-    ax_zoom.set_ylim(TABLE_Y[0] - 0.1, TABLE_Y[1] + 0.1)
-    ax_zoom.set_aspect('equal')
-    ax_zoom.set_xlabel('X (m)', fontsize=10)
-    ax_zoom.set_ylabel('Y (m)', fontsize=10)
-    ax_zoom.set_title('Zoom campo robot\n● = punto di primo rimbalzo', fontsize=11)
-    ax_zoom.grid(True, alpha=0.3, linewidth=0.5)
-    ax_zoom.axhline(0, color='#aaa', linewidth=0.8, linestyle=':', zorder=1)
-    ax_zoom.text(0.05, TABLE_Y[1] - 0.05, 'Campo robot', ha='left',
-                 fontsize=8, color='#1e8449', style='italic')
+    _setup_ax(ax2, _OWN_XLIM, _OWN_YLIM, '② Primo rimbalzo — campo robot')
+    ax2.text(0.05, TABLE_Y[1] - 0.05, 'Campo robot', ha='left', fontsize=7.5,
+             color='#1e8449', style='italic')
+    ax2.legend(handles=[
+        Line2D([0],[0], marker='o', color='w', markerfacecolor=OUTCOME_COLORS[k],
+               markersize=8, label=f"{OUTCOME_LABELS[k]} ({len(by_outcome[k])})")
+        for k in reversed(OUTCOME_ORDER)
+    ], loc='lower left', fontsize=7.5, framealpha=0.92, edgecolor='#ccc')
 
-    # ── Pannello 3: bar chart ─────────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════════════════
+    # ③ Secondo contatto  (racchetta | braccio | 2° rimbalzo)
+    # ═══════════════════════════════════════════════════════════════════════════
+    _draw_table(ax3, side='own')
+    ax3.axvspan(-0.3, TABLE_OWN_X[0], color='#f2f2f2', zorder=0)
+    ax3.axvspan(TABLE_OWN_X[1], 2.0,  color='#f2f2f2', zorder=0)
+
+    sc_by_type: dict[str, list] = {}
+    for ep in results:
+        if ep['second_contact'] is None or ep['outcome'] in skip:
+            continue
+        sc_by_type.setdefault(ep['second_contact_type'], []).append(ep)
+
+    for ctype, eps in sc_by_type.items():
+        color  = _SC_COLORS.get(ctype, '#aaaaaa')
+        label  = _SC_LABELS.get(ctype, ctype)
+        marker = _SC_MARKERS.get(ctype, 'o')
+        pts = [ep['second_contact'] for ep in eps]
+        ax3.scatter([p[0] for p in pts], [p[1] for p in pts],
+                    marker=marker, s=50, c=color, alpha=0.80,
+                    edgecolors='white', linewidths=0.5, zorder=5,
+                    label=f"{label} ({len(pts)})")
+
+    _setup_ax(ax3, _OWN_XLIM, _OWN_YLIM,
+              '③ Secondo contatto  (◆=racchetta  ×=braccio  ■=2°rim.)')
+    ax3.legend(loc='lower left', fontsize=7.5, framealpha=0.92, edgecolor='#ccc')
+
+    # Aggiungi distanza media racchetta-palla per episodi "non toccata"
+    missed = [ep for ep in results if ep['outcome'] == 'not_touched'
+              and ep['second_contact'] is not None]
+    if missed:
+        dists = []
+        for ep in missed:
+            # second_contact è il punto di 2° rimbalzo; non abbiamo la pos racchetta,
+            # ma possiamo annotare la count e la posizione media
+            dists.append(ep['second_contact'])
+        xs = [p[0] for p in dists]
+        ys = [p[1] for p in dists]
+        ax3.text(0.02, 0.02,
+                 f"Palle mancate: {len(missed)}\n"
+                 f"2°rimbalzo medio: x={np.mean(xs):.2f} y={np.mean(ys):.2f}",
+                 transform=ax3.transAxes, fontsize=7.5,
+                 va='bottom', ha='left',
+                 bbox=dict(boxstyle='round,pad=0.3', facecolor='#fff3cd', alpha=0.85))
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # ④ Landing dopo colpo della racchetta
+    # ═══════════════════════════════════════════════════════════════════════════
+    _draw_table(ax4, side='both')
+    ax4.axvspan(-3.0, TABLE_OPP_X[0], color='#f2f2f2', zorder=0)
+    ax4.axvspan(TABLE_OWN_X[1], 2.5,  color='#f2f2f2', zorder=0)
+
+    lnd_by_type: dict[str, list] = {}
+    for ep in results:
+        if ep['landing'] is None or ep['outcome'] in skip:
+            continue
+        lnd_by_type.setdefault(ep['landing_type'], []).append(ep)
+
+    for ltype, eps in lnd_by_type.items():
+        color  = _LND_COLORS.get(ltype, '#aaaaaa')
+        label  = _LND_LABELS.get(ltype, ltype)
+        marker = _LND_MARKERS.get(ltype, 'o')
+        pts = [ep['landing'] for ep in eps]
+        ax4.scatter([p[0] for p in pts], [p[1] for p in pts],
+                    marker=marker, s=50, c=color, alpha=0.80,
+                    edgecolors='white', linewidths=0.5, zorder=5,
+                    label=f"{label} ({len(pts)})")
+
+    _setup_ax(ax4, _FULL_XLIM, _FULL_YLIM,
+              '④ Landing dopo colpo  (○=opp.tavolo  △=OOB  ▽=pav.  ■=prop.tavolo)')
+    ax4.text(-0.68, 0.90, 'Campo avversario', ha='center', fontsize=7.5,
+             color='#2471a3', style='italic')
+    ax4.text( 0.68, 0.90, 'Campo robot',      ha='center', fontsize=7.5,
+             color='#1e8449', style='italic')
+    ax4.legend(loc='lower left', fontsize=7.5, framealpha=0.92, edgecolor='#ccc')
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # Bar chart outcome
+    # ═══════════════════════════════════════════════════════════════════════════
     counts = [len(by_outcome[k]) for k in OUTCOME_ORDER]
     colors = [OUTCOME_COLORS[k]  for k in OUTCOME_ORDER]
     labels = [OUTCOME_LABELS[k]  for k in OUTCOME_ORDER]
@@ -228,64 +346,61 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None) -> None:
 
     bars = axb.barh(y_pos, counts, color=colors, edgecolor='white', linewidth=0.6)
     axb.set_yticks(y_pos)
-    axb.set_yticklabels(labels, fontsize=8.5)
+    axb.set_yticklabels(labels, fontsize=8)
     axb.set_xlabel('Episodi', fontsize=9)
     axb.set_title(f'Esiti  (N = {n_total})', fontsize=10)
     axb.invert_yaxis()
     axb.grid(axis='x', alpha=0.3, linewidth=0.5)
     for bar, count in zip(bars, counts):
         pct = 100.0 * count / n_total if n_total else 0.0
-        axb.text(bar.get_width() + 0.5, bar.get_y() + bar.get_height() / 2,
+        axb.text(bar.get_width() + 0.4, bar.get_y() + bar.get_height() / 2,
                  f'{pct:.0f}%', va='center', fontsize=8.5)
-    axb.set_xlim(0, max(counts, default=1) * 1.3)
+    axb.set_xlim(0, max(counts, default=1) * 1.35)
 
-    # ── Pannello 4: success rate per bin di tempo di volo ───────────────────────
-    # Ogni barra = % di episodi in quel range di tempo che hanno fatto punto.
-    # Tempo breve = palla veloce: se le barre a sinistra sono più basse, l'ipotesi è confermata.
-    all_ft_eps = [(ep['ball_flight_time'], ep['outcome'] in ('point', 'net_crossed'))
-                  for ep in results if ep['ball_flight_time'] is not None]
+    # ═══════════════════════════════════════════════════════════════════════════
+    # Flight time vs success rate
+    # ═══════════════════════════════════════════════════════════════════════════
+    all_ft = [(ep['ball_flight_time'], ep['outcome'] in ('point', 'net_crossed'))
+              for ep in results if ep['ball_flight_time'] is not None]
 
-    if all_ft_eps:
-        ft_vals   = np.array([x[0] for x in all_ft_eps])
-        is_point  = np.array([x[1] for x in all_ft_eps])  # point o net_crossed
-        n_bins    = 8
-        bin_edges = np.linspace(ft_vals.min(), ft_vals.max(), n_bins + 1)
-        bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
-        bin_width   = bin_edges[1] - bin_edges[0]
+    if all_ft:
+        ft_vals = np.array([x[0] for x in all_ft])
+        is_good = np.array([x[1] for x in all_ft])
+        n_bins  = 8
+        edges   = np.linspace(ft_vals.min(), ft_vals.max(), n_bins + 1)
+        centers = 0.5 * (edges[:-1] + edges[1:])
+        bwidth  = edges[1] - edges[0]
 
-        rates, counts = [], []
-        for lo, hi in zip(bin_edges[:-1], bin_edges[1:]):
-            mask  = (ft_vals >= lo) & (ft_vals < hi)
-            n     = mask.sum()
-            rates.append(100.0 * is_point[mask].sum() / n if n > 0 else np.nan)
-            counts.append(int(n))
+        rates, ns = [], []
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            mask = (ft_vals >= lo) & (ft_vals < hi)
+            n    = int(mask.sum())
+            rates.append(100.0 * is_good[mask].sum() / n if n > 0 else np.nan)
+            ns.append(n)
 
-        bar_colors = ['#27ae60' if (r is not np.nan and r >= 50) else '#e74c3c'
-                      for r in rates]
-        bars = ax_spd.bar(bin_centers, rates, width=bin_width * 0.85,
-                          color=bar_colors, edgecolor='white', linewidth=0.6)
+        bar_cols = ['#27ae60' if (r == r and r >= 50) else '#e74c3c' for r in rates]
+        bars_ft  = axf.bar(centers, rates, width=bwidth * 0.85,
+                           color=bar_cols, edgecolor='white', linewidth=0.6)
+        for bar, n in zip(bars_ft, ns):
+            if n > 0 and bar.get_height() > 0:
+                axf.text(bar.get_x() + bar.get_width() / 2,
+                         bar.get_height() + 1.5, f'n={n}',
+                         ha='center', va='bottom', fontsize=6.5, color='#555')
 
-        # Annota il numero di episodi in ogni barra
-        for bar, n in zip(bars, counts):
-            if n > 0:
-                ax_spd.text(bar.get_x() + bar.get_width() / 2,
-                            bar.get_height() + 1.5, f'n={n}',
-                            ha='center', va='bottom', fontsize=7, color='#555')
-
-        ax_spd.axhline(100.0 * is_point.mean(), color='#333',
-                       linestyle='--', linewidth=1.2, alpha=0.6,
-                       label=f'media {100.0 * is_point.mean():.0f}%')
-        ax_spd.set_xlim(bin_edges[0] - bin_width * 0.3, bin_edges[-1] + bin_width * 0.3)
-        ax_spd.set_ylim(0, 115)
-        ax_spd.set_xlabel('Tempo di volo (s)\n← veloce    lento →', fontsize=9)
-        ax_spd.set_ylabel('Rete superata (%)', fontsize=9)
-        ax_spd.set_title('% Rete superata\nper tempo di volo', fontsize=10)
-        ax_spd.legend(fontsize=8, framealpha=0.85)
-        ax_spd.grid(axis='y', alpha=0.3, linewidth=0.5)
+        mean_rate = 100.0 * is_good.mean()
+        axf.axhline(mean_rate, color='#333', linestyle='--', linewidth=1.2, alpha=0.7,
+                    label=f'media {mean_rate:.0f}%')
+        axf.set_xlim(edges[0] - bwidth * 0.3, edges[-1] + bwidth * 0.3)
+        axf.set_ylim(0, 115)
+        axf.set_xlabel('Tempo di volo (s)\n← veloce    lento →', fontsize=8.5)
+        axf.set_ylabel('Rete superata (%)', fontsize=8.5)
+        axf.set_title('% Rete superata\nper tempo di volo', fontsize=10)
+        axf.legend(fontsize=8, framealpha=0.85)
+        axf.grid(axis='y', alpha=0.3, linewidth=0.5)
 
     success_rate = 100.0 * len(by_outcome['point']) / n_total if n_total else 0.0
-    fig.suptitle(f'Success rate: {success_rate:.1f}%',
-                 x=0.99, ha='right', fontsize=10, color='#1e8449', fontweight='bold')
+    fig.suptitle(f'Diagnostic  —  Success rate: {success_rate:.1f}%',
+                 fontsize=13, fontweight='bold', color='#1e8449')
 
     if save_path:
         fig.savefig(save_path, dpi=150, bbox_inches='tight')
@@ -297,16 +412,17 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description='Diagnostic visiva della distribuzione degli episodi',
+        description='Diagnostic visiva degli episodi (4 scatter plot)',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument('--model',       required=True,
-                        help='Percorso al .zip del modello (es. ../models_mujoco/sac_cartesian5/latest_model.zip)')
-    parser.add_argument('--episodes',    type=int, default=200, help='Numero di episodi')
+                        help='Percorso al .zip del modello')
+    parser.add_argument('--episodes',    type=int, default=400)
     parser.add_argument('--algo',        default='sac', choices=['sac', 'ddpg'])
     parser.add_argument('--action-mode', default='cartesian', choices=['cartesian', 'joints'])
-    parser.add_argument('--save',        default=None,
-                        help='Path per salvare il plot (es. diag.png)')
+    parser.add_argument('--save',         default=None)
+    parser.add_argument('--show-points', action='store_true', default=False,
+                        help='Mostra anche i successi (punti verdi) negli scatter')
     args = parser.parse_args()
 
     model_path = Path(args.model).resolve()
@@ -315,15 +431,13 @@ def main() -> None:
         run_dir = run_dir.parent
     vec_normalize_path = run_dir / 'vecnormalize.pkl'
 
-    action_mode = args.action_mode
-
     def make_env() -> PingPongEnv:
-        return PingPongEnv(seed=None, difficulty=1.0, action_mode=action_mode)
+        return PingPongEnv(seed=None, difficulty=1.0, action_mode=args.action_mode)
 
-    vec_env: DummyVecEnv | VecNormalize = DummyVecEnv([make_env])
+    vec_env = DummyVecEnv([make_env])
     if vec_normalize_path.exists():
         vec_env = VecNormalize.load(str(vec_normalize_path), vec_env)
-        vec_env.training   = False
+        vec_env.training    = False
         vec_env.norm_reward = False
         print(f'VecNormalize caricato da {vec_normalize_path}')
     else:
@@ -347,7 +461,7 @@ def main() -> None:
     print('─────────────────────────────────────────────────────')
 
     save_path = Path(args.save) if args.save else None
-    plot_results(results, save_path)
+    plot_results(results, save_path, hide_points=not args.show_points)
 
 
 if __name__ == '__main__':
