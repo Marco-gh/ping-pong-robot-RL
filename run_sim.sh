@@ -132,7 +132,14 @@ echo "🤖 5. Avvio agente RL..."
 echo "=========================================="
 
 # python3 src/pp_proj/pp_proj/rl_agent/main.py
-python3 -m pp_proj.rl_agent.main "$@"
+PYTHONPATH="$PWD/src/pp_proj:$PYTHONPATH" \
+python3 -m pp_proj.rl_agent.main \
+  --model /home/marco/ping-pong-robot-RL/models_mujoco/cartesian5/best_model \
+  --episodes 3 \
+  --use-policy \
+  --action-scale 0.05 \
+  --action-alpha 0.15 \
+  --track-pos-tol 0.06
 
 echo ""
 echo "✅ Agente RL terminato."

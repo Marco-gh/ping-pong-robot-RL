@@ -235,9 +235,10 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
     },
     "visual_eval_sac": {
         "eval": True,
-        "realtime_factor": 0.25,
+        "realtime_factor": 0.50,
         "eval_episodes": 20,
-        "model": "models_mujoco\sac_cartesian5\latest_model.zip",
+        # "model": "models_mujoco\sac_cartesian5\best_model.zip",
+        "model": "models_mujoco/sac_cartesian5/best_model.zip",
         "action_mode": "cartesian",
         "algo": "sac",
     },

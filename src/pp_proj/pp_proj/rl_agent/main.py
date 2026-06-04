@@ -345,7 +345,7 @@ def run_eval(
                 freeze_now = freeze_after_hit and racket_hit
 
                 if freeze_now:
-                    action_raw = np.zeros(ACTION_DIM, dtype=np.float32)
+                    _raw = np.zeros(ACTION_DIM, dtype=np.float32)
                     action_cmd = np.zeros(ACTION_DIM, dtype=np.float32)
                     target_updated = False
                 else:
