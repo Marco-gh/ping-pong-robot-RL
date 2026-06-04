@@ -26,6 +26,8 @@ Reward (dense + sparse):
     r_contact        — bonus at moment of racket-ball contact (zero if edge foul)
     r_ball_vel       — one-shot at first contact: reward proportional to ball velocity toward opponent
                        (breaks "escort" behavior — escort gives ≈0, hard hit gives up to ~50)
+    r_pred_landing   — one-shot at first contact: Gaussian reward (W_PRED=200) centered on opponent table
+                       center based on parabolic prediction of ball landing position (PRED_SCALE=0.50 m)
     r_net_cross      — one-shot when ball crosses x=0 heading to opponent side after contact
     r_landing        — large bonus if ball lands on opponent half [0, -1.37] × [-0.7625, 0.7625]
     r_alive          — small step penalty to encourage efficiency
@@ -134,12 +136,14 @@ W_CONTACT        = 50.0
 W_BALL_VEL_X     = 5.0    # reward per m/s di velocità palla verso avversario al primo contatto
                            # a 10 m/s → +50 (= W_CONTACT), a 0 m/s → 0 (escort non guadagna nulla)
 W_NET_CROSS      = 100.0   # one-shot quando la palla supera x=0 dopo il contatto
-W_OPP_APPROACH   = 5.0    # [Fix2] dense shaping: reward per step quando la palla è vicina al tavolo avversario
-OPP_APPROACH_SCALE = 0.40  # [Fix2] [m] raggio di decadimento: exp(-dist/0.40) → 37% a 40 cm dal bordo
+W_OPP_APPROACH   = 15.0   # dense shaping: reward per step quando la palla è vicina al tavolo avversario
+OPP_APPROACH_SCALE = 0.40  # [m] raggio di decadimento: exp(-dist/0.40) → 37% a 40 cm dal bordo
 W_LANDING        = 500.0
+W_PRED           = 200.0   # one-shot al primo contatto: gaussiana sul landing previsto
+PRED_SCALE       = 0.50    # [m] raggio di decadimento: 37% a 50 cm dal centro tavolo avversario
 W_ALIVE         = -0.005
 PENALTY_OOB          = -5.0
-PENALTY_FLOOR        = -3.0
+PENALTY_FLOOR        = -25.0
 PENALTY_ARM_HIT      = -5.0
 PENALTY_RACKET_TABLE = -5.0  # racchetta tocca il tavolo → fallo fisico
 PENALTY_RACKET_TORSO = -5.0  # racchetta tocca il torso → fallo fisico
@@ -178,12 +182,6 @@ def _quat_to_rpy(q: np.ndarray) -> np.ndarray:
     yaw   = np.arctan2(2*(w*z + x*y), 1 - 2*(y*y + z*z))
     return np.array([roll, pitch, yaw], dtype=np.float32)
 
-
-def _get_sensor(data: mujoco.MjData, model: mujoco.MjModel, idx: int) -> np.ndarray:
-    """Extract sensor reading by index."""
-    adr = model.sensor_adr[idx]
-    dim = model.sensor_dim[idx]
-    return data.sensordata[adr : adr + dim].copy()
 
 
 class PingPongEnv(gym.Env):
@@ -230,7 +228,7 @@ class PingPongEnv(gym.Env):
         self._racket_geom_id    = _gid("racket_geom")
         self._floor_geom_id     = _gid("floor")
         self._table_own_geom_id = _gid("table_own")
-        self._table_opp_geom_id = _gid("table_opp")   # [Fix1] per rilevazione landing via contatto
+        self._table_opp_geom_id = _gid("table_opp")   # used at 1kHz to detect landing (faster than positional check)
         self._arm_geom_ids      = frozenset(
             _gid(n) for n in ("torso_col", "upper_arm_geom", "lower_arm_geom", "handle_geom")
         )
@@ -536,7 +534,7 @@ class PingPongEnv(gym.Env):
                         table_own_contact = True
                         if bounce_capture is None and self._bounce_pos is None and self._own_bounce_count == 0:
                             bounce_capture = _data.sensordata[self._sl_ball_pos].copy()
-                    elif other == _opp_id:    contact_table_opp = True
+                    elif other == _opp_id:    contact_table_opp = True  # landing detected at 1kHz
                     elif other == _floor_id:  contact_floor     = True
                 elif g1 == _racket_id or g2 == _racket_id:
                     other = g2 if g1 == _racket_id else g1
@@ -686,34 +684,6 @@ class PingPongEnv(gym.Env):
                            q_x_wrist, q_y_wrist, q_z_wrist], dtype=np.float32)
         return np.clip(joints, JOINT_LOW, JOINT_HIGH).astype(np.float32)
 
-    def _classify_contacts(self) -> dict:
-        """Classify active contacts involving the ball, plus racket-table contacts."""
-        result = {"racket": False, "arm": False, "table_own": False, "table_opp": False,
-                  "floor": False, "racket_table": False}
-        ball_id   = self._ball_geom_id
-        racket_id = self._racket_geom_id
-        table_ids = (self._table_own_geom_id, self._table_opp_geom_id)
-        for i in range(self.data.ncon):
-            c = self.data.contact[i]
-            g1, g2 = c.geom1, c.geom2
-            if ball_id in (g1, g2):
-                other = g2 if g1 == ball_id else g1
-                if other == racket_id:
-                    result["racket"] = True
-                elif other in self._arm_geom_ids:
-                    result["arm"] = True
-                elif other == self._table_own_geom_id:
-                    result["table_own"] = True
-                elif other == self._table_opp_geom_id:   # [Fix1]
-                    result["table_opp"] = True
-                elif other == self._floor_geom_id:
-                    result["floor"] = True
-            elif racket_id in (g1, g2):
-                other = g2 if g1 == racket_id else g1
-                if other in table_ids:
-                    result["racket_table"] = True
-        return result
-
     def _is_edge_hit(
         self,
         racket_quat:    np.ndarray,
@@ -758,15 +728,15 @@ class PingPongEnv(gym.Env):
 
     def _compute_reward(
         self,
-        ball_pos:           np.ndarray,
-        ball_vel:           np.ndarray,
-        racket_pos:         np.ndarray,
-        racket_quat:        np.ndarray,
-        first_contact:      bool,
-        contact_table_opp:  bool,
+        ball_pos:            np.ndarray,
+        ball_vel:            np.ndarray,
+        racket_pos:          np.ndarray,
+        racket_quat:         np.ndarray,
+        first_contact:       bool,
+        contact_table_opp:   bool,
         first_racket_normal: Optional[np.ndarray] = None,
-        arm_first:          bool = False,
-        table_own_new:      bool = False,
+        arm_first:           bool = False,
+        table_own_new:       bool = False,
     ) -> tuple[float, dict]:
         reward = 0.0
         info: dict = {
@@ -775,24 +745,20 @@ class PingPongEnv(gym.Env):
             "ball_flight_time": self._ball_flight_time,
         }
 
-        # ── 1. Approach + proximity (only before contact) ─────────────────
+        # 1. Approach + proximity (pre-contact only)
         if not self._had_contact:
             dist = float(np.linalg.norm(ball_pos - racket_pos))
-            r_approach = W_APPROACH * max(self._prev_dist - dist, 0.0)
-            self._prev_dist = dist
-            reward += r_approach
-            info["r_approach"] = r_approach
-
+            r_approach  = W_APPROACH  * max(self._prev_dist - dist, 0.0)
             r_proximity = W_PROXIMITY * float(np.exp(-dist / PROXIMITY_SCALE))
-            reward += r_proximity
+            self._prev_dist = dist
+            reward += r_approach + r_proximity
+            info["r_approach"]  = r_approach
             info["r_proximity"] = r_proximity
 
-
-        # ── 2. Contact bonus + velocità palla ────────────────────────────
+        # 2. First contact: edge check, contact bonus, ball velocity, predicted landing
         if first_contact:
             self._edge_hit = self._is_edge_hit(racket_quat, contact_normal=first_racket_normal)
             info["edge_hit"] = self._edge_hit
-
             if not self._edge_hit:
                 reward += W_CONTACT
                 info["r_contact"] = W_CONTACT
@@ -801,74 +767,106 @@ class PingPongEnv(gym.Env):
                     r_ball_vel = W_BALL_VEL_X * vel_toward_opp
                     reward += r_ball_vel
                     info["r_ball_vel"] = r_ball_vel
+                r_pred = self._predicted_landing_reward(ball_pos, ball_vel)
+                if r_pred > 0.0:
+                    reward += r_pred
+                    info["r_pred_landing"] = r_pred
 
-        # ── 3. Net crossing reward (one-shot dopo il contatto) ──────────────
-        if self._had_contact and not self._net_crossed and not self._edge_hit:
-            if self._prev_ball_x > 0.0 and ball_pos[0] <= 0.0:
+        # 3. Net crossing + dense shaping toward opponent table (post-contact, non-foul)
+        # Dense shaping fills the reward gap between net cross and landing:
+        # exp(-dist/scale) → 100% inside opponent table, 37% at 40 cm from the edge.
+        if self._had_contact and not self._edge_hit:
+            if not self._net_crossed and self._prev_ball_x > 0.0 and ball_pos[0] <= 0.0:
                 self._net_crossed = True
                 reward += W_NET_CROSS
                 info["r_net_cross"] = W_NET_CROSS
+            if ball_pos[0] < 0.0:
+                dx = float(max(0.0, TABLE_OPP_X[0] - ball_pos[0], ball_pos[0] - TABLE_OPP_X[1]))
+                dy = float(max(0.0, TABLE_Y[0] - ball_pos[1], ball_pos[1] - TABLE_Y[1]))
+                r_opp = W_OPP_APPROACH * float(np.exp(-np.hypot(dx, dy) / OPP_APPROACH_SCALE))
+                reward += r_opp
+                info["r_opp_approach"] = r_opp
 
-        # ── 3b. Dense shaping: palla vicina al tavolo avversario [Fix2] ───
-        # Attivo solo dopo il contatto, quando la palla è sul lato avversario.
-        # Guida l'agente a puntare al tavolo ricompensando la vicinanza all'area
-        # bersaglio ad ogni step — riempie il vuoto di reward tra rete e atterraggio.
-        # exp(-dist / scale): 100% sopra/dentro il tavolo, 37% a 40 cm dal bordo.
-        if self._had_contact and not self._edge_hit and ball_pos[0] < 0.0:
-            dx = float(max(0.0, TABLE_OPP_X[0] - ball_pos[0],
-                                ball_pos[0] - TABLE_OPP_X[1]))
-            dy = float(max(0.0, TABLE_Y[0] - ball_pos[1],
-                                ball_pos[1] - TABLE_Y[1]))
-            dist_to_opp = float(np.sqrt(dx * dx + dy * dy))
-            r_opp_approach = W_OPP_APPROACH * float(np.exp(-dist_to_opp / OPP_APPROACH_SCALE))
-            reward += r_opp_approach
-            info["r_opp_approach"] = r_opp_approach
-
-        # ── 4. Landing reward — rilevato via contatto fisico [Fix1] ──────
-        # Sostituisce il vecchio check posizionale (z ± 0.05 ogni 20ms) che
-        # mancava le palle veloci (>10 m/s scendono >20 cm per step di controllo).
-        # Il contatto è campionato ogni 1 ms dentro il loop di simulazione.
+        # 4. Landing on opponent table (contact detected at 1kHz to catch fast balls)
         if self._had_contact and contact_table_opp:
             if not self._edge_hit:
                 reward += W_LANDING
                 info["r_landing"] = W_LANDING
             info["success"] = not self._edge_hit
 
-        # ── 5. Failure penalties ──────────────────────────────────────────
-        oob = (
-            ball_pos[0] < OOB_X[0] or ball_pos[0] > OOB_X[1] or
-            ball_pos[1] < OOB_Y[0] or ball_pos[1] > OOB_Y[1] or
-            ball_pos[2] < OOB_Z[0] or ball_pos[2] > OOB_Z[1]
-        )
-        if oob:
-            reward += PENALTY_OOB
-            info["penalty_oob"] = PENALTY_OOB
-        if self._floor_hit:
-            reward += PENALTY_FLOOR
-            info["penalty_floor"] = PENALTY_FLOOR
-        if self._arm_hit:
-            reward += PENALTY_ARM_HIT
-            info["penalty_arm"] = PENALTY_ARM_HIT
-        if self._racket_table_hit:
-            reward += PENALTY_RACKET_TABLE
-            info["penalty_racket_table"] = PENALTY_RACKET_TABLE
-        if self._racket_torso_hit:
-            reward += PENALTY_RACKET_TORSO
-            info["penalty_racket_torso"] = PENALTY_RACKET_TORSO
-        if self._own_bounce_count >= 2:
-            reward += PENALTY_DOUBLE_BOUNCE
-            info["penalty_double_bounce"] = PENALTY_DOUBLE_BOUNCE
-
-        # Doppio tocco racchetta → fallo ping pong
-        if self._racket_hit_count >= 2:
-            reward += PENALTY_DOUBLE_HIT
-            info["penalty_double_hit"] = PENALTY_DOUBLE_HIT
-
-        # ── 6. Step penalty ───────────────────────────────────────────────
+        # 5. Step penalty
         reward += W_ALIVE
         info["r_alive"] = W_ALIVE
 
-        # ── Traccia secondo contatto e landing per diagnostica ────────────
+        # 6. Failure penalties (latched flags + positional OOB check)
+        p_reward, p_info = self._compute_penalties(ball_pos)
+        reward += p_reward
+        info.update(p_info)
+
+        # 7. Track second-contact event for diagnostic.py scatter plots
+        self._track_contact_diagnostics(first_contact, arm_first, table_own_new, ball_pos, info)
+
+        return float(reward), info
+
+    def _predicted_landing_reward(self, ball_pos: np.ndarray, ball_vel: np.ndarray) -> float:
+        """Gaussian reward centered on opponent table center based on parabolic landing prediction.
+
+        disc ≥ 0 whenever ball is above TABLE_Z (guaranteed at first-contact time).
+        Returns 0 if the ball is already below TABLE_Z or moving downward too fast.
+        """
+        disc = ball_vel[2] ** 2 + 2.0 * _G * (ball_pos[2] - TABLE_Z)
+        if disc < 0.0:
+            return 0.0
+        t_land = (ball_vel[2] + float(np.sqrt(disc))) / _G
+        if t_land <= 0.0:
+            return 0.0
+        x_land = ball_pos[0] + ball_vel[0] * t_land
+        y_land = ball_pos[1] + ball_vel[1] * t_land
+        opp_cx = (TABLE_OPP_X[0] + TABLE_OPP_X[1]) / 2.0   # ≈ -0.685
+        return W_PRED * float(np.exp(-float(np.hypot(x_land - opp_cx, y_land)) / PRED_SCALE))
+
+    def _compute_penalties(self, ball_pos: np.ndarray) -> tuple[float, dict]:
+        """Failure penalties: positional OOB + latched contact flags (set in step()).
+
+        Ball-floor contact is masked in the XML (ball contype=4, floor conaffinity=1),
+        so floor falls are detected via z < OOB_Z[0] instead of MuJoCo contact.
+        Latched flags persist for the rest of the episode once tripped.
+        """
+        reward = 0.0
+        info: dict = {}
+
+        floor_fall = ball_pos[2] < OOB_Z[0]
+        true_oob   = (ball_pos[0] < OOB_X[0] or ball_pos[0] > OOB_X[1] or
+                      ball_pos[1] < OOB_Y[0] or ball_pos[1] > OOB_Y[1] or
+                      ball_pos[2] > OOB_Z[1])
+
+        if floor_fall:
+            reward += PENALTY_FLOOR;  info["penalty_floor"] = PENALTY_FLOOR
+        elif true_oob:
+            reward += PENALTY_OOB;    info["penalty_oob"]   = PENALTY_OOB
+
+        if self._floor_hit:         reward += PENALTY_FLOOR;         info["penalty_floor"]         = PENALTY_FLOOR
+        if self._arm_hit:           reward += PENALTY_ARM_HIT;       info["penalty_arm"]           = PENALTY_ARM_HIT
+        if self._racket_table_hit:  reward += PENALTY_RACKET_TABLE;  info["penalty_racket_table"]  = PENALTY_RACKET_TABLE
+        if self._racket_torso_hit:  reward += PENALTY_RACKET_TORSO;  info["penalty_racket_torso"]  = PENALTY_RACKET_TORSO
+        if self._own_bounce_count >= 2: reward += PENALTY_DOUBLE_BOUNCE; info["penalty_double_bounce"] = PENALTY_DOUBLE_BOUNCE
+        if self._racket_hit_count  >= 2: reward += PENALTY_DOUBLE_HIT;   info["penalty_double_hit"]   = PENALTY_DOUBLE_HIT
+
+        return reward, info
+
+    def _track_contact_diagnostics(
+        self,
+        first_contact:  bool,
+        arm_first:      bool,
+        table_own_new:  bool,
+        ball_pos:       np.ndarray,
+        info:           dict,
+    ) -> None:
+        """Record position of the second-contact event (first after spawn) for diagnostic.py.
+
+        Captures the position once and never overwrites it, so the plot shows
+        where the ball was when the decisive event occurred.
+        """
         if self._second_contact_pos is None:
             if first_contact:
                 self._second_contact_pos  = ball_pos.copy()
@@ -881,8 +879,6 @@ class PingPongEnv(gym.Env):
                 self._second_contact_type = "table"
         info["second_contact_pos"]  = self._second_contact_pos
         info["second_contact_type"] = self._second_contact_type
-
-        return float(reward), info
 
     def _check_done(self, ball_pos: np.ndarray, contact_table_opp: bool) -> tuple[bool, bool]:
         """
@@ -897,21 +893,22 @@ class PingPongEnv(gym.Env):
                 self._landing_type = "opp_table"
             return True, False
 
-        oob = (
-            ball_pos[0] < OOB_X[0] or ball_pos[0] > OOB_X[1] or
-            ball_pos[1] < OOB_Y[0] or ball_pos[1] > OOB_Y[1] or
-            ball_pos[2] < OOB_Z[0] or ball_pos[2] > OOB_Z[1]
-        )
-        if oob:
-            if self._had_contact and self._landing_pos is None:
-                self._landing_pos  = ball_pos.copy()
-                self._landing_type = "oob"
-            return True, False
-
-        if self._floor_hit:
+        # floor fall: ball passes through floor (ball-floor collision masked in XML)
+        if ball_pos[2] < OOB_Z[0]:
             if self._had_contact and self._landing_pos is None:
                 self._landing_pos  = ball_pos.copy()
                 self._landing_type = "floor"
+            return True, False
+
+        true_oob = (
+            ball_pos[0] < OOB_X[0] or ball_pos[0] > OOB_X[1] or
+            ball_pos[1] < OOB_Y[0] or ball_pos[1] > OOB_Y[1] or
+            ball_pos[2] > OOB_Z[1]
+        )
+        if true_oob:
+            if self._had_contact and self._landing_pos is None:
+                self._landing_pos  = ball_pos.copy()
+                self._landing_type = "oob"
             return True, False
 
         if self._arm_hit:

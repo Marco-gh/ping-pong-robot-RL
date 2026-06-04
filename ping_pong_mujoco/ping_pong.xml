@@ -265,7 +265,7 @@
                   <inertial pos="-0.05 0 0" mass="0.010"
                             diaginertia="6.67e-5 7.08e-4 7.08e-4"/>
                   <geom name="handle_geom" class="arm_geom"
-                        type="box" size="0.05 0.02 0.02" pos="-0.05 0 0"
+                        type="box" size="0.05 0.01 0.015" pos="-0.05 0 0"
                         rgba="0.15 0.35 0.95 1"/>
 
                   <!-- Racchetta (fixed = corpo figlio senza joint) -->
@@ -280,12 +280,12 @@
                     <inertial pos="0 0 0" mass="0.18"
                               diaginertia="2.94e-4 2.94e-4 5.76e-4"/>
                     <geom name="racket_geom" class="racket_surface"
-                          type="cylinder" size="0.08 0.03"
+                          type="cylinder" size="0.08 0.01"
                           euler="1.5708 0 0"/>
-                    <!-- size: raggio=0.08m, half_height=0.03m (spessore totale 6cm).
-                         Era 0.01m (2cm): con ball_radius=2cm il detection zone era solo 3cm,
-                         causando tunneling a >15 m/s e contatti sul bordo curvo invece
-                         che sulla faccia piatta. Con 3cm: zone=5cm, limite 30 m/s. -->
+                    <!-- size: raggio=0.08m, half_height=0.01m (spessore totale 2cm).
+                         detection zone = half_height + ball_radius = 1cm + 2cm = 3cm.
+                         Era stato aumentato a 3cm insieme a sim_freq=1000Hz per prevenire
+                         contatti sul bordo curvo a velocità più alte. -->
                     <!-- Site al centro della faccia della racchetta -->
                     <site name="racket_site" size="0.002" rgba="0 1 0 0.5"/>
                     <!-- Site per debug orientamento (tip 5cm avanti = direzione faccia) -->
