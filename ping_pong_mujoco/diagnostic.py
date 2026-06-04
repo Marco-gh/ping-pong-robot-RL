@@ -25,7 +25,7 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.lines import Line2D
 from stable_baselines3 import SAC, DDPG
-from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -76,57 +76,69 @@ def classify(had_contact: bool, arm_hit: bool, net_crossed: bool, success: bool)
 
 # ── Loop di evaluation ────────────────────────────────────────────────────────
 
+def _new_ep_buf() -> dict:
+    return dict(
+        spawn=None, bounce=None,
+        second_contact=None, second_contact_type='',
+        landing=None, landing_type='',
+        had_contact=False, arm_hit=False, net_crossed=False, success=False,
+        ep_return=0.0, ball_flight_time=None,
+    )
+
+
+def _update_buf(buf: dict, info: dict, reward: float) -> None:
+    buf['ep_return'] += reward
+    if buf['spawn'] is None and info.get('spawn_pos') is not None:
+        buf['spawn'] = np.array(info['spawn_pos'], dtype=float)
+    if buf['bounce'] is None and info.get('bounce_pos') is not None:
+        buf['bounce'] = np.array(info['bounce_pos'], dtype=float)
+    if buf['ball_flight_time'] is None and info.get('ball_flight_time') is not None:
+        buf['ball_flight_time'] = float(info['ball_flight_time'])
+    if buf['second_contact'] is None and info.get('second_contact_pos') is not None:
+        buf['second_contact']      = np.array(info['second_contact_pos'], dtype=float)
+        buf['second_contact_type'] = info.get('second_contact_type', '')
+    if info.get('landing_pos') is not None:
+        buf['landing']      = np.array(info['landing_pos'], dtype=float)
+        buf['landing_type'] = info.get('landing_type', '')
+    if 'r_contact'   in info: buf['had_contact'] = True
+    if 'penalty_arm' in info: buf['arm_hit']     = True
+    if 'r_net_cross' in info: buf['net_crossed'] = True
+    if info.get('success'):   buf['success']     = True
+
+
+_SYM = {'point': '✓', 'net_crossed': '↗', 'touched': '~',
+        'arm_foul': '✗', 'not_touched': '·'}
+
+
 def run_episodes(model, vec_env, n_episodes: int) -> list[dict]:
-    results = []
-    for ep in range(n_episodes):
-        obs = vec_env.reset()
+    n_envs  = vec_env.num_envs
+    results: list[dict] = []
+    bufs    = [_new_ep_buf() for _ in range(n_envs)]
+    obs     = vec_env.reset()
 
-        ep_data: dict = dict(
-            spawn=None, bounce=None,
-            second_contact=None, second_contact_type='',
-            landing=None, landing_type='',
-            had_contact=False, arm_hit=False, net_crossed=False, success=False,
-            ep_return=0.0, ball_flight_time=None,
-        )
-        done = False
-        while not done:
-            action, _ = model.predict(obs, deterministic=True)
-            obs, reward, dones, infos = vec_env.step(action)
-            done = bool(dones[0])
-            info = infos[0]
-            ep_data['ep_return'] += float(reward[0])
+    while len(results) < n_episodes:
+        actions, _ = model.predict(obs, deterministic=True)
+        obs, rewards, dones, infos = vec_env.step(actions)
 
-            if ep_data['spawn'] is None and info.get('spawn_pos') is not None:
-                ep_data['spawn'] = np.array(info['spawn_pos'], dtype=float)
-            if ep_data['bounce'] is None and info.get('bounce_pos') is not None:
-                ep_data['bounce'] = np.array(info['bounce_pos'], dtype=float)
-            if ep_data['ball_flight_time'] is None and info.get('ball_flight_time') is not None:
-                ep_data['ball_flight_time'] = float(info['ball_flight_time'])
-            if ep_data['second_contact'] is None and info.get('second_contact_pos') is not None:
-                ep_data['second_contact']      = np.array(info['second_contact_pos'], dtype=float)
-                ep_data['second_contact_type'] = info.get('second_contact_type', '')
-            # landing viene aggiornato ogni step (check_done lo imposta all'ultimo step)
-            if info.get('landing_pos') is not None:
-                ep_data['landing']      = np.array(info['landing_pos'], dtype=float)
-                ep_data['landing_type'] = info.get('landing_type', '')
+        for i in range(n_envs):
+            _update_buf(bufs[i], infos[i], float(rewards[i]))
 
-            if 'r_contact'   in info: ep_data['had_contact'] = True
-            if 'penalty_arm' in info: ep_data['arm_hit']     = True
-            if 'r_net_cross' in info: ep_data['net_crossed'] = True
-            if info.get('success'):   ep_data['success']     = True
+            if dones[i]:
+                buf = bufs[i]
+                buf['outcome'] = classify(
+                    buf['had_contact'], buf['arm_hit'],
+                    buf['net_crossed'], buf['success'],
+                )
+                results.append(buf)
+                n = len(results)
+                sym = _SYM[buf['outcome']]
+                print(f"  ep {n:4d}/{n_episodes}  {sym}  {buf['outcome']:<28s}"
+                      f"return={buf['ep_return']:+8.1f}")
+                bufs[i] = _new_ep_buf()
+                if n >= n_episodes:
+                    break
 
-        ep_data['outcome'] = classify(
-            ep_data['had_contact'], ep_data['arm_hit'],
-            ep_data['net_crossed'], ep_data['success'],
-        )
-        results.append(ep_data)
-
-        sym = {'point': '✓', 'net_crossed': '↗', 'touched': '~',
-               'arm_foul': '✗', 'not_touched': '·'}[ep_data['outcome']]
-        print(f"  ep {ep+1:4d}/{n_episodes}  {sym}  {ep_data['outcome']:<28s}"
-              f"return={ep_data['ep_return']:+8.1f}")
-
-    return results
+    return results[:n_episodes]
 
 
 # ── Helpers grafici ───────────────────────────────────────────────────────────
@@ -181,8 +193,10 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
     axb = fig.add_subplot(gs[0, 2])
     axf = fig.add_subplot(gs[1, 2])
 
-    _FULL_XLIM = (-1.55, 2.05)
-    _FULL_YLIM = (-1.0,  1.0)
+    _FULL_XLIM  = (-1.55, 2.05)
+    _FULL_YLIM  = (-1.0,  1.0)
+    _LAND_XLIM  = (-3.2,  2.5)
+    _LAND_YLIM  = (-1.6,  1.6)
     _OWN_XLIM  = (-0.10, 1.80)
     _OWN_YLIM  = (TABLE_Y[0] - 0.12, TABLE_Y[1] + 0.12)
 
@@ -309,12 +323,14 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
     # ④ Landing dopo colpo della racchetta
     # ═══════════════════════════════════════════════════════════════════════════
     _draw_table(ax4, side='both')
-    ax4.axvspan(-3.0, TABLE_OPP_X[0], color='#f2f2f2', zorder=0)
+    ax4.axvspan(-3.2, TABLE_OPP_X[0], color='#f2f2f2', zorder=0)
     ax4.axvspan(TABLE_OWN_X[1], 2.5,  color='#f2f2f2', zorder=0)
 
     lnd_by_type: dict[str, list] = {}
     for ep in results:
         if ep['landing'] is None or ep['outcome'] in skip:
+            continue
+        if ep['landing_type'] == 'opp_table':
             continue
         lnd_by_type.setdefault(ep['landing_type'], []).append(ep)
 
@@ -328,12 +344,17 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
                     edgecolors='white', linewidths=0.5, zorder=5,
                     label=f"{label} ({len(pts)})")
 
-    _setup_ax(ax4, _FULL_XLIM, _FULL_YLIM,
+    _setup_ax(ax4, _LAND_XLIM, _LAND_YLIM,
               '④ Landing dopo colpo  (○=opp.tavolo  △=OOB  ▽=pav.  ■=prop.tavolo)')
-    ax4.text(-0.68, 0.90, 'Campo avversario', ha='center', fontsize=7.5,
+    ax4.text(-0.68, 1.42, 'Campo avversario', ha='center', fontsize=7.5,
              color='#2471a3', style='italic')
-    ax4.text( 0.68, 0.90, 'Campo robot',      ha='center', fontsize=7.5,
+    ax4.text( 0.68, 1.42, 'Campo robot',      ha='center', fontsize=7.5,
              color='#1e8449', style='italic')
+    # OOB boundary lines
+    ax4.axvline(-3.0, color='#e74c3c', linewidth=0.8, linestyle=':', alpha=0.6)
+    ax4.axvline( 3.0, color='#e74c3c', linewidth=0.8, linestyle=':', alpha=0.6)
+    ax4.axhline(-1.5, color='#e74c3c', linewidth=0.8, linestyle=':', alpha=0.6)
+    ax4.axhline( 1.5, color='#e74c3c', linewidth=0.8, linestyle=':', alpha=0.6)
     ax4.legend(loc='lower left', fontsize=7.5, framealpha=0.92, edgecolor='#ccc')
 
     # ═══════════════════════════════════════════════════════════════════════════
@@ -418,11 +439,21 @@ def main() -> None:
     parser.add_argument('--model',       required=True,
                         help='Percorso al .zip del modello')
     parser.add_argument('--episodes',    type=int, default=400)
+    parser.add_argument('--n-envs',      type=int, default=8,
+                        help='Numero di env paralleli (SubprocVecEnv se >1)')
     parser.add_argument('--algo',        default='sac', choices=['sac', 'ddpg'])
     parser.add_argument('--action-mode', default='cartesian', choices=['cartesian', 'joints'])
+    parser.add_argument('--seed',         type=int, default=None,
+                        help='Seme RNG (default: casuale)')
+    parser.add_argument('--sim-freq-hz',  type=int, default=1000,
+                        help='Frequenza simulazione MuJoCo (deve corrispondere al timestep nel XML)')
     parser.add_argument('--save',         default=None)
     parser.add_argument('--show-points', action='store_true', default=False,
                         help='Mostra anche i successi (punti verdi) negli scatter')
+    parser.add_argument('--render',       action='store_true', default=False,
+                        help='Apre il viewer MuJoCo (forza n-envs=1)')
+    parser.add_argument('--realtime-factor', type=float, default=1.0,
+                        help='Fattore velocità rendering: 1.0=real-time, 0.5=metà, 0.0=illimitato')
     args = parser.parse_args()
 
     model_path = Path(args.model).resolve()
@@ -431,10 +462,33 @@ def main() -> None:
         run_dir = run_dir.parent
     vec_normalize_path = run_dir / 'vecnormalize.pkl'
 
-    def make_env() -> PingPongEnv:
-        return PingPongEnv(seed=None, difficulty=1.0, action_mode=args.action_mode)
+    if args.seed is None:
+        args.seed = int(np.random.randint(0, 2**31))
+        print(f'Seed generato casualmente: {args.seed}')
+    else:
+        print(f'Seed: {args.seed}')
 
-    vec_env = DummyVecEnv([make_env])
+    if args.render:
+        args.n_envs = 1
+        print('Render attivo → forzato n-envs=1')
+
+    def _env_factory(rank: int):
+        # rank-0 gets the viewer when --render is set; others run headless
+        render_mode     = "human" if (args.render and rank == 0) else None
+        realtime_factor = args.realtime_factor if args.render else 0.0
+        return lambda: PingPongEnv(seed=args.seed + rank, difficulty=1.0,
+                                   action_mode=args.action_mode, sim_freq_hz=args.sim_freq_hz,
+                                   render_mode=render_mode, realtime_factor=realtime_factor)
+
+    n_envs  = max(1, args.n_envs)
+    env_fns = [_env_factory(i) for i in range(n_envs)]
+    if n_envs > 1:
+        vec_env = SubprocVecEnv(env_fns)
+        print(f'SubprocVecEnv con {n_envs} workers')
+    else:
+        vec_env = DummyVecEnv(env_fns)
+        print('DummyVecEnv (1 env)')
+
     if vec_normalize_path.exists():
         vec_env = VecNormalize.load(str(vec_normalize_path), vec_env)
         vec_env.training    = False
@@ -446,7 +500,7 @@ def main() -> None:
     AlgoCls = SAC if args.algo == 'sac' else DDPG
     model   = AlgoCls.load(str(model_path.with_suffix('')), env=vec_env)
     print(f'Modello:  {model_path.name}  ({args.algo.upper()}, device={model.device})')
-    print(f'Episodi:  {args.episodes}\n')
+    print(f'Episodi:  {args.episodes}  |  env paralleli: {n_envs}\n')
 
     results = run_episodes(model, vec_env, args.episodes)
     vec_env.close()
