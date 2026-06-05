@@ -26,7 +26,7 @@ import gymnasium as gym
 from gymnasium import spaces
 from scipy.spatial.transform import Rotation as _Rotation
 
-from ping_pong_env import (
+from ping_pong_mujoco.ping_pong_env import (
     _quat_to_rpy,
     TABLE_Z, NET_Z,
     OOB_X, OOB_Y, OOB_Z,

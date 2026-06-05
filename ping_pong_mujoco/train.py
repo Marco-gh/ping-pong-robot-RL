@@ -43,7 +43,7 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.noise import NormalActionNoise
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
-from ping_pong_env import PingPongEnv
+from ping_pong_mujoco.ping_pong_env import PingPongEnv
 from two_player_env import TwoPlayerPingPongEnv
 
 
@@ -102,61 +102,7 @@ SAC_KWARGS = dict(
 
 
 PRESET_CONFIGS: dict[str, dict[str, object]] = {
-    "cartesian_fast": {
-        "timesteps": 50_000_000,
-        "device": "cuda",
-        "n_envs": 20,            # post-fix torch (run_train.py): worker commit ~200 MB; 36 proc totali ok
-        "n_eval_envs": 2,        # 4 eval env
-        "vec_env": "subproc",
-        "batch_size": 512,       # RTX 3060 Ti 8 GB: 256 era troppo piccolo (GPU al 20%)
-        "buffer_size": 500_000,  # 500k: ~625 MB con opt_mem (vs ~2.1 GB a 1M senza)
-        "learning_starts": 10_000,
-        "learning_rate": 1e-4,
-        "end_learning_rate": 1e-4,
-        "lr_schedule": False,
-        "train_freq": 1,
-        "train_unit": "step",
-        "gradient_steps": -1,    # UTD 1:1: DDPG instabile ad alto UTD
-        "normalize": True,
-        "max_episode_steps": 500,
-        "control_freq_hz": 50,
-        "sim_freq_hz": 1000,
-        "checkpoint_freq": 50_000,
-        "eval_freq": 50_000,
-        "eval_episodes": 100,
-        "realtime_factor": 0.0,
-        "action_mode": "cartesian",
-        "model": None,
-        "resume": True,
-    },
-    "joints_fast": {
-        "timesteps": 32_000_000,
-        "device": "cuda",
-        "n_envs": 12,            # i7-12700F: 12 bilancia CPU/RAM (come cartesian_fast)
-        "n_eval_envs": 2,        # 2 eval env paralleli: eval 2× più veloce (+~400 MB RAM)
-        "vec_env": "subproc",
-        "batch_size": 512,       # RTX 3060 Ti 8 GB: batch più grande per GPU util
-        "buffer_size": 500_000,  # 500k: ~625 MB con opt_mem (vs ~2.1 GB a 1M senza)
-        "learning_starts": 10_000,
-        "learning_rate": 1e-4,
-        "end_learning_rate": 1e-4,
-        "lr_schedule": False,
-        "train_freq": 1,
-        "train_unit": "step",
-        "gradient_steps": -1,    # UTD 1:1: DDPG instabile ad alto UTD
-        "normalize": True,
-        "max_episode_steps": 500,
-        "control_freq_hz": 50,
-        "sim_freq_hz": 1000,
-        "checkpoint_freq": 50_000,
-        "eval_freq": 50_000,
-        "eval_episodes": 100,
-        "realtime_factor": 0.0,
-        "action_mode": "joints",
-        "model": None,
-        "resume": False,
-    },
-    "cartesian_curriculum": {
+    "train_ddpg": {
         "timesteps": 8_000_000,
         "device": "cuda",
         "n_envs": 20,
@@ -165,8 +111,8 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "batch_size": 512,
         "buffer_size": 500_000,
         "learning_starts": 10_000,
-        "learning_rate": 5e-5,        # LR basso: fine-tuning su modello esistente
-        "end_learning_rate": 5e-5,
+        "learning_rate": 1e-4,
+        "end_learning_rate": 1e-4,
         "lr_schedule": False,
         "train_freq": 1,
         "train_unit": "step",
@@ -183,11 +129,11 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "model": None,
         "resume": False,
         "curriculum": True,
-        "curriculum_start_difficulty": 0,  # parte già semi-difficile (modello non è a zero)
-        "curriculum_end_fraction": 0.7,     # difficoltà=1.0 al 70% della sessione
+        "curriculum_start_difficulty": 0,
+        "curriculum_end_fraction": 0.7,    
     },
-    "cartesian_sac": {
-        "timesteps": 3_000_000,
+    "train_sac_cartesian": {
+        "timesteps": 950_000,
         "device": "cuda",
         "n_envs": 8,
         "n_eval_envs": 4,
@@ -207,6 +153,71 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "sim_freq_hz": 1000,
         "checkpoint_freq": 50_000,
         "eval_freq": 50_000,
+        "eval_episodes": 1000,
+        "realtime_factor": 0.0,
+        "action_mode": "cartesian",
+        "algo": "sac",
+        "model": None,
+        "resume": True,
+        "curriculum": True,
+        "curriculum_start_difficulty": 0.29,
+        "curriculum_end_difficulty": 1.0,
+        "curriculum_end_fraction": 1.0,
+    },
+    "train_sac_joints": {
+        "timesteps": 1_000_000,
+        "device": "cuda",
+        "n_envs": 8,
+        "n_eval_envs": 4,
+        "vec_env": "subproc",
+        "batch_size": 512,
+        "buffer_size": 500_000,
+        "learning_starts": 10_000,
+        "learning_rate": 3e-4,
+        "end_learning_rate": 3e-4,
+        "lr_schedule": False,
+        "train_freq": 1,
+        "train_unit": "step",
+        "gradient_steps": -1,
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 50_000,
+        "eval_episodes": 1000,
+        "realtime_factor": 0.0,
+        "action_mode": "joints",
+        "algo": "sac",
+        "model": None,
+        "resume": False,
+        "curriculum": True,
+        "curriculum_start_difficulty": 0.0,
+        "curriculum_end_difficulty": 0.33,
+        "curriculum_end_fraction": 1.0,
+    },
+        "train_sac_finetune": {
+        "timesteps": 2_000_000,
+        "device": "cuda",
+        "n_envs": 8,
+        "n_eval_envs": 4,
+        "vec_env": "subproc",
+        "batch_size": 512,
+        "buffer_size": 1_000_000,
+        "learning_starts": 10_000,
+        "learning_rate": 5e-5,
+        "end_learning_rate": 5e-5,
+        "lr_schedule": False,
+        "ent_coef": 0.005,
+        "train_freq": 1,
+        "train_unit": "step",
+        "gradient_steps": -1,
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 50_000,
         "eval_episodes": 100,
         "realtime_factor": 0.0,
         "action_mode": "cartesian",
@@ -217,19 +228,11 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "curriculum_start_difficulty": 1.0,
         "curriculum_end_difficulty": 1.0,
         "curriculum_end_fraction": 0.00,
+        "best_model_criterion": "success_rate",
     },
-    "visual_eval_two_player": {
-        "eval":            True,
-        "two_player":      True,
-        "realtime_factor": 1.0,
-        "eval_episodes":   10,
-        "model":           "models_mujoco/sac_cartesian5/best_model.zip",
-        "opponent_model":  None,   # None → stesso modello dell'agente (self-play)
-        "action_mode":     "cartesian",
-        "algo":            "sac",
-    },
-    "visual_eval": {
+    "visual_eval_ddpg": {
         "eval": True,
+        "render_eval": True,
         "realtime_factor": 1.0,
         "eval_episodes": 20,
         "model": "models_mujoco/cartesian6/latest_model.zip",
@@ -237,30 +240,32 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
     },
     "visual_eval_sac": {
         "eval": True,
+        "render_eval": True,
         "realtime_factor": 1,
         "eval_episodes": 20,
-        # "model": "models_mujoco/sac_cartesian5/best_model.zip",
         "model": "models_mujoco/sac_cartesian5/best_model.zip",
         "action_mode": "cartesian",
         "algo": "sac",
     },
-    "debug": {
-        "timesteps": 10_000,
-        "device": "cuda",
-        "n_envs": 2,
-        "vec_env": "subproc",
-        "batch_size": 256,
-        "learning_starts": 500,
-        "train_freq": 1,
-        "train_unit": "step",
-        "gradient_steps": 1,
-        "max_episode_steps": 500,
-        "control_freq_hz": 50,
-        "sim_freq_hz": 1000,
-        "checkpoint_freq": 10_000,
-        "eval_freq": 5_000,
-        "realtime_factor": 0.25,
+    "eval_sac": {
+        "eval": True,
+        "render_eval": False,
+        "realtime_factor": 0.0,
+        "n_eval_envs": 8,
+        "eval_episodes": 1000,
+        "model": "models_mujoco/sac_cartesian5/best_model.zip",
         "action_mode": "cartesian",
+        "algo": "sac",
+    },
+    "eval_ddpg": {
+        "eval": True,
+        "render_eval": False,
+        "realtime_factor": 0.0,
+        "n_eval_envs": 8,
+        "eval_episodes": 1000,
+        "model": "models_mujoco/cartesian6/best_model.zip",
+        "action_mode": "cartesian",
+        "algo": "ddpg",
     },
 }
 
@@ -294,24 +299,107 @@ class LatestModelCallback(BaseCallback):
 
 class EvalCallbackWithBuffer(EvalCallback):
     """
-    EvalCallback esteso: salva best_replay_buffer.pkl ogni volta che
-    best_model.zip viene aggiornato, in modo che i due file rimangano
-    sempre sincronizzati.
+    EvalCallback esteso: salva best_replay_buffer.pkl ogni volta che best_model.zip
+    viene aggiornato. Supporta due criteri di selezione via `criterion`:
+      - "reward"       : best_model quando mean_reward migliora (default, comportamento SB3)
+      - "success_rate" : best_model quando il tasso di successo migliora
     """
 
+    def __init__(self, *args, criterion: str = "reward", **kwargs):
+        super().__init__(*args, **kwargs)
+        self._criterion = criterion
+        self.best_success_rate: float = -np.inf
+        n_envs = self.eval_env.num_envs
+        if self.n_eval_episodes % n_envs != 0:
+            nearest = round(self.n_eval_episodes / n_envs) * n_envs
+            raise ValueError(
+                f"n_eval_episodes ({self.n_eval_episodes}) deve essere divisibile per "
+                f"n_eval_envs ({n_envs}). Suggerimento: usa {nearest}."
+            )
+
     def _on_step(self) -> bool:
-        prev_best = self.best_mean_reward
-        result = super()._on_step()
-        # Se best_mean_reward è migliorato, EvalCallback ha appena scritto best_model.zip
-        if self.best_mean_reward > prev_best and self.best_model_save_path is not None:
-            buf_path = str(Path(self.best_model_save_path) / "best_replay_buffer")
-            self.model.save_replay_buffer(buf_path)
-            # Persiste il punteggio best in modo che alla ripresa non venga subito sovrascritto
-            score_path = Path(self.best_model_save_path) / "best_eval_score.json"
-            score_path.write_text(json.dumps({"best_mean_reward": float(self.best_mean_reward)}))
-            if self.verbose >= 1:
-                print(f"  → Replay buffer best salvato: {buf_path}.pkl")
-        return result
+        if self.eval_freq <= 0 or self.n_calls % self.eval_freq != 0:
+            return True
+
+        # Sincronizza statistiche VecNormalize train→eval
+        if self.model.get_vec_normalize_env() is not None:
+            try:
+                from stable_baselines3.common.vec_env import sync_envs_normalization
+                sync_envs_normalization(self.training_env, self.eval_env)
+            except Exception:
+                pass
+
+        # Raccoglie esattamente n_eval_episodes episodi riproducibili:
+        # ogni env viene seedato con un seed fisso (0, 1, ..., n_envs-1) e
+        # contribuisce esattamente eps_per_env episodi. Poiché il _rng progredisce
+        # deterministicamente tra un reset e l'altro, ogni eval simula sempre
+        # gli stessi n_eval_episodes episodi.
+        n_envs      = self.eval_env.num_envs
+        eps_per_env = self.n_eval_episodes // n_envs   # n_eval_episodes deve essere multiplo di n_envs
+
+        self.eval_env.seed(42)
+        obs = self.eval_env.reset()
+
+        ep_reward_buf  = np.zeros(n_envs, dtype=np.float64)
+        ep_done_count  = np.zeros(n_envs, dtype=int)
+        episode_rewards: list[float] = []
+        successes:       list[bool]  = []
+
+        while len(episode_rewards) < self.n_eval_episodes:
+            actions, _ = self.model.predict(obs, deterministic=self.deterministic)
+            obs, rewards, dones, infos = self.eval_env.step(actions)
+            ep_reward_buf += rewards
+            for i, (done, info) in enumerate(zip(dones, infos)):
+                if done:
+                    if ep_done_count[i] < eps_per_env:
+                        episode_rewards.append(float(ep_reward_buf[i]))
+                        successes.append(bool(info.get("success", False)))
+                        ep_done_count[i] += 1
+                    ep_reward_buf[i] = 0.0
+
+        mean_reward  = float(np.mean(episode_rewards))
+        success_rate = float(np.mean(successes))
+        self.last_mean_reward = mean_reward
+
+        if self.verbose >= 1:
+            print(f"Eval ({self.n_eval_episodes} ep): "
+                  f"mean_reward={mean_reward:.1f}  success_rate={success_rate:.1%}")
+
+        self.logger.record("eval/mean_reward",  mean_reward)
+        self.logger.record("eval/success_rate", success_rate)
+
+        if self._criterion == "reward":
+            if mean_reward > self.best_mean_reward:
+                self.best_mean_reward = mean_reward
+                if self.best_model_save_path is not None:
+                    self.model.save(str(Path(self.best_model_save_path) / "best_model"))
+                    self._save_best_artifacts()
+                    if self.verbose >= 1:
+                        print(f"  → Nuovo best! mean_reward={mean_reward:.1f}")
+        else:  # success_rate
+            self.best_mean_reward = max(self.best_mean_reward, mean_reward)
+            if success_rate > self.best_success_rate:
+                self.best_success_rate = success_rate
+                if self.best_model_save_path is not None:
+                    self.model.save(str(Path(self.best_model_save_path) / "best_model"))
+                    self._save_best_artifacts()
+                    if self.verbose >= 1:
+                        print(f"  → Nuovo best! success_rate={success_rate:.1%}  "
+                              f"mean_reward={mean_reward:.1f}")
+
+        self.logger.dump(self.num_timesteps)
+        return True
+
+    def _save_best_artifacts(self) -> None:
+        path = Path(self.best_model_save_path)
+        buf_path = str(path / "best_replay_buffer")
+        self.model.save_replay_buffer(buf_path)
+        score: dict = {"best_mean_reward": float(self.best_mean_reward)}
+        if self._criterion == "success_rate":
+            score["best_success_rate"] = float(self.best_success_rate)
+        (path / "best_eval_score.json").write_text(json.dumps(score))
+        if self.verbose >= 1:
+            print(f"  → Replay buffer best salvato: {buf_path}.pkl")
 
 
 # ── Progress bar ───────────────────────────────────────────────────────────
@@ -651,6 +739,11 @@ def train(args: argparse.Namespace) -> None:
             eval_env.training = False
             eval_env.norm_reward = False
             print(f"Loaded VecNormalize statistics from {vec_normalize_path}")
+            if getattr(args, "reset_reward_stats", False):
+                from stable_baselines3.common.running_mean_std import RunningMeanStd
+                train_env.ret_rms = RunningMeanStd(shape=())
+                train_env.ret     = np.zeros(train_env.num_envs, dtype=np.float64)
+                print("Reset reward normalization statistics (obs stats preserved)")
         else:
             train_env = VecNormalize(train_env, norm_obs=True, norm_reward=True, clip_obs=10.0)
             eval_env  = VecNormalize(eval_env,  norm_obs=True, norm_reward=False,
@@ -785,14 +878,20 @@ def train(args: argparse.Namespace) -> None:
         deterministic        = True,
         render               = args.render_eval,
         verbose              = 1,
+        criterion            = args.best_model_criterion,
     )
-    # Alla ripresa, ripristina il best_mean_reward della sessione precedente
+    # Alla ripresa, ripristina la metrica best della sessione precedente
     # così best_model.zip non viene sovrascritto finché non si supera davvero il best storico.
     _score_path = run_dir / "best_eval_score.json"
     if args.resume and _score_path.exists():
-        _prev_best = json.loads(_score_path.read_text()).get("best_mean_reward", float("-inf"))
+        _score = json.loads(_score_path.read_text())
+        _prev_best = _score.get("best_mean_reward", float("-inf"))
         eval_cb.best_mean_reward = _prev_best
-        print(f"Eval callback: best_mean_reward ripristinato a {_prev_best:.2f}")
+        if args.best_model_criterion == "success_rate":
+            eval_cb.best_success_rate = _score.get("best_success_rate", float("-inf"))
+            print(f"Eval callback: best_success_rate ripristinato a {eval_cb.best_success_rate:.3f}")
+        else:
+            print(f"Eval callback: best_mean_reward ripristinato a {_prev_best:.2f}")
 
     latest_cb = LatestModelCallback(
         run_dir    = run_dir,
@@ -878,12 +977,27 @@ def _resolve_run_dir(model_arg, action_mode: str, algo: str):
 
 
 def evaluate(args: argparse.Namespace) -> None:
-    """Visual evaluation of a single-player model (renders MuJoCo viewer)."""
+    """Headless or visual evaluation. Supports n_eval_envs parallel envs with seeded counting."""
     run_dir, model_path = _resolve_run_dir(args.model, args.action_mode, args.algo)
-    print(f"Evaluating: {model_path}")
+    n_envs    = max(1, args.n_eval_envs)
+    n_eps     = args.eval_episodes
+    rendering = args.render_eval
 
-    # seed=None → OS entropy → different episodes each run
-    env = DummyVecEnv([make_env_fn(None, run_dir=run_dir, args=args, render=True)])
+    if n_eps % n_envs != 0:
+        nearest = round(n_eps / n_envs) * n_envs
+        raise ValueError(
+            f"eval_episodes ({n_eps}) deve essere divisibile per n_eval_envs ({n_envs}). "
+            f"Suggerimento: usa {nearest}."
+        )
+    eps_per_env = n_eps // n_envs
+
+    print(f"Evaluating: {model_path}  [{n_envs} envs × {eps_per_env} ep = {n_eps} ep total]")
+
+    fns = [
+        make_env_fn(42 + i, run_dir=run_dir, args=args, render=(rendering and i == 0))
+        for i in range(n_envs)
+    ]
+    env = SubprocVecEnv(fns) if n_envs > 1 else DummyVecEnv(fns)
 
     vn_path = run_dir / "vecnormalize.pkl"
     if vn_path.exists():
@@ -895,29 +1009,35 @@ def evaluate(args: argparse.Namespace) -> None:
     AlgoCls = SAC if args.algo == "sac" else DDPG
     model   = AlgoCls.load(model_path, env=env)
 
-    successes  = 0
-    ep_returns = []
+    env.seed(42)
+    obs = env.reset()
 
-    for ep in range(args.eval_episodes):
-        obs      = env.reset()
-        done     = False
-        ep_return = 0.0
-        info     = {}
-        while not done:
-            action, _ = model.predict(obs, deterministic=True)
-            obs, reward, done_arr, info = env.step(action)
-            ep_return += float(reward[0])
-            done = bool(done_arr[0])
-            if isinstance(info, list) and info[0].get("success"):
-                successes += 1
-        ep_returns.append(ep_return)
-        info_d = info[0] if isinstance(info, list) else info
-        print(f"  ep {ep+1:3d}: return={ep_return:7.2f}  success={info_d.get('success', False)}")
+    ep_reward_buf = np.zeros(n_envs, dtype=np.float64)
+    ep_done_count = np.zeros(n_envs, dtype=int)
+    episode_rewards: list[float] = []
+    successes:       list[bool]  = []
+
+    while len(episode_rewards) < n_eps:
+        actions, _ = model.predict(obs, deterministic=True)
+        obs, rewards, dones, infos = env.step(actions)
+        ep_reward_buf += rewards
+        for i, (done, info) in enumerate(zip(dones, infos)):
+            if done:
+                if ep_done_count[i] < eps_per_env:
+                    ep_return = float(ep_reward_buf[i])
+                    success   = bool(info.get("success", False))
+                    episode_rewards.append(ep_return)
+                    successes.append(success)
+                    ep_done_count[i] += 1
+                    ep_idx = len(episode_rewards)
+                    print(f"  ep {ep_idx:4d}/{n_eps}: return={ep_return:7.2f}  success={success}")
+                ep_reward_buf[i] = 0.0
 
     env.close()
-    n = args.eval_episodes
-    print(f"\nSuccess rate: {successes}/{n} ({100*successes/n:.1f}%)")
-    print(f"Mean return : {np.mean(ep_returns):.2f} ± {np.std(ep_returns):.2f}")
+    n = len(episode_rewards)
+    sr = float(np.mean(successes))
+    print(f"\nSuccess rate: {int(sr * n)}/{n} ({100*sr:.1f}%)")
+    print(f"Mean return : {np.mean(episode_rewards):.2f} ± {np.std(episode_rewards):.2f}")
 
 
 def evaluate_two_player(args: argparse.Namespace) -> None:
@@ -1040,6 +1160,12 @@ def main() -> None:
     parser.add_argument("--realtime-factor",    type=float, default=0.0)
     parser.add_argument("--action-mode",        type=str,   default="cartesian",
                         choices=["cartesian", "joints"])
+    parser.add_argument("--reset-reward-stats",   action="store_true",
+                        help="Azzera le statistiche reward di VecNormalize (mantiene obs stats); utile "
+                             "quando si fa fine-tuning con una reward strutturalmente diversa")
+    parser.add_argument("--best-model-criterion", type=str, default="reward",
+                        choices=["reward", "success_rate"],
+                        help="Criterio per salvare best_model: 'reward' (mean return) o 'success_rate'")
     # Legacy --eval flag: delegates to evaluate.py (kept for preset backward compat)
     parser.add_argument("--eval",               action="store_true")
     parser.add_argument("--two-player",         action="store_true")

@@ -20,7 +20,7 @@ import numpy as np
 import mujoco
 
 sys.path.insert(0, str(Path(__file__).parent))
-from ping_pong_env import PingPongEnv
+from ping_pong_mujoco.ping_pong_env import PingPongEnv
 
 # ── Setup ────────────────────────────────────────────────────────────────────
 env   = PingPongEnv(action_mode="cartesian")
@@ -61,7 +61,7 @@ def fk_ik(x: float, y: float, z: float,
     diff   = actual - target
 
     # Controlla se qualche joint ha raggiunto il limite (clip avvenuto)
-    from ping_pong_env import JOINT_LOW, JOINT_HIGH
+    from ping_pong_mujoco.ping_pong_env import JOINT_LOW, JOINT_HIGH
     clipped = bool(np.any(joints == JOINT_LOW) or np.any(joints == JOINT_HIGH))
 
     return {

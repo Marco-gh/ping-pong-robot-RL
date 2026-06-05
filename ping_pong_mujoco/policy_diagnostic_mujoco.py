@@ -52,6 +52,12 @@ MUJOCO_DIR = SCRIPT_DIR
 if str(MUJOCO_DIR) not in sys.path:
     sys.path.insert(0, str(MUJOCO_DIR))
 
+<<<<<<< HEAD
+=======
+from ping_pong_mujoco.ping_pong_env import PingPongEnv
+
+
+>>>>>>> 73592532ed37f5f3378ff49ac74fec9af83878be
 OBS_NAMES = [
     "ball_x", "ball_y", "ball_z",
     "ball_vx", "ball_vy", "ball_vz",

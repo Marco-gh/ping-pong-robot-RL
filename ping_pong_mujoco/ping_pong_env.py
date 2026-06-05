@@ -133,17 +133,14 @@ W_APPROACH      = 0.3
 W_PROXIMITY     = 2.0   # esponenziale: picco quando racchetta tocca la palla
 PROXIMITY_SCALE = 0.4   # metro: distanza di decadimento del bonus prossimità
 W_CONTACT        = 50.0
-W_BALL_DIR       = 30.0   # one-shot al contatto: cos(angolo vel → centro tavolo avversario) ∈ [-1, +1]
-                           # +30 = punta dritto al tavolo, 0 = perpendicolare, -30 = direzione opposta
-# Gerarchia one-shot: approccio(~5) < contatto(50) < dir+pred(≤180) < rete(200) < landing(500)
-W_NET_CROSS      = 200.0   # one-shot quando la palla supera x=0 dopo il contatto
+W_BALL_VEL_X     = 5.0    # reward per m/s di velocità palla verso avversario al primo contatto
+                           # a 10 m/s → +50 (= W_CONTACT), a 0 m/s → 0 (escort non guadagna nulla)
+W_NET_CROSS      = 100.0   # one-shot quando la palla supera x=0 dopo il contatto
 W_OPP_APPROACH   = 15.0   # dense shaping: reward per step quando la palla è vicina al tavolo avversario
 OPP_APPROACH_SCALE = 0.40  # [m] raggio di decadimento: exp(-dist/0.40) → 37% a 40 cm dal bordo
 W_LANDING        = 500.0
-W_PRED_OWN       = 60.0    # pred lato robot: gradiente verso la rete (max a x_land=0), < W_NET_CROSS
-PRED_OWN_SCALE   = 0.50    # [m] raggio di decadimento: 37% a 50 cm dalla rete
-W_PRED_OPP       = 100.0   # pred lato avversario: gradiente verso il tavolo (max sul tavolo), < W_NET_CROSS
-PRED_SCALE       = 0.50    # [m] raggio di decadimento fuori dal bordo tavolo avversario
+W_PRED           = 200.0   # one-shot al primo contatto: gaussiana sul landing previsto
+PRED_SCALE       = 0.50    # [m] raggio di decadimento: 37% a 50 cm dal centro tavolo avversario
 W_ALIVE         = -0.005
 PENALTY_OOB          = -5.0
 PENALTY_FLOOR        = -25.0
@@ -308,6 +305,11 @@ class PingPongEnv(gym.Env):
     # Gymnasium API
     # ════════════════════════════════════════════════════════════════════════
 
+    def seed(self, seed=None):
+        if seed is not None:
+            self._rng = np.random.default_rng(seed)
+        return [seed]
+
     def reset(
         self,
         *,
@@ -352,8 +354,10 @@ class PingPongEnv(gym.Env):
         self._net_crossed            = False
         self._arm_hit                = False
         self._floor_hit              = False
-        self._racket_table_hit       = False
-        self._racket_torso_hit       = False
+        self._racket_table_hit               = False
+        self._racket_torso_hit               = False
+        self._racket_table_penalty_applied   = False
+        self._racket_torso_penalty_applied   = False
         self._spawn_pos  = np.array(self.data.qpos[0:3], dtype=np.float32)
         self._bounce_pos: Optional[np.ndarray] = None
         self._second_contact_pos  = None
@@ -765,14 +769,11 @@ class PingPongEnv(gym.Env):
             if not self._edge_hit:
                 reward += W_CONTACT
                 info["r_contact"] = W_CONTACT
-                speed = float(np.linalg.norm(ball_vel))
-                if speed > 1e-6:
-                    opp_cx = (TABLE_OPP_X[0] + TABLE_OPP_X[1]) / 2.0
-                    to_target = np.array([opp_cx, 0.0, TABLE_Z]) - ball_pos
-                    cos_a = float(np.dot(ball_vel, to_target) / (speed * float(np.linalg.norm(to_target))))
-                    r_ball_dir = W_BALL_DIR * cos_a
-                    reward += r_ball_dir
-                    info["r_ball_dir"] = r_ball_dir
+                vel_toward_opp = float(max(0.0, -ball_vel[0]))
+                if vel_toward_opp > 0.0:
+                    r_ball_vel = W_BALL_VEL_X * vel_toward_opp
+                    reward += r_ball_vel
+                    info["r_ball_vel"] = r_ball_vel
                 r_pred = self._predicted_landing_reward(ball_pos, ball_vel)
                 if r_pred > 0.0:
                     reward += r_pred
@@ -828,14 +829,8 @@ class PingPongEnv(gym.Env):
             return 0.0
         x_land = ball_pos[0] + ball_vel[0] * t_land
         y_land = ball_pos[1] + ball_vel[1] * t_land
-        if x_land > 0.0:
-            # Palla prevista sul lato robot: gradiente verso la rete
-            return W_PRED_OWN * float(np.exp(-x_land / PRED_OWN_SCALE))
-        else:
-            # Palla prevista oltre la rete: gradiente verso il tavolo avversario
-            dx = float(max(0.0, TABLE_OPP_X[0] - x_land, x_land - TABLE_OPP_X[1]))
-            dy = float(max(0.0, TABLE_Y[0] - y_land, y_land - TABLE_Y[1]))
-            return W_PRED_OPP * float(np.exp(-np.hypot(dx, dy) / PRED_SCALE))
+        opp_cx = (TABLE_OPP_X[0] + TABLE_OPP_X[1]) / 2.0   # ≈ -0.685
+        return W_PRED * float(np.exp(-float(np.hypot(x_land - opp_cx, y_land)) / PRED_SCALE))
 
     def _compute_penalties(self, ball_pos: np.ndarray) -> tuple[float, dict]:
         """Failure penalties: positional OOB + latched contact flags (set in step()).
@@ -859,8 +854,12 @@ class PingPongEnv(gym.Env):
 
         if self._floor_hit:         reward += PENALTY_FLOOR;         info["penalty_floor"]         = PENALTY_FLOOR
         if self._arm_hit:           reward += PENALTY_ARM_HIT;       info["penalty_arm"]           = PENALTY_ARM_HIT
-        if self._racket_table_hit:  reward += PENALTY_RACKET_TABLE;  info["penalty_racket_table"]  = PENALTY_RACKET_TABLE
-        if self._racket_torso_hit:  reward += PENALTY_RACKET_TORSO;  info["penalty_racket_torso"]  = PENALTY_RACKET_TORSO
+        if self._racket_table_hit and not self._racket_table_penalty_applied:
+            self._racket_table_penalty_applied = True
+            reward += PENALTY_RACKET_TABLE;  info["penalty_racket_table"] = PENALTY_RACKET_TABLE
+        if self._racket_torso_hit and not self._racket_torso_penalty_applied:
+            self._racket_torso_penalty_applied = True
+            reward += PENALTY_RACKET_TORSO;  info["penalty_racket_torso"] = PENALTY_RACKET_TORSO
         if self._own_bounce_count >= 2: reward += PENALTY_DOUBLE_BOUNCE; info["penalty_double_bounce"] = PENALTY_DOUBLE_BOUNCE
         if self._racket_hit_count  >= 2: reward += PENALTY_DOUBLE_HIT;   info["penalty_double_hit"]   = PENALTY_DOUBLE_HIT
 
@@ -907,7 +906,7 @@ class PingPongEnv(gym.Env):
 
         # floor fall: ball passes through floor (ball-floor collision masked in XML)
         if ball_pos[2] < OOB_Z[0]:
-            if self._landing_pos is None:
+            if self._had_contact and self._landing_pos is None:
                 self._landing_pos  = ball_pos.copy()
                 self._landing_type = "floor"
             return True, False
@@ -918,7 +917,7 @@ class PingPongEnv(gym.Env):
             ball_pos[2] > OOB_Z[1]
         )
         if true_oob:
-            if self._landing_pos is None:
+            if self._had_contact and self._landing_pos is None:
                 self._landing_pos  = ball_pos.copy()
                 self._landing_type = "oob"
             return True, False

@@ -21,7 +21,7 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from ping_pong_env import PingPongEnv, TABLE_Z, NET_Z, _G, _SPAWN_X, _SPAWN_Y, _SPAWN_Z, _T_FLIGHT
+from ping_pong_mujoco.ping_pong_env import PingPongEnv, TABLE_Z, NET_Z, _G, _SPAWN_X, _SPAWN_Y, _SPAWN_Z, _T_FLIGHT
 from stable_baselines3 import DDPG
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
