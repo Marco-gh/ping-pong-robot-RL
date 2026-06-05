@@ -7,17 +7,18 @@ Punto importante:
     questo file carica Stable-Baselines3 / Torch PRIMA di creare RosManager.
 
 Modalità:
-    - default: hold test, action=zeros, target cartesiano persistente;
-    - --use-policy: usa il modello RL con target persistente + tracking gate.
+    - default: hold test, action=zeros;
+    - --use-policy: usa il modello RL applicando i delta alla posa corrente,
+      come nel training MuJoCo.
 
 Comandi consigliati:
     ./run_sim.sh --episodes 3
 
-    ./run_sim.sh --episodes 3 --use-policy --action-scale 0.05 --action-alpha 0.15
+    ./run_sim.sh --episodes 3 --use-policy --action-scale 1.0 --action-alpha 1.0
 
-Di default le azioni di orientazione della policy sono bloccate.
-Per riabilitarle:
-    ./run_sim.sh --episodes 3 --use-policy --allow-orientation-actions
+Di default il runner rispetta il contratto MuJoCo della policy: tutte le 6 action
+vengono applicate senza smoothing extra. Per test conservativi Gazebo-only:
+    ./run_sim.sh --episodes 3 --use-policy --freeze-orientation-actions
 """
 
 from __future__ import annotations
@@ -38,10 +39,30 @@ from pp_proj.launch.config import (
 )
 
 
-PROJECT_ROOT = Path(__file__).parents[4]
-
 OBS_DIM = 18
 ACTION_DIM = 6
+
+GIT_LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
+
+
+def _find_project_root(start: Path) -> Path:
+    """
+    Trova la root del repo senza dipendere dalla profondità del package.
+    In debug questo file può arrivare da src/, build/ o install/.
+    """
+    start = start.resolve()
+    for candidate in [start, *start.parents]:
+        if (
+            (candidate / "models_mujoco").is_dir()
+            and (candidate / "ping_pong_mujoco").is_dir()
+        ):
+            return candidate
+
+    # Fallback conservativo per il layout sorgente corrente.
+    return Path(__file__).resolve().parents[4]
+
+
+PROJECT_ROOT = _find_project_root(Path(__file__).resolve())
 
 # Stessi delta del training cartesian MuJoCo.
 CART_DELTA_POS = 0.14
@@ -113,11 +134,18 @@ def _apply_delta_to_target(
     target_pose: np.ndarray,
     action: np.ndarray,
     action_scale: float,
+    *,
+    preserve_orientation: bool = False,
 ) -> np.ndarray:
     target_pose = np.asarray(target_pose, dtype=np.float32).reshape(6)
 
     next_target = target_pose + _action_to_delta(action, action_scale)
     next_target[3:6] = _wrap_pi(next_target[3:6])
+
+    if preserve_orientation:
+        next_target[:3] = np.clip(next_target[:3], POSE_LOW[:3], POSE_HIGH[:3])
+        next_target[3:6] = target_pose[3:6]
+        return next_target.astype(np.float32)
 
     return np.clip(next_target, POSE_LOW, POSE_HIGH).astype(np.float32)
 
@@ -142,6 +170,37 @@ def _model_run_dir(model_path: str) -> Path:
     return path.parent
 
 
+def _is_lfs_pointer(path: Path) -> bool:
+    if not path.exists() or not path.is_file():
+        return False
+
+    with open(path, "rb") as f:
+        return f.read(len(GIT_LFS_POINTER_PREFIX)) == GIT_LFS_POINTER_PREFIX
+
+
+def _assert_real_artifact(path: Path, description: str) -> None:
+    if not path.exists():
+        raise FileNotFoundError(f"{description} non trovato: {path}")
+
+    if _is_lfs_pointer(path):
+        raise RuntimeError(
+            f"{description} è un pointer Git LFS, non il file reale: {path}\n"
+            "Installa Git LFS e scarica gli artefatti, per esempio:\n"
+            "  sudo apt install git-lfs\n"
+            "  git lfs install\n"
+            "  git lfs pull\n"
+            "Poi verifica che `head -n 1 <file>` non inizi con "
+            "`version https://git-lfs.github.com/spec/v1`."
+        )
+
+
+def _resolve_model_load_path(model_path: str) -> Path:
+    zip_path = _model_zip_path(model_path)
+    path = zip_path if zip_path.exists() else Path(model_path)
+    _assert_real_artifact(path, "Modello SB3")
+    return path
+
+
 def _load_model(model_path: str):
     """
     Carica SB3/Torch. Questa funzione deve essere chiamata PRIMA di creare RosManager,
@@ -149,8 +208,7 @@ def _load_model(model_path: str):
     """
     from stable_baselines3 import DDPG, SAC
 
-    zip_path = _model_zip_path(model_path)
-    load_target = str(zip_path if zip_path.exists() else model_path)
+    load_target = str(_resolve_model_load_path(model_path))
 
     try:
         return DDPG.load(load_target)
@@ -180,6 +238,8 @@ def _load_normalizer(
             "vecnormalize.pkl mancante. Usa la run folder del modello, per esempio "
             "models_mujoco/cartesian5/best_model con vecnormalize.pkl nella stessa cartella."
         )
+
+    _assert_real_artifact(vec_norm_path, "VecNormalize")
 
     import cloudpickle
 
@@ -268,18 +328,41 @@ def run_eval(
     log.info("SimulationManager pronto.")
 
     if use_policy:
-        log.info(f"Modello cartesian caricato prima di RosManager: {model_path}")
+        log.info(f"Project root: {PROJECT_ROOT}")
+        log.info(f"Modello cartesian richiesto: {model_path}")
+        log.info(f"Modello SB3 reale: {_resolve_model_load_path(model_path)}")
         log.info(f"Normalizer: {normalizer_source}")
-        log.warning("MODALITÀ POLICY: target persistente + tracking gate + send_command attivo.")
+        log.warning("MODALITÀ POLICY: delta applicati alla posa corrente + send_command attivo.")
     else:
-        log.warning("MODALITÀ HOLD TEST: action=zeros, target persistente, send_command attivo.")
+        log.warning("MODALITÀ HOLD TEST: action=zeros, send_command attivo.")
 
     log.info(
         f"episodes={n_episodes} | control_dt={control_dt:.3f}s | max_steps={max_steps} | "
         f"action_scale={action_scale:.3f} | action_alpha={action_alpha:.3f} | "
         f"track_pos_tol={track_pos_tol:.3f} | track_rot_tol={track_rot_tol:.3f} | "
-        f"freeze_orientation_actions={freeze_orientation_actions}"
+        f"freeze_orientation_actions={freeze_orientation_actions} | "
+        f"freeze_after_hit={freeze_after_hit}"
     )
+
+    if use_policy:
+        contract_warnings = []
+        if abs(float(action_scale) - 1.0) > 1e-6:
+            contract_warnings.append(f"action_scale={action_scale:.3f} invece di 1.000")
+        if abs(float(action_alpha) - 1.0) > 1e-6:
+            contract_warnings.append(f"action_alpha={action_alpha:.3f} invece di 1.000")
+        if freeze_orientation_actions:
+            contract_warnings.append("orientamento policy bloccato")
+
+        if contract_warnings:
+            log.warning(
+                "La modalità corrente altera il contratto MuJoCo della policy: "
+                + "; ".join(contract_warnings)
+            )
+        else:
+            log.info(
+                "Contratto MuJoCo policy rispettato: action_scale=1, "
+                "action_alpha=1, orientamento abilitato."
+            )
 
     log_dir = PROJECT_ROOT / "logs"
     log_dir.mkdir(exist_ok=True)
@@ -289,10 +372,10 @@ def run_eval(
 
     with open(diag_path, "w", buffering=1) as diag:
         diag.write(
-            "# main.py con target persistente + tracking gate.\n"
-            "# target_updated=0: target fermo, il robot deve recuperare.\n"
+            "# main.py: delta applicato alla posa corrente, come nel training MuJoCo.\n"
+            "# tracking_ok e' diagnostico: non blocca l'aggiornamento del target.\n"
             "# [ep step] | hit freeze target_updated tracking_ok "
-            "| track_pos_err track_rot_err "
+            "| sim_time t_ep track_pos_err track_rot_err "
             "| ball vel current_pose pose_err "
             "| action_raw action_cmd target_cmd "
             "| sent_j act_j err_after_sent reward done\n\n"
@@ -307,12 +390,21 @@ def run_eval(
                 raise RuntimeError(
                     f"get_full_state() ha dimensione {raw_state.shape[0]}, attesa {OBS_DIM}."
                 )
+            ep_start_sim_time = ros.get_sim_time() if hasattr(ros, "get_sim_time") else float("nan")
 
             obs = normalize(raw_state)
 
             target_pose_cmd = raw_state[6:12].astype(np.float32).copy()
             target_pose_cmd[3:6] = _wrap_pi(target_pose_cmd[3:6])
-            target_pose_cmd = np.clip(target_pose_cmd, POSE_LOW, POSE_HIGH).astype(np.float32)
+            if freeze_orientation_actions:
+                target_pose_cmd[:3] = np.clip(
+                    target_pose_cmd[:3],
+                    POSE_LOW[:3],
+                    POSE_HIGH[:3],
+                )
+            else:
+                target_pose_cmd = np.clip(target_pose_cmd, POSE_LOW, POSE_HIGH)
+            target_pose_cmd = target_pose_cmd.astype(np.float32)
 
             filtered_action = np.zeros(ACTION_DIM, dtype=np.float32)
 
@@ -345,7 +437,7 @@ def run_eval(
                 freeze_now = freeze_after_hit and racket_hit
 
                 if freeze_now:
-                    _raw = np.zeros(ACTION_DIM, dtype=np.float32)
+                    action_raw = np.zeros(ACTION_DIM, dtype=np.float32)
                     action_cmd = np.zeros(ACTION_DIM, dtype=np.float32)
                     target_updated = False
                 else:
@@ -367,19 +459,14 @@ def run_eval(
                     if freeze_orientation_actions:
                         candidate_action[3:] = 0.0
 
-                    if tracking_ok:
-                        action_cmd = candidate_action
-                        target_pose_cmd = _apply_delta_to_target(
-                            target_pose_cmd,
-                            action_cmd,
-                            action_scale,
-                        )
-                        target_updated = True
-                    else:
-                        # Non accumulare target mentre il robot è in ritardo.
-                        action_cmd = np.zeros(ACTION_DIM, dtype=np.float32)
-                        filtered_action *= 0.5
-                        target_updated = False
+                    action_cmd = candidate_action
+                    target_pose_cmd = _apply_delta_to_target(
+                        current_pose,
+                        action_cmd,
+                        action_scale,
+                        preserve_orientation=freeze_orientation_actions,
+                    )
+                    target_updated = True
 
                 ros.send_command(target_pose_cmd)
                 sent_joints = ros.get_last_sent_joints()
@@ -387,6 +474,11 @@ def run_eval(
                 ros.step_simulation(control_dt)
 
                 raw_state = ros.get_full_state()
+                sim_time = ros.get_sim_time() if hasattr(ros, "get_sim_time") else float("nan")
+                if np.isfinite(sim_time) and np.isfinite(ep_start_sim_time):
+                    ep_sim_time = sim_time - ep_start_sim_time
+                else:
+                    ep_sim_time = float("nan")
                 obs = normalize(raw_state)
 
                 reward, done = ros.get_reward_and_done()
@@ -405,6 +497,7 @@ def run_eval(
                     f"[ep={ep + 1:03d} step={step + 1:03d}]"
                     f" | hit={int(racket_hit)} freeze={int(freeze_now)}"
                     f" target_updated={int(target_updated)} tracking_ok={int(tracking_ok)}"
+                    f" | sim_time={sim_time:.5f} t_ep={ep_sim_time:.5f}"
                     f" | track_pos_err={track_pos_err:.5f} track_rot_err={track_rot_err:.5f}"
                     f" | ball={_fmt(raw_state[0:3])} vel={_fmt(raw_state[3:6])}"
                     f" | current_pose={_fmt(current_pose)}"
@@ -453,7 +546,7 @@ def main():
 
     parser.add_argument(
         "--model",
-        default=str(PROJECT_ROOT / "models_mujoco" / "cartesian5" / "best_model"),
+        default=str(PROJECT_ROOT / "models_mujoco" / "sac_cartesian5" / "best_model"),
         help="Percorso del modello cartesian, con o senza .zip.",
     )
 
@@ -462,16 +555,21 @@ def main():
     parser.add_argument("--max-steps", type=int, default=80)
 
     parser.add_argument("--use-policy", action="store_true")
-    parser.add_argument("--action-scale", type=float, default=0.05)
-    parser.add_argument("--action-alpha", type=float, default=0.15)
+    parser.add_argument("--action-scale", type=float, default=1.0)
+    parser.add_argument("--action-alpha", type=float, default=1.0)
 
     parser.add_argument("--track-pos-tol", type=float, default=0.030)
     parser.add_argument("--track-rot-tol", type=float, default=0.080)
 
     parser.add_argument(
+        "--freeze-orientation-actions",
+        action="store_true",
+        help="Blocca roll/pitch/yaw della policy. Utile solo per test diagnostici Gazebo.",
+    )
+    parser.add_argument(
         "--allow-orientation-actions",
         action="store_true",
-        help="Di default blocca roll/pitch/yaw della policy. Questo flag li riabilita.",
+        help="Compatibilità: ora l'orientamento è già abilitato di default.",
     )
 
     parser.add_argument("--allow-raw-obs", action="store_true")
@@ -509,7 +607,7 @@ def main():
             action_alpha=args.action_alpha,
             track_pos_tol=args.track_pos_tol,
             track_rot_tol=args.track_rot_tol,
-            freeze_orientation_actions=not args.allow_orientation_actions,
+            freeze_orientation_actions=args.freeze_orientation_actions,
             freeze_after_hit=not args.no_freeze_after_hit,
         )
     except KeyboardInterrupt:

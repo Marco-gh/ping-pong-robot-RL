@@ -38,7 +38,11 @@ class RosManager:
         return self.node
 
     def close(self):
-        self.executor.shutdown()
+        if self.executor is not None:
+            self.executor.shutdown()
+
+        if self.spin_thread.is_alive():
+            self.spin_thread.join(timeout=1.0)
 
         if self.node is not None:
             self.node.destroy_node()
@@ -47,5 +51,4 @@ class RosManager:
         if rclpy.ok():
             rclpy.shutdown()
 
-        if self.spin_thread.is_alive():
-            self.spin_thread.join(timeout=1.0)
+        self.executor = None

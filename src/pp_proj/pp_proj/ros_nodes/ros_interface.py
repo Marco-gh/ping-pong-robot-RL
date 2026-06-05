@@ -22,7 +22,12 @@ RESET_EPISODE_WAIT_POLLING_TIME = 0.001
 # entro questo tempo qualcosa e' andato storto (simulation bloccata, reset in corso, ecc.)
 STEP_INFO_TIMEOUT = 1.0
 
-HOME_QPOS = np.array([0.0, -0.5, 1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+# Home compatibile con la distribuzione MuJoCo della policy SAC cartesian:
+# FK ~= [x=1.14, y=0.0, z=1.15, roll=0.0, pitch=-0.815, yaw=-0.15].
+HOME_QPOS = np.array(
+    [0.0545, -0.4763, 2.4643, 0.3768, -1.1574, -2.9352],
+    dtype=np.float64,
+)
 
 # Dopo episode_ready aspettiamo almeno un JointState fresco: serve per riallineare
 # _cmd_joints allo stato fisico reale DOPO il settle a HOME.
@@ -132,6 +137,7 @@ class RosInterface(Node):
         self._racket_prev_pos: np.ndarray | None = None
         self._racket_prev_rpy: np.ndarray | None = None
         self._racket_prev_time: float | None = None
+        self._sim_time: float | None = None
 
         # Posizioni joint reali da Gazebo (/arm/joint_state)
         self._actual_joints = HOME_QPOS.astype(np.float32).copy()
@@ -167,7 +173,8 @@ class RosInterface(Node):
             self.get_logger().warning(f'Ball Pose invalid: {ball_pos}.')
             return
 
-        now = self._stamp_to_sec(msg.header.stamp)
+        stamp_time = self._stamp_to_sec(msg.header.stamp)
+        now = stamp_time
         if now is None:
             now = self.get_clock().now().nanoseconds * 1e-9
 
@@ -182,6 +189,8 @@ class RosInterface(Node):
             self._ball_pos = ball_pos.astype(np.float32)
             self._ball_prev_pos = ball_pos.copy()
             self._ball_prev_time = now
+            if stamp_time is not None:
+                self._sim_time = stamp_time
 
     def _racket_cb(self, msg: TFMessage):
         """Estrae la posa di racket_link e stima velocita' lineare/angolare."""
@@ -221,7 +230,8 @@ class RosInterface(Node):
         racket_pos = base_t + R_model_world.as_matrix() @ racket_pos_model
         racket_rpy = (R_model_world * R_racket_model).as_euler('xyz', degrees=False)
 
-        now = self._stamp_to_sec(tf.header.stamp)
+        stamp_time = self._stamp_to_sec(tf.header.stamp)
+        now = stamp_time
         if now is None:
             now = self.get_clock().now().nanoseconds * 1e-9
 
@@ -247,6 +257,8 @@ class RosInterface(Node):
             self._racket_prev_pos = racket_pos.copy()
             self._racket_prev_rpy = racket_rpy.copy()
             self._racket_prev_time = now
+            if stamp_time is not None:
+                self._sim_time = stamp_time
 
     def _episode_ready_cb(self, msg: Bool):
         with self._lock:
@@ -344,6 +356,13 @@ class RosInterface(Node):
         """True dopo il primo contatto palla-racchetta dell'episodio corrente."""
         with self._lock:
             return bool(self._racket_hit)
+
+    def get_sim_time(self) -> float:
+        """Ultimo timestamp di simulazione letto dai topic Gazebo/ROS."""
+        with self._lock:
+            if self._sim_time is None:
+                return float("nan")
+            return float(self._sim_time)
 
     def send_command(self, target_pose: np.ndarray):
         """
@@ -515,6 +534,7 @@ class RosInterface(Node):
         self._ball_prev_pos = None
         self._ball_prev_time = None
         self._ball_vel = np.zeros(3, dtype=np.float32)
+        self._sim_time = None
 
         self._racket_prev_pos = None
         self._racket_prev_rpy = None
@@ -551,9 +571,20 @@ class RosInterface(Node):
         req = ControlWorld.Request()
         req.world_control.pause = False
         future = self._control_world_client.call_async(req)
+        future.add_done_callback(self._consume_control_world_future)
         deadline = time.time() + 0.5
         while not future.done() and time.time() < deadline:
             time.sleep(0.01)
+
+        if future.done():
+            self._consume_control_world_future(future)
+
+    def _consume_control_world_future(self, future):
+        """Consume async service results so rclpy does not report teardown exceptions."""
+        try:
+            future.result()
+        except Exception:
+            pass
 
     def _publish_joint_command(self, q_cmd: np.ndarray):
         q_cmd = np.asarray(q_cmd, dtype=np.float64).reshape(len(JOINT_NAMES))

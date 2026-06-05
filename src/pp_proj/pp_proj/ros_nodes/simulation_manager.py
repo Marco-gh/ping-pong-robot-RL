@@ -21,6 +21,7 @@ from std_srvs.srv import Trigger
 from scipy.spatial.transform import Rotation
 
 import pp_proj.ros_nodes.ballistic_generator as bg
+from pp_proj.ros_nodes.kinematic import forward_kinematics
 from pp_proj.ros_nodes.referee import PingPongReferee
 from pp_proj.ros_nodes.sim_logger import SimLogger
 from pp_proj.launch.config import *
@@ -39,7 +40,12 @@ CONTROL_FREQ_HZ = 50.0
 CONTROL_DT = 1.0 / CONTROL_FREQ_HZ
 
 # Posa di riposo nominale del robot.
-HOME_QPOS = np.array([0.0, -0.5, 1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+# Home compatibile con la distribuzione MuJoCo della policy SAC cartesian:
+# FK ~= [x=1.14, y=0.0, z=1.15, roll=0.0, pitch=-0.815, yaw=-0.15].
+HOME_QPOS = np.array(
+    [0.0545, -0.4763, 2.4643, 0.3768, -1.1574, -2.9352],
+    dtype=np.float64,
+)
 
 # Reset real-time:
 # non imponiamo un reset "istantaneo tipo MuJoCo"; il robot rientra con traiettoria morbida.
@@ -547,11 +553,14 @@ class SimulationManager(Node):
         """
         q_start = self._get_current_joints_or_home()
         q_goal = HOME_QPOS.copy()
+        home_pos, home_rpy = forward_kinematics(q_goal, world_frame=True)
 
         self.get_logger().info(
             'HOMING start: '
             f'q_start={np.round(q_start, 4).tolist()} '
-            f'q_goal={np.round(q_goal, 4).tolist()}'
+            f'q_goal={np.round(q_goal, 4).tolist()} | '
+            f'home_fk_pos={np.round(home_pos, 4).tolist()} '
+            f'home_fk_rpy={np.round(home_rpy, 4).tolist()}'
         )
 
         # Traiettoria smoothstep: zero velocità all'inizio e alla fine.

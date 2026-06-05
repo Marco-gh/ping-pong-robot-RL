@@ -29,6 +29,7 @@ setup(
         'console_scripts': [
             'simulation_manager = pp_proj.ros_nodes.simulation_manager:main',
             'rl_agent = pp_proj.rl_agent.main:main',
+            'action_chain_diagnostic = pp_proj.debug_nodes.action_chain_diagnostic:main',
         ],
     },
 )

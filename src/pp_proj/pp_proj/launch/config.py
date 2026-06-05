@@ -56,18 +56,18 @@ LOWER_ARM_LINK_LENGTH = 0.70
 
 # Lunghezza fisica del manico nel modello SDF.
 # Nel tuo SDF handle_link ha collision/visual box di lunghezza 0.10,
-# con centro a x=0.05.
+# con centro a x=-0.05, come nel modello MuJoCo.
 HANDLE_LINK_LENGTH = 0.10
 
-# Distanza cinematica dal centro del polso / handle frame al centro della racchetta.
+# Offset cinematico firmato dal centro del polso / handle frame al centro racchetta.
 # Questa è la quantità da usare in IK/FK per:
-#   wrist = racket - R_racket[:,0] * RACKET_CENTER_OFFSET
+#   racket = wrist + R_racket[:,0] * RACKET_CENTER_OFFSET
 #
 # NON usare HANDLE_LINK_LENGTH per questo offset.
-# Dal SDF corretto:
+# Dal modello MuJoCo e dallo SDF corretto:
 #   <link name="racket_link">
-#       <pose relative_to="handle_link">0.18 0 0 0 0 0</pose>
-RACKET_CENTER_OFFSET = 0.18
+#       <pose relative_to="handle_link">-0.18 0 0 0 0 0</pose>
+RACKET_CENTER_OFFSET = -0.18
 
 # Alias leggibile, utile se vuoi importarlo con un nome esplicito.
 WRIST_TO_RACKET_CENTER = RACKET_CENTER_OFFSET
@@ -86,28 +86,20 @@ MIN_RACKET_Y = -1.0
 MAX_RACKET_Y = 1.0
 
 MIN_RACKET_Z = TABLETOP_HEIGHT
-MAX_RACKET_Z = (
-    TORSO_LINK_LENGTH
-    + UPPER_ARM_LINK_LENGTH
-    + LOWER_ARM_LINK_LENGTH
-    + RACKET_CENTER_OFFSET
-)
+MAX_RACKET_Z = 3.10
 
-# IMPORTANTISSIMO:
-# Dopo la trasformazione model->world, a HOME la racchetta ha yaw circa ±pi.
-# Se lasci yaw in [-pi/4, +pi/4], _apply_delta_action() clippa sempre yaw
-# anche con action=0 e forza la IK verso una posa sbagliata.
-MIN_RACKET_YAW = -np.pi
-MAX_RACKET_YAW = np.pi
+# Allineati a MuJoCo training (ping_pong_env.py RACKET_YAW/PITCH = ±pi/4).
+# A HOME (dopo fix waist IK) il yaw è circa 0 in world → ±pi/4 li contiene.
+MIN_RACKET_YAW = -np.pi / 4.0
+MAX_RACKET_YAW = np.pi / 4.0
 
-# Roll ampio: evita clipping non desiderato vicino a configurazioni equivalenti.
-MIN_RACKET_ROLL = -np.pi
-MAX_RACKET_ROLL = np.pi
+# Allineato a MuJoCo training (ping_pong_env.py RACKET_ROLL = ±165°).
+MIN_RACKET_ROLL = -np.pi * 165.0 / 180.0
+MAX_RACKET_ROLL = np.pi * 165.0 / 180.0
 
-# Pitch: a HOME dai log è circa 0.50 rad, quindi ±pi/4 lo contiene.
-# Lo tengo un po' più largo per evitare clipping durante il gioco.
-MIN_RACKET_PITCH = -np.pi / 2.0
-MAX_RACKET_PITCH = np.pi / 2.0
+# Allineato a MuJoCo training (ping_pong_env.py RACKET_PITCH = ±pi/4).
+MIN_RACKET_PITCH = -np.pi / 4.0
+MAX_RACKET_PITCH = np.pi / 4.0
 
 
 # ============================================================

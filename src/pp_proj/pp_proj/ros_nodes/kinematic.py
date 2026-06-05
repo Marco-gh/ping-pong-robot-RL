@@ -43,10 +43,10 @@ def inverse_kinematics_pingpong(target_pos, target_orientation=None) -> tuple[li
         - nel model frame il braccio si estende lungo +x;
         - shoulder/elbow ruotano attorno a +y;
         - con la convenzione right-hand, Ry(q) manda +x verso -z per q positivo;
-        - la racchetta è davanti al polso lungo +x_racket di RACKET_CENTER_OFFSET.
+        - la racchetta è offset dal polso lungo x_racket di RACKET_CENTER_OFFSET.
 
     Nota importante:
-        RACKET_CENTER_OFFSET è la distanza polso -> centro racchetta.
+        RACKET_CENTER_OFFSET è l'offset firmato polso -> centro racchetta.
         NON usare HANDLE_LINK_LENGTH per questo offset.
     """
     t0 = time.time()
@@ -64,6 +64,7 @@ def inverse_kinematics_pingpong(target_pos, target_orientation=None) -> tuple[li
 
     # Centro del polso in WORLD frame.
     # R_target_world.as_matrix()[:, 0] è l'asse +x del frame racchetta nel world.
+    # RACKET_CENTER_OFFSET è firmato: nel modello MuJoCo/SDF corretto vale -0.18.
     p_wrist_world = (
         target_pos
         - RACKET_CENTER_OFFSET * R_target_world.as_matrix()[:, 0]
@@ -161,7 +162,7 @@ def forward_kinematics(q, world_frame=True):
 
     R_racket_model = R03 * R_wrist
 
-    # Centro racchetta: polso + offset lungo +x del frame racchetta.
+    # Centro racchetta: polso + offset firmato lungo +x del frame racchetta.
     p_racket_model = (
         p_wrist
         + R_racket_model.as_matrix()

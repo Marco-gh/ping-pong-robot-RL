@@ -41,19 +41,16 @@ import argparse
 import sys
 from pathlib import Path
 
-import cloudpickle
 import numpy as np
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
+GIT_LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
 
 MUJOCO_DIR = SCRIPT_DIR
 if str(MUJOCO_DIR) not in sys.path:
     sys.path.insert(0, str(MUJOCO_DIR))
-
-from ping_pong_env import PingPongEnv
-
 
 OBS_NAMES = [
     "ball_x", "ball_y", "ball_z",
@@ -72,6 +69,25 @@ ACTION_NAMES = [
 def fmt(arr, precision=4) -> str:
     arr = np.asarray(arr, dtype=np.float64).reshape(-1)
     return "[" + ", ".join(f"{x:+.{precision}f}" for x in arr) + "]"
+
+
+def is_lfs_pointer(path: Path) -> bool:
+    if not path.exists() or not path.is_file():
+        return False
+
+    with open(path, "rb") as f:
+        return f.read(len(GIT_LFS_POINTER_PREFIX)) == GIT_LFS_POINTER_PREFIX
+
+
+def assert_real_artifact(path: Path, description: str) -> None:
+    if not path.exists():
+        raise FileNotFoundError(f"{description} non trovato: {path}")
+
+    if is_lfs_pointer(path):
+        raise RuntimeError(
+            f"{description} è un pointer Git LFS, non il file reale: {path}. "
+            "Esegui `git lfs pull` dopo aver installato Git LFS."
+        )
 
 
 def model_zip_path(model_path: str) -> Path:
@@ -94,7 +110,9 @@ def load_model(model_path: str):
     from stable_baselines3 import DDPG, SAC
 
     zip_path = model_zip_path(model_path)
-    load_target = str(zip_path if zip_path.exists() else model_path)
+    load_path = zip_path if zip_path.exists() else Path(model_path)
+    assert_real_artifact(load_path, "Modello SB3")
+    load_target = str(load_path)
 
     try:
         model = DDPG.load(load_target)
@@ -119,6 +137,10 @@ def load_vecnormalize_stats(model_path: str):
             f"Cercati: {', '.join(str(p) for p in candidates)}"
         )
 
+    assert_real_artifact(path, "VecNormalize")
+
+    import cloudpickle
+
     with open(path, "rb") as f:
         vec_norm = cloudpickle.load(f)
 
@@ -132,6 +154,16 @@ def load_vecnormalize_stats(model_path: str):
         return np.clip(obs_norm, -clip_obs, clip_obs).astype(np.float32)
 
     return normalize, path, mean, var, clip_obs
+
+
+def assert_model_artifacts(model_path: str) -> None:
+    run_dir = model_run_dir(model_path)
+    model_path_resolved = model_zip_path(model_path)
+    if not model_path_resolved.exists():
+        model_path_resolved = Path(model_path)
+
+    assert_real_artifact(model_path_resolved, "Modello SB3")
+    assert_real_artifact(run_dir / "vecnormalize.pkl", "VecNormalize")
 
 
 def action_saturation(action: np.ndarray, threshold: float = 0.95):
@@ -153,29 +185,27 @@ def obs_outlier_report(obs_norm: np.ndarray, threshold: float = 3.0) -> str:
     return ", ".join(parts)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Diagnostica policy MuJoCo nativa")
+def discover_models(models_dir: Path) -> list[Path]:
+    models = []
+    for run_dir in sorted(models_dir.iterdir()):
+        if not run_dir.is_dir():
+            continue
+        best = run_dir / "best_model.zip"
+        latest = run_dir / "latest_model.zip"
+        if best.exists():
+            models.append(best.with_suffix(""))
+        elif latest.exists():
+            models.append(latest.with_suffix(""))
+    return models
 
-    parser.add_argument(
-        "--model",
-        default=str(PROJECT_ROOT / "models_mujoco" / "cartesian5" / "best_model"),
-        help="Percorso modello SB3, con o senza .zip.",
-    )
-    parser.add_argument("--episodes", type=int, default=3)
-    parser.add_argument("--steps", type=int, default=80)
-    parser.add_argument("--difficulty", type=float, default=1.0)
-    parser.add_argument("--render", action="store_true")
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument(
-        "--log",
-        default=None,
-        help="Percorso log. Default: ../logs_mujoco/policy_diag_<run>.log",
-    )
 
-    args = parser.parse_args()
+def diagnostic_one(args, model_path: str, *, log_path: Path | None = None, quiet: bool = False) -> dict:
+    assert_model_artifacts(model_path)
 
-    model, algo = load_model(args.model)
-    normalize, norm_path, obs_mean, obs_var, clip_obs = load_vecnormalize_stats(args.model)
+    from ping_pong_env import PingPongEnv
+
+    model, algo = load_model(model_path)
+    normalize, norm_path, obs_mean, obs_var, clip_obs = load_vecnormalize_stats(model_path)
 
     obs_shape = tuple(model.observation_space.shape)
     act_shape = tuple(model.action_space.shape)
@@ -184,8 +214,9 @@ def main():
     if act_shape != (6,):
         raise RuntimeError(f"Action space incompatibile: {act_shape}, atteso (6,).")
 
-    run_dir = model_run_dir(args.model)
-    log_path = Path(args.log) if args.log else PROJECT_ROOT / "logs_mujoco" / f"policy_diag_{run_dir.name}.log"
+    run_dir = model_run_dir(model_path)
+    if log_path is None:
+        log_path = PROJECT_ROOT / "logs_mujoco" / f"policy_diag_{run_dir.name}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
     env = PingPongEnv(
@@ -209,7 +240,7 @@ def main():
     with open(log_path, "w", buffering=1) as log:
         header = (
             f"# MuJoCo policy diagnostic\n"
-            f"# model={args.model}\n"
+            f"# model={model_path}\n"
             f"# algo={algo}\n"
             f"# vecnormalize={norm_path}\n"
             f"# clip_obs={clip_obs}\n"
@@ -218,13 +249,15 @@ def main():
             f"# columns: ep step sat_count sat_frac obs_outliers action raw_obs norm_obs qpos_joints ctrl reward done info\n\n"
         )
         log.write(header)
-        print(header.strip())
+        if not quiet:
+            print(header.strip())
 
         for ep in range(args.episodes):
             obs_raw, info = env.reset(seed=args.seed + ep)
             ep_return = 0.0
 
-            print(f"\n=== EP {ep + 1}/{args.episodes} ===")
+            if not quiet:
+                print(f"\n=== EP {ep + 1}/{args.episodes} ===")
 
             for step in range(args.steps):
                 obs_norm = normalize(obs_raw)
@@ -260,7 +293,7 @@ def main():
                     f" info_keys={sorted(list(info.keys()))}\n"
                 )
 
-                if step < 20:
+                if not quiet and step < 20:
                     print(
                         f"step={step + 1:03d} "
                         f"sat={sat_count}/6 "
@@ -273,10 +306,11 @@ def main():
                 if done:
                     if info.get("success", False):
                         successes += 1
-                    print(
-                        f"done at step={step + 1}, return={ep_return:+.2f}, "
-                        f"success={info.get('success', False)}, info={info}"
-                    )
+                    if not quiet:
+                        print(
+                            f"done at step={step + 1}, return={ep_return:+.2f}, "
+                            f"success={info.get('success', False)}, info={info}"
+                        )
                     break
 
             returns.append(ep_return)
@@ -297,9 +331,127 @@ def main():
         )
 
         log.write(summary)
-        print(summary)
+        if not quiet:
+            print(summary)
 
     env.close()
+
+    return {
+        "run": run_dir.name,
+        "model": str(model_zip_path(model_path)),
+        "algo": algo,
+        "episodes": args.episodes,
+        "steps": total_steps,
+        "successes": successes,
+        "return_mean": float(np.mean(returns)) if returns else 0.0,
+        "return_std": float(np.std(returns)) if returns else 0.0,
+        "sat_rate": float(sat_rate),
+        "mean_abs_action": mean_abs_action,
+        "log": str(log_path),
+        "status": "ok",
+        "error": "",
+    }
+
+
+def write_summary(results: list[dict], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    header = (
+        "| run | status | sat_rate | return_mean | successes | mean_abs_action_by_dim | log/error |\n"
+        "| --- | --- | ---: | ---: | ---: | --- | --- |\n"
+    )
+    rows = []
+    for item in results:
+        if item["status"] == "ok":
+            mean_abs = fmt(item["mean_abs_action"], 4)
+            tail = item["log"]
+            rows.append(
+                f"| {item['run']} | ok | {item['sat_rate']:.3f} | "
+                f"{item['return_mean']:+.3f} | {item['successes']}/{item['episodes']} | "
+                f"`{mean_abs}` | `{tail}` |"
+            )
+        else:
+            rows.append(
+                f"| {item['run']} | error |  |  |  |  | {item['error']} |"
+            )
+
+    text = header + "\n".join(rows) + "\n"
+    path.write_text(text, encoding="utf-8")
+    print(text)
+    print(f"Summary salvata in: {path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Diagnostica policy MuJoCo nativa")
+
+    parser.add_argument(
+        "--model",
+        default=str(PROJECT_ROOT / "models_mujoco" / "cartesian5" / "best_model"),
+        help="Percorso modello SB3, con o senza .zip.",
+    )
+    parser.add_argument(
+        "--all-models",
+        action="store_true",
+        help="Testa tutte le run trovate in --models-dir.",
+    )
+    parser.add_argument(
+        "--models-dir",
+        default=str(PROJECT_ROOT / "models_mujoco"),
+        help="Directory delle run per --all-models.",
+    )
+    parser.add_argument("--episodes", type=int, default=3)
+    parser.add_argument("--steps", type=int, default=80)
+    parser.add_argument("--difficulty", type=float, default=1.0)
+    parser.add_argument("--render", action="store_true")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--log",
+        default=None,
+        help="Percorso log. Default: ../logs_mujoco/policy_diag_<run>.log",
+    )
+    parser.add_argument(
+        "--summary",
+        default=str(PROJECT_ROOT / "logs_mujoco" / "policy_diag_summary.md"),
+        help="Tabella summary per --all-models.",
+    )
+
+    args = parser.parse_args()
+
+    if not args.all_models:
+        diagnostic_one(
+            args,
+            args.model,
+            log_path=Path(args.log) if args.log else None,
+            quiet=False,
+        )
+        return
+
+    if args.log:
+        raise RuntimeError("--log non è supportato insieme a --all-models: ogni run produce il suo log.")
+
+    results = []
+    for model_path in discover_models(Path(args.models_dir)):
+        run = model_run_dir(str(model_path)).name
+        print(f"\n=== Diagnostica {run} ===")
+        try:
+            result = diagnostic_one(args, str(model_path), quiet=True)
+            results.append(result)
+            print(
+                f"{run}: sat={result['sat_rate']:.3f}, "
+                f"return={result['return_mean']:+.3f}, "
+                f"successes={result['successes']}/{result['episodes']}"
+            )
+        except Exception as exc:
+            results.append(
+                {
+                    "run": run,
+                    "status": "error",
+                    "error": str(exc).replace("|", "/"),
+                }
+            )
+            print(f"{run}: errore: {exc}")
+
+    write_summary(results, Path(args.summary))
 
 
 if __name__ == "__main__":

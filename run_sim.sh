@@ -91,6 +91,7 @@ cd ~/ping-pong-robot-RL || {
     echo "❌ Errore: cartella ping-pong-robot-RL non trovata!"
     exit 1
 }
+PROJECT_ROOT="$PWD"
 
 source /opt/ros/jazzy/setup.bash
 
@@ -134,12 +135,13 @@ echo "=========================================="
 # python3 src/pp_proj/pp_proj/rl_agent/main.py
 PYTHONPATH="$PWD/src/pp_proj:$PYTHONPATH" \
 python3 -m pp_proj.rl_agent.main \
-  --model /home/marco/ping-pong-robot-RL/models_mujoco/cartesian5/best_model \
-  --episodes 3 \
+  --model "$PROJECT_ROOT/models_mujoco/sac_cartesian5/best_model" \
+  --episodes 10 \
   --use-policy \
-  --action-scale 0.05 \
-  --action-alpha 0.15 \
-  --track-pos-tol 0.06
+  --action-scale 1.0 \
+  --action-alpha 1.0 \
+  --track-pos-tol 0.20 \
+  "$@"
 
 echo ""
 echo "✅ Agente RL terminato."
