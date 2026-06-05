@@ -1,32 +1,41 @@
 """
 Domain Randomization wrapper per PingPongEnv.
-Prepara i modelli SAC/DDPG al trasferimento in ambiente reale (Gazebo/ROS).
+
+Scopo principale: valutazione della robustezza sim-to-sim MuJoCo → Gazebo.
+  - Train con DR attivo  → policy esposta a fisica variabile durante l'apprendimento
+  - Eval con DR attivo   → misura del degradation su fisica mai vista (out-of-distribution)
+  - Confronto DR vs no-DR→ indice di robustezza della policy
 
 Componenti:
-  1. Physics randomization  — massa/restituzione palla, attrito, smorzamento giunti
-  2. Magnus effect          — forza aerodinamica da spin (principale sim2real gap)
-  3. Observation noise      — rumore posizione palla + velocità derivata (diff. centrale 3 frame)
-  4. Action delay           — latenza 1 step (20 ms a 50 Hz) per modellare RTT ROS
+  1. Physics randomization  — restituzione palla/tavolo (ODE ≠ MuJoCo solver),
+                              smorzamento e frictionloss giunti (residuo numerico)
+  2. Velocity EMA filter    — filtro esponenziale su vel. palla e racket: modella la
+                              stima via differenze finite + EMA di ros_interface.py
+  3. Timestep jitter        — variazione durata step MuJoCo per modellare scheduling non-RT
+  4. Action delay           — latenza 1 step strutturale (ros_gz_bridge locale)
+  5. Observation delay      — buffer osservazione 0-1 step (callback ROS in locale)
 
-Uso rapido:
-    from domain_randomization import PingPongEnvDR, DRConfig
+Nota sul modello di velocità Gazebo/ROS:
+  In ros_interface.py la velocità è stimata come:
+      v(t) = 0.8 * Δpos/Δt + 0.2 * v(t-1)
+  ovvero, nella notazione standard EMA con α = peso sull'estimate precedente:
+      α_ros = 0.2  (peso 0.8 sul nuovo campione → filtro quasi trasparente)
+  MuJoCo usa un sensore di velocità diretto → nessuna derivazione, nessun lag.
+  Il DR modella questa differenza con vel_ema_alpha campionato per episodio
+  nell'intorno di α_ros=0.2, con variazione che copre jitter di callback e
+  variazioni di rate publish.
+  Posizioni e orientamenti in Gazebo sono geometricamente esatti (no rumore hardware):
+  il DR non modifica pos/rpy, solo le velocità tramite EMA.
 
-    env = PingPongEnvDR(PingPongEnv(...), config=DRConfig())
+Sviluppo futuro (Gazebo/ROS):
+  Il wrapper modifica direttamente i buffer MuJoCo (model.body_mass, geom_solref, …)
+  e non dipende da ROS. Per il passaggio a Gazebo basterà adattare la factory make_env_dr
+  con il driver Gazebo senza modificare la logica DR.
+  Attrito con rolling friction e Magnus effect richiedono plugin Gazebo (vedi DRConfig).
 
-    # In train.py, sostituisci make_env con make_env_dr oppure wrappa dopo:
-    env = PingPongEnvDR(base_env, config=DRConfig())
-
-Integrazione con train.py:
-    Sostituire la factory nell'argomento train_env_fns di SubprocVecEnv:
-
-        def make_env_dr_fn(rank, run_dir, args):
-            def _factory():
-                base = make_env(rank, ..., args)   # Monitor(PingPongEnv(...))
-                return PingPongEnvDR(base, config=DRConfig(), seed=rank)
-            return _factory
-
-    VecNormalize viene applicata sopra → le statistiche si adattano alla
-    distribuzione disturbata, rendendo il trasferimento più robusto.
+Integrazione con train.py (--dr-train / --dr-eval):
+    python train.py --preset train_sac_cartesian --dr-train --dr-preset full
+    python train.py --preset eval_sac            --dr-eval  --dr-preset full
 """
 
 from __future__ import annotations
@@ -53,88 +62,80 @@ class DRConfig:
       factor > 1 → parametro aumenta rispetto al nominale
       factor < 1 → parametro diminuisce rispetto al nominale
 
-    Rumore di osservazione: deviazione standard additiva gaussiana (unità SI).
+    EMA velocità: α = peso sull'estimate precedente (notazione standard).
+      α=0.0 → pass-through (MuJoCo-like, velocità istantanea)
+      α=0.2 → valore nominale ros_interface (0.8·v_new + 0.2·v_old)
+      α=0.5 → filtraggio moderato
     """
 
-    # ── Fisica palla ─────────────────────────────────────────────────────────
-    # Palla ping-pong reale: 2.70 g ± 0.2 g (ITTF), restituzione ≈ 0.85–0.90.
-    ball_mass_range:        Tuple[float, float] = (0.85, 1.15)   # ±15% su 2.7 g
-    # Restituzione: scala il kd del contatto (solref modalità impedenza [-kp, -kd]).
-    # kd_new = kd_nom / factor → factor > 1 = meno smorzamento = più rimbalzo.
-    # Range fisico: COR varia con temperatura (gomma più rigida a freddo),
-    # pressione interna della palla (cala con l'età) e condizione superficiale.
-    # Il range (0.85, 1.10) copre condizioni da "palla vecchia al freddo" a "nuova e calda".
-    ball_restitution_range: Tuple[float, float] = (0.85, 1.10)
-
-    # ── Fisica tavolo ────────────────────────────────────────────────────────
+    # ── Restituzione palla / tavolo ───────────────────────────────────────────
+    # Il modello di contatto ODE (Gazebo) e MuJoCo usano formalismi diversi:
+    # MuJoCo usa impedenza [-kp, -kd] (solref), ODE usa restitution + ERP/CFM.
+    # Anche a parità di parametro numerico, il comportamento del rimbalzo differisce
+    # → principale fonte di errore fisico sim-to-sim, non eliminabile per accordatura.
+    ball_restitution_range:  Tuple[float, float] = (0.85, 1.10)
     table_restitution_range: Tuple[float, float] = (0.85, 1.10)
 
-    # Attrito palla/tavolo — NON implementato.
-    # Da aggiungere quando disponibile in Gazebo:
-    #   ODE (default) non supporta rolling friction → spin transfer non modellato.
-    #   Con DART o Bullet: randomizzare sliding [0] e rolling [2] di geom_friction.
-    #   Range suggeriti: sliding (0.70, 1.30), rolling (0.50, 1.50).
-
     # ── Giunti robot ─────────────────────────────────────────────────────────
-    joint_damping_range:  Tuple[float, float] = (0.70, 1.30)   # smorzamento ±30%: cambia con T, usura
-    joint_friction_range: Tuple[float, float] = (0.50, 1.50)   # frictionloss ±50%: stiction difficile da identificare
-
-    # ── Masse link braccio ────────────────────────────────────────────────────
-    # Incertezza principale: cavi non modellati (~50-200 g distribuiti sui link).
-    # Su torso 8 kg / upper arm 0.6 kg → ±5% copre ampiamente la realtà.
-    # Massa e inerzia diagonale vengono scalate con lo stesso fattore (consistenza fisica).
-    arm_link_mass_range: Tuple[float, float] = (0.95, 1.05)   # ±5%: torso, upper/lower arm
-    racket_mass_range:   Tuple[float, float] = (0.90, 1.10)   # ±10%: solo terminale (meno controllato)
+    # Damping e frictionloss possono essere accordati a valori identici in Gazebo,
+    # ma il trattamento numerico dell'integratore ODE vs MuJoCo introduce un residuo
+    # comportamentale. Randomizzazione ridotta per coprire solo questo residuo.
+    joint_damping_range:  Tuple[float, float] = (0.85, 1.15)   # ±15% residuo numerico
+    joint_friction_range: Tuple[float, float] = (0.70, 1.30)   # ±30% residuo numerico
 
     # Magnus effect — NON implementato.
-    # Da aggiungere quando disponibile come plugin Gazebo:
-    #   Gazebo/ODE non modella forze aerodinamiche nativamente.
-    #   Implementazione: plugin C++ che chiama link->AddForce(C * w.Cross(v)) a ogni timestep,
-    #   oppure servizio ROS /gazebo/apply_body_wrench (meno preciso).
-    #   Range suggerito: magnus_coeff_range = (0.0, 0.0006)  [N·s/rad]
-    #   Effetto fisico: F = C·(ω × v) → topspin curva giù ~9 cm/m a 8 m/s, 25 rad/s.
 
-    # ── Rumore di osservazione ────────────────────────────────────────────────
-    # Palla: solo rumore di posizione. La velocità è derivata dalla storia delle
-    # posizioni rumorose con differenza centrale a 3 frame (bias nullo per traiettoria
-    # parabolica). σ_v risultante ≈ σ_p·√2/(2·Δt) ≈ 0.11 m/s a 50 Hz.
-    ball_pos_noise_std:      float = 0.003   # m    — unico parametro per la palla
-    # Racket: rumore indipendente (da FK + encoder, non da camera)
-    racket_pos_noise_std:    float = 0.002   # m    — FK + encoder
-    racket_rpy_noise_std:    float = 0.010   # rad  — orientamento EE
-    racket_vel_noise_std:    float = 0.030   # m/s  — velocità Cartesiana
-    racket_angvel_noise_std: float = 0.050   # rad/s
+    # ── Filtro EMA velocità ───────────────────────────────────────────────────
+    # Modella la stima di velocità in ros_interface.py via differenze finite + EMA:
+    #   v_obs(t) = (1-α) · v_true(t) + α · v_obs(t-1)
+    # α campionato per episodio in [lo, hi].
+    #   α=0.0 → velocità istantanea (MuJoCo sensor)
+    #   α=0.2 → valore nominale ros_interface (peso 0.8 su nuovo campione)
+    #   α=0.5 → filtraggio moderato (jitter callback ROS, undersampling)
+    # Range DR_FULL: (0.0, 0.50) copre da MuJoCo-like a filtraggio moderato,
+    # con il valore reale ros_interface (α≈0.2) nella metà inferiore del range.
+    vel_ema_alpha_range: Tuple[float, float] = (0.0, 0.50)
 
     # ── Jitter timestep ───────────────────────────────────────────────────────
-    # Il loop di controllo ROS non gira esattamente a 50 Hz: lo scheduling dell'OS
-    # e la latenza variabile dei topic introducono ±2–5 ms per ciclo su Linux standard.
-    # Implementato variando il numero di step MuJoCo per control step attorno al nominale 20:
-    #   jitter=0 → disabilitato
-    #   jitter=3 → ±3 step = ±3 ms → frequenza reale 43–59 Hz (Linux non-RT, carico medio)
-    # Il Δt usato nella stima della velocità rimane quello nominale (20 ms): la discrepanza
-    # con il Δt fisico effettivo è essa stessa una fonte di errore reale da modellare.
-    timestep_jitter_steps: int = 3
+    # ROS locale: jitter schedulazione ≈ ±1–2 ms → ±2 step a 500 Hz interni.
+    timestep_jitter_steps: int = 2
 
     # ── Latenza azione ────────────────────────────────────────────────────────
-    # 1 step = 20 ms a 50 Hz. Modella RTT policy→ROS controller.
-    # 0 = nessun delay (baseline), 1 = 20 ms (tipico su LAN locale)
+    # 1 step = 20 ms: delay strutturale minimo da ros_gz_bridge in locale.
     action_delay_steps: int = 1
+
+    # ── Latenza osservazione ──────────────────────────────────────────────────
+    # ROS locale: callback su loopback → delay 0–1 step.
+    # 0 → nessun delay, 1 → 20 ms (un ciclo Gazebo in coda prima della lettura)
+    max_obs_delay_steps: int = 1
 
     # ── Attivazione componenti ────────────────────────────────────────────────
     randomize_physics: bool = True
-    add_obs_noise:     bool = True
+    smooth_obs_vel:    bool = True   # controlla il filtro EMA sulle velocità
+    apply_obs_delay:   bool = True
 
 
 # Preset pronti all'uso
-DR_OFF    = DRConfig(randomize_physics=False, add_obs_noise=False, apply_magnus=False, action_delay_steps=0)
-DR_LIGHT  = DRConfig(ball_mass_range=(0.95, 1.05), ball_restitution_range=(0.92, 1.04),
-                     table_restitution_range=(0.92, 1.04), joint_damping_range=(0.85, 1.15),
-                     joint_friction_range=(0.70, 1.30), arm_link_mass_range=(0.97, 1.03),
-                     racket_mass_range=(0.95, 1.05), ball_pos_noise_std=0.001,
-                     racket_pos_noise_std=0.001, racket_rpy_noise_std=0.005,
-                     racket_vel_noise_std=0.015, racket_angvel_noise_std=0.025,
-                     timestep_jitter_steps=1, action_delay_steps=0)
-DR_FULL   = DRConfig()   # default = configurazione completa per sim2real
+DR_OFF = DRConfig(
+    randomize_physics=False, smooth_obs_vel=False,
+    apply_obs_delay=False,
+    action_delay_steps=0,    timestep_jitter_steps=0,
+    max_obs_delay_steps=0,
+)
+
+DR_LIGHT = DRConfig(
+    # Restituzione ridotta
+    ball_restitution_range=(0.92, 1.04),
+    table_restitution_range=(0.92, 1.04),
+    # Giunti: già ai livelli DR_FULL (±15% e ±30% sono i default)
+    # EMA velocità leggero: copre α=0.0 (MuJoCo) → α=0.30
+    vel_ema_alpha_range=(0.0, 0.30),
+    # Timing locale leggero
+    timestep_jitter_steps=1, action_delay_steps=0,
+    max_obs_delay_steps=1,
+)
+
+DR_FULL = DRConfig()   # default = configurazione completa per sim2sim/sim2real
 
 
 # ── Wrapper ───────────────────────────────────────────────────────────────────
@@ -144,14 +145,13 @@ class PingPongEnvDR(gym.Wrapper):
     Domain Randomization wrapper per PingPongEnv.
 
     Ad ogni reset():
-      • Randomizza parametri fisici del modello MuJoCo
-      • Campiona il coefficiente Magnus per l'episodio
-      • Aggiunge rumore gaussiano all'osservazione
+      • Randomizza parametri fisici MuJoCo (fisica + guadagni)
+      • Campiona per-episode: alpha EMA velocità, delay osservazione
 
     Ad ogni step():
-      • Applica la forza di Magnus alla palla prima del passo fisico
-      • Ritarda l'azione di N step (latenza)
-      • Aggiunge rumore all'osservazione restituita
+      • Applica ritardo azione → jitter timestep
+      • Applica filtro EMA sulle velocità dell'osservazione
+      • Applica delay osservazione (buffer)
 
     Compatibile con SB3 SubprocVecEnv + VecNormalize.
     """
@@ -166,15 +166,8 @@ class PingPongEnvDR(gym.Wrapper):
         self._cfg = config or DRConfig()
         self._rng = np.random.default_rng(seed)
 
-        # Accedo all'env interno per modificare il modello MuJoCo
         inner: PingPongEnv = self.unwrapped
         m = inner.model
-
-        # ── ID corpo palla ────────────────────────────────────────────────
-        self._ball_body_id = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "ball")
-
-        # ── Valori nominali — massa palla ─────────────────────────────────
-        self._nom_ball_mass = float(m.body_mass[self._ball_body_id])
 
         # ── ID geom rilevanti ─────────────────────────────────────────────
         def _gid(name: str) -> int:
@@ -186,13 +179,9 @@ class PingPongEnvDR(gym.Wrapper):
             "table_own": _gid("table_own"),
             "table_opp": _gid("table_opp"),
         }
-
-        # Valori nominali solref per geom (modalità impedenza: [-kp, -kd])
-        # kd maggiore = più smorzamento = meno rimbalzo
         self._nom_solref = {k: m.geom_solref[gid].copy() for k, gid in self._geom_ids.items()}
 
         # ── Giunti braccio ────────────────────────────────────────────────
-        # Cerca i giunti per nome; ignora quelli non trovati (robusto a variazioni XML)
         _arm_joint_names = ["waist_joint", "shoulder_joint", "elbow_joint",
                             "x_wrist_joint", "y_wrist_joint", "z_wrist_joint"]
         self._joint_dof_ids: list[int] = []
@@ -201,59 +190,34 @@ class PingPongEnvDR(gym.Wrapper):
             if jid >= 0:
                 self._joint_dof_ids.append(int(m.jnt_dofadr[jid]))
 
-        # Nominali smorzamento/frictionloss (float64 copy)
         if self._joint_dof_ids:
-            self._nom_damping   = m.dof_damping[self._joint_dof_ids].copy()
+            self._nom_damping      = m.dof_damping[self._joint_dof_ids].copy()
             self._nom_frictionloss = m.dof_frictionloss[self._joint_dof_ids].copy()
         else:
             self._nom_damping      = np.zeros(0)
             self._nom_frictionloss = np.zeros(0)
 
-        # ── Masse e inerzie link braccio ──────────────────────────────────
-        # I link dei polsi (dummy_link_1/2) sono così leggeri (10 g ciascuno) che
-        # randomizzarli separatamente non ha effetto pratico → inclusi nel gruppo braccio.
-        _arm_body_names = ["torso_link", "upper_arm_link", "lower_arm_link",
-                           "dummy_link_1", "dummy_link_2", "handle_link"]
-        self._arm_body_ids: list[int] = []
-        for bname in _arm_body_names:
-            bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, bname)
-            if bid >= 0:
-                self._arm_body_ids.append(bid)
-
-        self._racket_body_id_dr = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "racket_link")
-
-        # Copie nominali: massa scalare + inerzia diagonale 3D (sempre scalate insieme)
-        self._nom_arm_mass    = {bid: float(m.body_mass[bid])       for bid in self._arm_body_ids}
-        self._nom_arm_inertia = {bid: m.body_inertia[bid].copy()    for bid in self._arm_body_ids}
-        if self._racket_body_id_dr >= 0:
-            self._nom_racket_mass    = float(m.body_mass[self._racket_body_id_dr])
-            self._nom_racket_inertia = m.body_inertia[self._racket_body_id_dr].copy()
-        else:
-            self._nom_racket_mass    = 0.0
-            self._nom_racket_inertia = np.zeros(3)
-
-        # ── Timing e buffer storia posizioni (stima velocità correlata) ──
-        # Δt nominale del controllo — usato per la differenza centrale.
-        # Rimane fisso anche con jitter attivo: la discrepanza con il Δt fisico reale
-        # è essa stessa una fonte di errore da modellare (come nel nodo ROS).
-        self._ctrl_dt: float = float(self.unwrapped._ctrl_dt)
-        self._nom_sim_steps: int = self.unwrapped._sim_steps_per_ctrl
-
-        # Storia delle posizioni rumorose (maxlen=3: p(t-2), p(t-1), p(t))
-        # Differenza centrale: v(t-1) = (p(t) - p(t-2)) / (2·Δt)
-        #   σ_v = σ_p·√2/(2·Δt) ≈ 0.11 m/s  (vs 0.21 m/s della diff. in avanti)
-        #   Bias = 0 per traiettoria parabolica (gravity costante → simmetria)
-        self._ball_pos_history: deque[np.ndarray] = deque(maxlen=3)
-
-        # ── Std rumore componenti racket (indipendenti, da FK/encoder) ────
-        cfg = self._cfg
-        self._obs_dim   = env.observation_space.shape[0]
-        self._joints_mode = (self._obs_dim == 24)
+        # ── Timing ───────────────────────────────────────────────────────
+        self._nom_sim_steps: int = inner._sim_steps_per_ctrl
 
         # ── Buffer latenza azione ─────────────────────────────────────────
         delay = max(0, self._cfg.action_delay_steps)
         self._action_buffer: deque[np.ndarray] = deque(maxlen=delay + 1)
         self._zero_action = np.zeros(env.action_space.shape, dtype=np.float32)
+
+        # ── Filtro EMA velocità (per-episode) ─────────────────────────────
+        # Stato interno in float64 per evitare accumulo errori di arrotondamento
+        self._ball_vel_ema      = np.zeros(3, dtype=np.float64)
+        self._racket_vel_ema    = np.zeros(3, dtype=np.float64)
+        self._racket_angvel_ema = np.zeros(3, dtype=np.float64)
+        self._obs_vel_alpha: float = 0.0   # campionato per episodio
+
+        # ── Observation delay ─────────────────────────────────────────────
+        self._max_obs_delay   = max(0, self._cfg.max_obs_delay_steps)
+        self._obs_delay_steps: int = 0
+        self._obs_delay_buffer: Optional[deque] = (
+            deque(maxlen=self._max_obs_delay + 1) if self._max_obs_delay > 0 else None
+        )
 
     # ── Gymnasium API ─────────────────────────────────────────────────────────
 
@@ -264,17 +228,40 @@ class PingPongEnvDR(gym.Wrapper):
         if self._cfg.randomize_physics:
             self._randomize_physics()
 
+        # Per-episode: EMA velocità
+        if self._cfg.smooth_obs_vel:
+            lo, hi = self._cfg.vel_ema_alpha_range
+            self._obs_vel_alpha = float(self._rng.uniform(lo, hi))
+        else:
+            self._obs_vel_alpha = 0.0
+
         self._action_buffer.clear()
-        self._ball_pos_history.clear()
 
         obs, info = self.env.reset(seed=seed, options=options)
-        return self._add_obs_noise(obs), info
+
+        # Inizializza EMA state alle velocità vere del reset (→ primo obs esatto)
+        self._ball_vel_ema[:]     = obs[3:6].astype(np.float64)
+        self._racket_vel_ema[:]   = obs[12:15].astype(np.float64)
+        self._racket_angvel_ema[:] = obs[15:18].astype(np.float64)
+
+        transformed = self._transform_obs(obs)
+
+        # Per-episode: delay osservazione
+        if self._cfg.apply_obs_delay and self._max_obs_delay > 0:
+            self._obs_delay_steps = int(self._rng.integers(0, self._max_obs_delay + 1))
+            self._obs_delay_buffer.clear()
+            for _ in range(self._max_obs_delay + 1):
+                self._obs_delay_buffer.append(transformed)
+        else:
+            self._obs_delay_steps = 0
+
+        return transformed, info
 
     def step(self, action: np.ndarray):
-        delayed = self._get_delayed_action(action)
+        # 1. Delay azione
+        to_execute = self._get_delayed_action(action)
 
-        # Jitter: varia il numero di step MuJoCo per control step per emulare
-        # lo scheduling non deterministico del loop ROS a 50 Hz.
+        # 2. Jitter timestep
         inner = self.unwrapped
         if self._cfg.timestep_jitter_steps > 0:
             jitter = int(self._rng.integers(
@@ -283,160 +270,117 @@ class PingPongEnvDR(gym.Wrapper):
             ))
             inner._sim_steps_per_ctrl = max(1, self._nom_sim_steps + jitter)
 
-        obs, reward, terminated, truncated, info = self.env.step(delayed)
+        obs, reward, terminated, truncated, info = self.env.step(to_execute)
 
         if self._cfg.timestep_jitter_steps > 0:
-            inner._sim_steps_per_ctrl = self._nom_sim_steps   # ripristina nominale
+            inner._sim_steps_per_ctrl = self._nom_sim_steps
 
-        return self._add_obs_noise(obs), reward, terminated, truncated, info
+        # 3. Trasforma osservazione (EMA velocità)
+        transformed = self._transform_obs(obs)
+
+        # 4. Delay osservazione
+        if self._cfg.apply_obs_delay and self._obs_delay_steps > 0 and self._obs_delay_buffer is not None:
+            self._obs_delay_buffer.append(transformed)
+            return_obs = self._obs_delay_buffer[-(self._obs_delay_steps + 1)]
+        else:
+            return_obs = transformed
+
+        return return_obs, reward, terminated, truncated, info
 
     # ── Deleghe ───────────────────────────────────────────────────────────────
 
+    def seed(self, seed=None):
+        """Reinitializza il generatore DR.
+
+        Chiamato da VecEnv.seed() prima di ogni eval batch (API gymnasium legacy).
+        Garantisce che eval batch con lo stesso seed vedano la stessa sequenza
+        di parametri fisici → confronto baseline/DR equo.
+        """
+        if seed is not None:
+            self._rng = np.random.default_rng(seed)
+        return self.env.seed(seed)
+
     def set_difficulty(self, difficulty: float) -> None:
-        """Delega a PingPongEnv.set_difficulty (usato da CurriculumCallback)."""
         self.unwrapped.set_difficulty(difficulty)
 
     # ── Helpers interni ───────────────────────────────────────────────────────
 
     def _randomize_physics(self) -> None:
-        """
-        Randomizza i parametri fisici del modello MuJoCo all'inizio dell'episodio.
-
-        I valori nominali sono stati salvati in __init__; questa funzione sovrascrive
-        direttamente i buffer del modello MuJoCo (model.body_mass, model.geom_solref, ...).
-        I cambiamenti restano validi per tutto l'episodio e vengono ri-campionati al prossimo reset.
-        """
+        """Randomizza parametri fisici MuJoCo all'inizio dell'episodio."""
         m = self.unwrapped.model
         rng = self._rng
         cfg = self._cfg
 
         def _scale(nom: float, rng_: Tuple[float, float]) -> float:
-            """Campiona un valore scalato: nom * U(lo, hi). Se nom≈0, usa base additiva."""
             lo, hi = rng_
             f = float(rng.uniform(lo, hi))
             if abs(nom) < 1e-9:
-                return abs(nom) * f + 1e-9 * f   # evita 0 * scale = 0
+                return 1e-9 * f
             return nom * f
 
-        # Massa palla
-        m.body_mass[self._ball_body_id] = _scale(self._nom_ball_mass, cfg.ball_mass_range)
-
-        # Restituzione palla ↔ racchetta (smorzamento contatto)
-        # solref = [-kp, -kd] in modalità impedenza: kd maggiore = più energia dissipata
-        # Restituzione factor > 1 → meno smorzamento → |kd_new| = |kd_nom| / factor
+        # Restituzione palla / racchetta
         for key in ("ball", "racket"):
             gid = self._geom_ids[key]
             nom = self._nom_solref[key]
-            lo, hi = cfg.ball_restitution_range
-            factor = float(rng.uniform(lo, hi))
-            new_ref = nom.copy()
-            new_ref[1] = nom[1] / factor   # kd: nome negativo, divide → meno negativo = meno smorzamento
-            m.geom_solref[gid] = new_ref
-
-        for key in ("table_own", "table_opp"):
-            gid = self._geom_ids[key]
-            nom = self._nom_solref[key]
-            lo, hi = cfg.table_restitution_range
-            factor = float(rng.uniform(lo, hi))
+            factor = float(rng.uniform(*cfg.ball_restitution_range))
             new_ref = nom.copy()
             new_ref[1] = nom[1] / factor
             m.geom_solref[gid] = new_ref
 
-        # Attrito palla/tavolo — non implementato (vedi DRConfig per dettagli).
+        # Restituzione tavolo
+        for key in ("table_own", "table_opp"):
+            gid = self._geom_ids[key]
+            nom = self._nom_solref[key]
+            factor = float(rng.uniform(*cfg.table_restitution_range))
+            new_ref = nom.copy()
+            new_ref[1] = nom[1] / factor
+            m.geom_solref[gid] = new_ref
 
-        # Smorzamento e frictionloss giunti braccio
+        # Smorzamento e frictionloss giunti
         for i, dof_id in enumerate(self._joint_dof_ids):
             m.dof_damping[dof_id]      = _scale(self._nom_damping[i],      cfg.joint_damping_range)
             m.dof_frictionloss[dof_id] = _scale(self._nom_frictionloss[i], cfg.joint_friction_range)
 
-        # Masse + inerzie link braccio (stesso fattore per massa e inerzia → consistenza fisica)
-        # Campiona un fattore per ogni corpo indipendentemente per coprire variabilità locale
-        # (es. il cavo sul lower_arm è diverso dal cavo sul torso).
-        for bid in self._arm_body_ids:
-            f = float(rng.uniform(*cfg.arm_link_mass_range))
-            m.body_mass[bid]    = self._nom_arm_mass[bid] * f
-            m.body_inertia[bid] = self._nom_arm_inertia[bid] * f
-
-        if self._racket_body_id_dr >= 0:
-            f = float(rng.uniform(*cfg.racket_mass_range))
-            m.body_mass[self._racket_body_id_dr]    = self._nom_racket_mass * f
-            m.body_inertia[self._racket_body_id_dr] = self._nom_racket_inertia * f
-
-    # Magnus effect — non implementato (vedi DRConfig per dettagli e schema implementativo).
-
     def _get_delayed_action(self, action: np.ndarray) -> np.ndarray:
-        """Ritarda l'azione di N step emulando la latenza ROS.
-
-        Il buffer contiene le ultime (delay+1) azioni.
-        Quando il buffer non è ancora pieno (primi step dell'episodio)
-        viene eseguita un'azione nulla per non creare discontinuità al reset.
-        """
+        """Ritarda l'azione di N step (latenza strutturale ros_gz_bridge)."""
         delay = self._cfg.action_delay_steps
         if delay <= 0:
             return action
         self._action_buffer.append(action.copy())
         if len(self._action_buffer) <= delay:
             return self._zero_action
-        return self._action_buffer[0]   # azione più vecchia = delay step fa
+        return self._action_buffer[0]
 
-    def _add_obs_noise(self, obs: np.ndarray) -> np.ndarray:
+    def _transform_obs(self, obs: np.ndarray) -> np.ndarray:
         """
-        Aggiunge rumore fisicamente motivato all'osservazione.
+        Trasforma l'osservazione per modellare la pipeline Gazebo/ROS.
 
-        Palla — posizione:
-          p_obs = p_true + ε,  ε ~ N(0, σ_p)
+        Posizioni (ball, racket): geometricamente esatte in Gazebo → invariate.
 
-        Palla — velocità (derivata dalla storia delle posizioni rumorose):
-          Step 1 (buffer vuoto dopo reset): si usa la velocità vera del simulatore.
-          Step 2 (2 posizioni in buffer):   differenza in avanti  v = (p(t) - p(t-1)) / Δt
-          Step 3+ (3 posizioni in buffer):  differenza centrale   v = (p(t) - p(t-2)) / (2·Δt)
-            → σ_v ≈ σ_p·√2/(2·Δt) ≈ 0.11 m/s, bias=0 per traiettoria parabolica
-
-        Racket — rumore gaussiano indipendente (FK + encoder, non dipende da storia).
+        Velocità (ball, racket lin/ang): stimate via differenze finite + EMA in
+        ros_interface.py → modellate con filtro EMA α campionato per episodio.
+          α=0   → velocità istantanea (come MuJoCo, baseline)
+          α=0.2 → valore nominale ros_interface (0.8·v_new + 0.2·v_old)
+          α>0.2 → variabilità di callback rate / scheduling ROS
         """
-        if not self._cfg.add_obs_noise:
-            return obs
+        out = obs.copy()
 
-        cfg = self._cfg
-        noisy = obs.copy()
+        if self._cfg.smooth_obs_vel and self._obs_vel_alpha > 0.0:
+            α = self._obs_vel_alpha
 
-        # ── Posizione palla ────────────────────────────────────────────────
-        true_pos = obs[0:3].copy()
-        pos_noise = self._rng.normal(0.0, cfg.ball_pos_noise_std, 3).astype(np.float32)
-        noisy_pos = true_pos + pos_noise
-        noisy[0:3] = noisy_pos
-        self._ball_pos_history.append(noisy_pos.copy())
+            self._ball_vel_ema = α * self._ball_vel_ema + (1.0 - α) * obs[3:6].astype(np.float64)
+            out[3:6] = self._ball_vel_ema.astype(np.float32)
 
-        # ── Velocità palla derivata dalla storia ──────────────────────────
-        n = len(self._ball_pos_history)
-        if n >= 3:
-            # Differenza centrale: bias=0 per traiettoria parabolica
-            noisy[3:6] = (
-                (self._ball_pos_history[-1] - self._ball_pos_history[-3])
-                / (2.0 * self._ctrl_dt)
-            ).astype(np.float32)
-        elif n == 2:
-            # Differenza in avanti (solo al secondo step dell'episodio)
-            noisy[3:6] = (
-                (self._ball_pos_history[-1] - self._ball_pos_history[-2])
-                / self._ctrl_dt
-            ).astype(np.float32)
-        # else n==1: primo step dopo reset → si usa la velocità vera del simulatore
+            self._racket_vel_ema = α * self._racket_vel_ema + (1.0 - α) * obs[12:15].astype(np.float64)
+            out[12:15] = self._racket_vel_ema.astype(np.float32)
 
-        # ── Racket: rumore indipendente (FK + encoder) ────────────────────
-        noisy[6:9]   += self._rng.normal(0.0, cfg.racket_pos_noise_std,    3).astype(np.float32)
-        noisy[9:12]  += self._rng.normal(0.0, cfg.racket_rpy_noise_std,    3).astype(np.float32)
-        noisy[12:15] += self._rng.normal(0.0, cfg.racket_vel_noise_std,    3).astype(np.float32)
-        noisy[15:18] += self._rng.normal(0.0, cfg.racket_angvel_noise_std, 3).astype(np.float32)
+            self._racket_angvel_ema = α * self._racket_angvel_ema + (1.0 - α) * obs[15:18].astype(np.float64)
+            out[15:18] = self._racket_angvel_ema.astype(np.float32)
 
-        # ── Joints (solo joints mode, obs[18:24]) ─────────────────────────
-        if self._joints_mode:
-            noisy[18:24] += self._rng.normal(0.0, 0.005, 6).astype(np.float32)
-
-        return noisy
+        return out
 
 
-# ── Esempio integrazione con train.py ─────────────────────────────────────────
+# ── Factory per integrazione con train.py ─────────────────────────────────────
 
 def make_env_dr(
     rank: int,
@@ -446,17 +390,7 @@ def make_env_dr(
     render: bool = False,
     difficulty: float = 1.0,
 ):
-    """
-    Factory compatibile con make_env_fn di train.py, con DR wrappato.
-
-    Uso in train.py:
-        from domain_randomization import make_env_dr, DR_FULL
-
-        train_env_fns = [
-            lambda i=i: make_env_dr(i, run_dir, args, dr_config=DR_FULL, difficulty=init_difficulty)
-            for i in range(args.n_envs)
-        ]
-    """
+    """Factory compatibile con make_env_fn di train.py, con DR wrappato."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).parent))
@@ -496,47 +430,39 @@ if __name__ == "__main__":
     base = PingPongEnv(max_episode_steps=50, seed=0)
     env  = PingPongEnvDR(base, config=cfg, seed=42)
 
-    print("=== Domain Randomization — diagnostica ===")
-    import math
-    sigma_v = cfg.ball_pos_noise_std * math.sqrt(2) / (2 * env._ctrl_dt)
-    print(f"  Obs dim       : {env.observation_space.shape[0]}")
     nom_steps = env._nom_sim_steps
     j = cfg.timestep_jitter_steps
     freq_lo = 1000 / (nom_steps + j) if j else 1000 / nom_steps
     freq_hi = 1000 / max(1, nom_steps - j) if j else 1000 / nom_steps
-    print(f"  Jitter steps  : ±{j} step  →  freq reale {freq_lo:.0f}–{freq_hi:.0f} Hz  (nom {1000/nom_steps:.0f} Hz)")
-    print(f"  Action delay  : {cfg.action_delay_steps} step ({cfg.action_delay_steps * 20} ms a 50 Hz)")
-    print(f"  σ_pos palla   : {cfg.ball_pos_noise_std*1000:.1f} mm")
-    print(f"  σ_vel palla   : {sigma_v:.3f} m/s  (diff. centrale, derivata)")
+
+    print("=== Domain Randomization — diagnostica ===")
+    print(f"  Jitter steps      : ±{j} step  →  freq reale {freq_lo:.0f}–{freq_hi:.0f} Hz")
+    print(f"  Action delay      : {cfg.action_delay_steps} step ({cfg.action_delay_steps * 20} ms)")
+    print(f"  Obs delay max     : {cfg.max_obs_delay_steps} step ({cfg.max_obs_delay_steps * 20} ms max)")
+    lo_e, hi_e = cfg.vel_ema_alpha_range
+    print(f"  Vel EMA α range   : [{lo_e:.2f}, {hi_e:.2f}]  (ros_interface nominale α=0.20)")
     print()
 
     for ep in range(3):
         obs, _ = env.reset()
         m = env.unwrapped.model
-        bid   = env._ball_body_id
+
         gid_b = env._geom_ids["ball"]
         gid_t = env._geom_ids["table_own"]
-
         print(f"Episodio {ep + 1}:")
-        print(f"  ball_mass     : {m.body_mass[bid]*1000:.2f} g  (nom 2.70 g)")
-        print(f"  ball_kd       : {abs(m.geom_solref[gid_b][1]):.1f}  (nom 10)")
-        print(f"  table_kd      : {abs(m.geom_solref[gid_t][1]):.1f}  (nom 10)")
+        print(f"  ball_kd       : {abs(m.geom_solref[gid_b][1]):.2f}  (nom {abs(env._nom_solref['ball'][1]):.2f})")
+        print(f"  table_kd      : {abs(m.geom_solref[gid_t][1]):.2f}  (nom {abs(env._nom_solref['table_own'][1]):.2f})")
         if env._joint_dof_ids:
             print(f"  joint_damping : {m.dof_damping[env._joint_dof_ids[0]]:.4f}  (nom {env._nom_damping[0]:.4f})")
-        # Masse link braccio
-        for arm_bid in env._arm_body_ids:
-            bname = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, arm_bid) or str(arm_bid)
-            nom   = env._nom_arm_mass[arm_bid]
-            print(f"  {bname:<18}: {m.body_mass[arm_bid]*1000:.1f} g  (nom {nom*1000:.1f} g)")
-        if env._racket_body_id_dr >= 0:
-            nom = env._nom_racket_mass
-            print(f"  racket_link       : {m.body_mass[env._racket_body_id_dr]*1000:.1f} g  (nom {nom*1000:.1f} g)")
+            print(f"  joint_friction: {m.dof_frictionloss[env._joint_dof_ids[0]]:.4f}  (nom {env._nom_frictionloss[0]:.4f})")
+        print(f"  vel_ema_alpha : {env._obs_vel_alpha:.3f}  (ros_interface nom 0.200)")
+        print(f"  obs_delay     : {env._obs_delay_steps} step")
 
         total_r = 0.0
         done = False
         while not done:
-            action = env.action_space.sample()
-            obs, r, terminated, truncated, _ = env.step(action)
+            a = env.action_space.sample()
+            obs, r, terminated, truncated, _ = env.step(a)
             total_r += r
             done = terminated or truncated
         print(f"  ep_return     : {total_r:.2f}")

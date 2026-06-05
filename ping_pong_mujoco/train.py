@@ -196,7 +196,7 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "curriculum_end_difficulty": 0.33,
         "curriculum_end_fraction": 1.0,
     },
-        "train_sac_finetune": {
+    "train_sac_finetune": {
         "timesteps": 2_000_000,
         "device": "cuda",
         "n_envs": 8,
@@ -266,6 +266,57 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "model": "models_mujoco/cartesian6/best_model.zip",
         "action_mode": "cartesian",
         "algo": "ddpg",
+    },
+    # ── Domain Randomization presets ─────────────────────────────────────
+    "train_sac_dr": {
+        # Come train_sac_cartesian ma con DR abilitato su train + eval.
+        # Obiettivo: policy robusta a variazioni fisiche fuori distribuzione.
+        "timesteps": 500_000,
+        "device": "cuda",
+        "n_envs": 8,
+        "n_eval_envs": 4,
+        "vec_env": "subproc",
+        "batch_size": 512,
+        "buffer_size": 500_000,
+        "learning_starts": 10_000,
+        "learning_rate": 1e-4,
+        "end_learning_rate": 1e-4,
+        "lr_schedule": False,
+        "train_freq": 1,
+        "train_unit": "step",
+        "gradient_steps": -1,
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 50_000,
+        "eval_episodes": 1000,
+        "realtime_factor": 0.0,
+        "action_mode": "cartesian",
+        "algo": "sac",
+        "model": None,
+        "resume": False,
+        "curriculum": True,
+        "curriculum_start_difficulty": 1.0,
+        "curriculum_end_difficulty": 1.0,
+        "curriculum_end_fraction": 0,
+        "dr_train": True,
+        "dr_eval": True,
+        "dr_preset": "full",
+    },
+    # Eval di robustezza: testa il modello nominale su fisica randomizzata (out-of-distribution).
+    "eval_sac_dr": {
+        "eval": True,
+        "render_eval": False,
+        "realtime_factor": 0.0,
+        "n_eval_envs": 8,
+        "eval_episodes": 1000,
+        "model": "models_mujoco/sac_cartesian5/best_model.zip",
+        "action_mode": "cartesian",
+        "algo": "sac",
+        "dr_eval": True,
+        "dr_preset": "full",
     },
 }
 
@@ -621,6 +672,14 @@ def make_env(seed: int = 0, render: bool = False, realtime_factor: float = 0.0,
     return Monitor(env, str(log_dir / f"monitor_{seed}"))
 
 
+def _get_dr_config(args: argparse.Namespace, mode: str):
+    """Returns DRConfig for 'train' or 'eval' mode, or None if DR is disabled."""
+    if not getattr(args, f"dr_{mode}", False):
+        return None
+    from ping_pong_mujoco.domain_randomization import DR_LIGHT, DR_FULL
+    return {"light": DR_LIGHT, "full": DR_FULL}[getattr(args, "dr_preset", "full")]
+
+
 def make_env_fn(
     rank: int,
     run_dir: Path,
@@ -628,9 +687,10 @@ def make_env_fn(
     *,
     render: bool = False,
     difficulty: float = 1.0,
+    dr_config=None,
 ) -> Callable[[], PingPongEnv]:
-    def _factory() -> PingPongEnv:
-        return make_env(
+    def _factory():
+        env = make_env(
             seed=rank,
             render=render,
             realtime_factor=args.realtime_factor,
@@ -641,6 +701,10 @@ def make_env_fn(
             sim_freq_hz=args.sim_freq_hz,
             difficulty=difficulty,
         )
+        if dr_config is not None:
+            from ping_pong_mujoco.domain_randomization import PingPongEnvDR
+            env = PingPongEnvDR(env, config=dr_config, seed=rank)
+        return env
     return _factory
 
 
@@ -697,6 +761,9 @@ def train(args: argparse.Namespace) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
     _append_params(run_dir, args, resumed=bool(args.resume and resume_dir))
 
+    dr_config_train = _get_dr_config(args, "train")
+    dr_config_eval  = _get_dr_config(args, "eval")
+
     print("=" * 60)
     print(f"  Ping Pong Robot — {args.algo.upper()} Training")
     print(f"  Run name    : {run_name}")
@@ -704,6 +771,8 @@ def train(args: argparse.Namespace) -> None:
     print(f"  Device      : {args.device}")
     print(f"  Vec env     : {args.vec_env} ({args.n_envs} train envs, {args.n_eval_envs} eval envs)")
     print(f"  Timesteps   : {args.timesteps:,}")
+    print(f"  DR train    : {'ON (' + args.dr_preset + ')' if dr_config_train else 'off'}")
+    print(f"  DR eval     : {'ON (' + args.dr_preset + ')' if dr_config_eval  else 'off'}")
     if args.resume:
         if resume_dir:
             print(f"  Resumed from: {resume_dir}")
@@ -717,7 +786,10 @@ def train(args: argparse.Namespace) -> None:
 
     # ── Environments ──────────────────────────────────────────────────────
     init_difficulty = args.curriculum_start_difficulty if args.curriculum else 1.0
-    train_env_fns = [make_env_fn(i, run_dir, args, difficulty=init_difficulty) for i in range(args.n_envs)]
+    train_env_fns = [
+        make_env_fn(i, run_dir, args, difficulty=init_difficulty, dr_config=dr_config_train)
+        for i in range(args.n_envs)
+    ]
     VecEnvCls = SubprocVecEnv if args.vec_env == "subproc" else DummyVecEnv
     train_env = VecEnvCls(train_env_fns) if args.n_envs > 1 else DummyVecEnv(train_env_fns)
 
@@ -725,7 +797,7 @@ def train(args: argparse.Namespace) -> None:
     # Con n_eval_envs > 1 gli episodi girano in parallelo → eval più veloce.
     # render solo sul primo env per non aprire finestre multiple.
     eval_env_fns = [
-        make_env_fn(42 + i, run_dir, args, render=(args.render_eval and i == 0))
+        make_env_fn(42 + i, run_dir, args, render=(args.render_eval and i == 0), dr_config=dr_config_eval)
         for i in range(args.n_eval_envs)
     ]
     eval_env = VecEnvCls(eval_env_fns) if args.n_eval_envs > 1 else DummyVecEnv(eval_env_fns)
@@ -991,10 +1063,13 @@ def evaluate(args: argparse.Namespace) -> None:
         )
     eps_per_env = n_eps // n_envs
 
-    print(f"Evaluating: {model_path}  [{n_envs} envs × {eps_per_env} ep = {n_eps} ep total]")
+    dr_config_eval = _get_dr_config(args, "eval")
+    dr_label = f"  DR eval: ON ({args.dr_preset})" if dr_config_eval else ""
+    print(f"Evaluating: {model_path}  [{n_envs} envs × {eps_per_env} ep = {n_eps} ep total]{dr_label}")
 
     fns = [
-        make_env_fn(42 + i, run_dir=run_dir, args=args, render=(rendering and i == 0))
+        make_env_fn(42 + i, run_dir=run_dir, args=args, render=(rendering and i == 0),
+                    dr_config=dr_config_eval)
         for i in range(n_envs)
     ]
     env = SubprocVecEnv(fns) if n_envs > 1 else DummyVecEnv(fns)
@@ -1166,6 +1241,13 @@ def main() -> None:
     parser.add_argument("--best-model-criterion", type=str, default="reward",
                         choices=["reward", "success_rate"],
                         help="Criterio per salvare best_model: 'reward' (mean return) o 'success_rate'")
+    # ── Domain Randomization ─────────────────────────────────────────────
+    parser.add_argument("--dr-train",  action="store_true", default=False,
+                        help="Abilita Domain Randomization durante il training")
+    parser.add_argument("--dr-eval",   action="store_true", default=False,
+                        help="Abilita Domain Randomization durante la valutazione (sim2sim robustness)")
+    parser.add_argument("--dr-preset", type=str, default="full", choices=["light", "full"],
+                        help="Livello DR: 'light' (±5–15%) o 'full' (±15–50%)")
     # Legacy --eval flag: delegates to evaluate.py (kept for preset backward compat)
     parser.add_argument("--eval",               action="store_true")
     parser.add_argument("--two-player",         action="store_true")
