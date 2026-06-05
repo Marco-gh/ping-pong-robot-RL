@@ -14,11 +14,8 @@ Modalità:
 Comandi consigliati:
     ./run_sim.sh --episodes 3
 
-    ./run_sim.sh --episodes 3 --use-policy --action-scale 1.0 --action-alpha 1.0
-
-Di default il runner rispetta il contratto MuJoCo della policy: tutte le 6 action
-vengono applicate senza smoothing extra. Per test conservativi Gazebo-only:
-    ./run_sim.sh --episodes 3 --use-policy --freeze-orientation-actions
+Il runner rispetta il contratto MuJoCo della policy: tutte le 6 action vengono
+applicate senza scaling/smoothing extra e l'orientamento e' sempre abilitato.
 """
 
 from __future__ import annotations
@@ -111,7 +108,7 @@ def _tracking_error(current_pose: np.ndarray, target_pose: np.ndarray) -> tuple[
     return pos_err, rot_err, err
 
 
-def _action_to_delta(action: np.ndarray, action_scale: float) -> np.ndarray:
+def _action_to_delta(action: np.ndarray) -> np.ndarray:
     action = np.asarray(action, dtype=np.float32).reshape(ACTION_DIM)
     action = np.clip(action, -1.0, 1.0)
 
@@ -127,25 +124,17 @@ def _action_to_delta(action: np.ndarray, action_scale: float) -> np.ndarray:
         dtype=np.float32,
     )
 
-    return float(action_scale) * delta
+    return delta
 
 
 def _apply_delta_to_target(
     target_pose: np.ndarray,
     action: np.ndarray,
-    action_scale: float,
-    *,
-    preserve_orientation: bool = False,
 ) -> np.ndarray:
     target_pose = np.asarray(target_pose, dtype=np.float32).reshape(6)
 
-    next_target = target_pose + _action_to_delta(action, action_scale)
+    next_target = target_pose + _action_to_delta(action)
     next_target[3:6] = _wrap_pi(next_target[3:6])
-
-    if preserve_orientation:
-        next_target[:3] = np.clip(next_target[:3], POSE_LOW[:3], POSE_HIGH[:3])
-        next_target[3:6] = target_pose[3:6]
-        return next_target.astype(np.float32)
 
     return np.clip(next_target, POSE_LOW, POSE_HIGH).astype(np.float32)
 
@@ -314,11 +303,8 @@ def run_eval(
     control_dt: float,
     max_steps: int,
     use_policy: bool,
-    action_scale: float,
-    action_alpha: float,
     track_pos_tol: float,
     track_rot_tol: float,
-    freeze_orientation_actions: bool,
     freeze_after_hit: bool,
 ):
     log = ros.get_logger()
@@ -338,31 +324,15 @@ def run_eval(
 
     log.info(
         f"episodes={n_episodes} | control_dt={control_dt:.3f}s | max_steps={max_steps} | "
-        f"action_scale={action_scale:.3f} | action_alpha={action_alpha:.3f} | "
         f"track_pos_tol={track_pos_tol:.3f} | track_rot_tol={track_rot_tol:.3f} | "
-        f"freeze_orientation_actions={freeze_orientation_actions} | "
         f"freeze_after_hit={freeze_after_hit}"
     )
 
     if use_policy:
-        contract_warnings = []
-        if abs(float(action_scale) - 1.0) > 1e-6:
-            contract_warnings.append(f"action_scale={action_scale:.3f} invece di 1.000")
-        if abs(float(action_alpha) - 1.0) > 1e-6:
-            contract_warnings.append(f"action_alpha={action_alpha:.3f} invece di 1.000")
-        if freeze_orientation_actions:
-            contract_warnings.append("orientamento policy bloccato")
-
-        if contract_warnings:
-            log.warning(
-                "La modalità corrente altera il contratto MuJoCo della policy: "
-                + "; ".join(contract_warnings)
-            )
-        else:
-            log.info(
-                "Contratto MuJoCo policy rispettato: action_scale=1, "
-                "action_alpha=1, orientamento abilitato."
-            )
+        log.info(
+            "Contratto MuJoCo policy rispettato: delta originali, nessun filtro "
+            "sulle action, orientamento sempre abilitato."
+        )
 
     log_dir = PROJECT_ROOT / "logs"
     log_dir.mkdir(exist_ok=True)
@@ -396,17 +366,7 @@ def run_eval(
 
             target_pose_cmd = raw_state[6:12].astype(np.float32).copy()
             target_pose_cmd[3:6] = _wrap_pi(target_pose_cmd[3:6])
-            if freeze_orientation_actions:
-                target_pose_cmd[:3] = np.clip(
-                    target_pose_cmd[:3],
-                    POSE_LOW[:3],
-                    POSE_HIGH[:3],
-                )
-            else:
-                target_pose_cmd = np.clip(target_pose_cmd, POSE_LOW, POSE_HIGH)
-            target_pose_cmd = target_pose_cmd.astype(np.float32)
-
-            filtered_action = np.zeros(ACTION_DIM, dtype=np.float32)
+            target_pose_cmd = np.clip(target_pose_cmd, POSE_LOW, POSE_HIGH).astype(np.float32)
 
             # Svuota eventuale StepInfo terminale rimasto dal reset precedente.
             _, _ = ros.get_reward_and_done()
@@ -425,13 +385,10 @@ def run_eval(
                     target_pose_cmd,
                 )
 
-                if freeze_orientation_actions:
-                    tracking_ok = track_pos_err <= track_pos_tol
-                else:
-                    tracking_ok = (
-                        track_pos_err <= track_pos_tol
-                        and track_rot_err <= track_rot_tol
-                    )
+                tracking_ok = (
+                    track_pos_err <= track_pos_tol
+                    and track_rot_err <= track_rot_tol
+                )
 
                 racket_hit = bool(ros.get_racket_hit()) if hasattr(ros, "get_racket_hit") else False
                 freeze_now = freeze_after_hit and racket_hit
@@ -448,23 +405,10 @@ def run_eval(
                     else:
                         action_raw = np.zeros(ACTION_DIM, dtype=np.float32)
 
-                    alpha = float(np.clip(action_alpha, 0.0, 1.0))
-                    filtered_action = (
-                        (1.0 - alpha) * filtered_action
-                        + alpha * action_raw
-                    ).astype(np.float32)
-
-                    candidate_action = filtered_action.copy()
-
-                    if freeze_orientation_actions:
-                        candidate_action[3:] = 0.0
-
-                    action_cmd = candidate_action
+                    action_cmd = action_raw
                     target_pose_cmd = _apply_delta_to_target(
                         current_pose,
                         action_cmd,
-                        action_scale,
-                        preserve_orientation=freeze_orientation_actions,
                     )
                     target_updated = True
 
@@ -555,22 +499,9 @@ def main():
     parser.add_argument("--max-steps", type=int, default=80)
 
     parser.add_argument("--use-policy", action="store_true")
-    parser.add_argument("--action-scale", type=float, default=1.0)
-    parser.add_argument("--action-alpha", type=float, default=1.0)
 
     parser.add_argument("--track-pos-tol", type=float, default=0.030)
     parser.add_argument("--track-rot-tol", type=float, default=0.080)
-
-    parser.add_argument(
-        "--freeze-orientation-actions",
-        action="store_true",
-        help="Blocca roll/pitch/yaw della policy. Utile solo per test diagnostici Gazebo.",
-    )
-    parser.add_argument(
-        "--allow-orientation-actions",
-        action="store_true",
-        help="Compatibilità: ora l'orientamento è già abilitato di default.",
-    )
 
     parser.add_argument("--allow-raw-obs", action="store_true")
     parser.add_argument("--no-freeze-after-hit", action="store_true")
@@ -603,11 +534,8 @@ def main():
             control_dt=args.control_dt,
             max_steps=args.max_steps,
             use_policy=args.use_policy,
-            action_scale=args.action_scale,
-            action_alpha=args.action_alpha,
             track_pos_tol=args.track_pos_tol,
             track_rot_tol=args.track_rot_tol,
-            freeze_orientation_actions=args.freeze_orientation_actions,
             freeze_after_hit=not args.no_freeze_after_hit,
         )
     except KeyboardInterrupt:

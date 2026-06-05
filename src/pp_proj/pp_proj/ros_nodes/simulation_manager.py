@@ -50,7 +50,7 @@ HOME_QPOS = np.array(
 # Reset real-time:
 # non imponiamo un reset "istantaneo tipo MuJoCo"; il robot rientra con traiettoria morbida.
 HOMING_TRAJECTORY_SECONDS = 2.0
-HOME_HOLD_SECONDS = 0.8
+HOME_HOLD_SECONDS = 1.6
 POST_RESET_SETTLE_STEPS = 8
 
 # Criteri di stabilità realistici.

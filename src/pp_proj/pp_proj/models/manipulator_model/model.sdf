@@ -9,82 +9,74 @@
              Joint Position Controllers
              ============================================================ -->
 
-        <!-- Gains:
-             waist: kp=500 ki=0.3 kd=30 forcerange=±300
-             shoulder/elbow: kp=800 ki=1 kd=45 forcerange=±500
-             wrist: gain morbidi e integrale esplicito.
-             La terna wrist è coassiale e leggera: gain troppo alti producono
-             limit-cycle invece di tracking pulito. -->
+        <!-- JointPositionController gains aligned with the MuJoCo position
+             actuators. MuJoCo uses kp/kv with no integral term:
+               arm joints   kp=500, kv=30, forcerange=+-300
+               wrist joints kp=50,  kv=8,  forcerange=+-100 -->
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>waist_joint</joint_name>
             <topic>/ros_interface/cmd/waist_joint</topic>
             <p_gain>500.0</p_gain>
-            <i_gain>0.3</i_gain>
+            <i_gain>0.0</i_gain>
             <d_gain>30.0</d_gain>
-            <cmd_max>300</cmd_max>
-            <cmd_min>-300</cmd_min>
+            <cmd_max>300.0</cmd_max>
+            <cmd_min>-300.0</cmd_min>
         </plugin>
 
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>shoulder_joint</joint_name>
             <topic>/ros_interface/cmd/shoulder_joint</topic>
-            <p_gain>800.0</p_gain>
-            <i_gain>1.0</i_gain>
-            <d_gain>45.0</d_gain>
-            <cmd_max>500</cmd_max>
-            <cmd_min>-500</cmd_min>
+            <p_gain>500.0</p_gain>
+            <i_gain>0.0</i_gain>
+            <d_gain>30.0</d_gain>
+            <cmd_max>300.0</cmd_max>
+            <cmd_min>-300.0</cmd_min>
         </plugin>
 
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>elbow_joint</joint_name>
             <topic>/ros_interface/cmd/elbow_joint</topic>
-            <p_gain>800.0</p_gain>
-            <i_gain>1.0</i_gain>
-            <d_gain>45.0</d_gain>
-            <cmd_max>500</cmd_max>
-            <cmd_min>-500</cmd_min>
+            <p_gain>500.0</p_gain>
+            <i_gain>0.0</i_gain>
+            <d_gain>30.0</d_gain>
+            <cmd_max>300.0</cmd_max>
+            <cmd_min>-300.0</cmd_min>
         </plugin>
 
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>x_wrist_joint</joint_name>
             <topic>/ros_interface/cmd/x_wrist_joint</topic>
-            <p_gain>80.0</p_gain>
-            <i_gain>8.0</i_gain>
-            <d_gain>4.0</d_gain>
-            <i_max>100</i_max>
-            <i_min>-100</i_min>
-            <cmd_max>150</cmd_max>
-            <cmd_min>-150</cmd_min>
+            <p_gain>50.0</p_gain>
+            <i_gain>0.0</i_gain>
+            <d_gain>8.0</d_gain>
+            <cmd_max>100.0</cmd_max>
+            <cmd_min>-100.0</cmd_min>
         </plugin>
 
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>y_wrist_joint</joint_name>
             <topic>/ros_interface/cmd/y_wrist_joint</topic>
-            <p_gain>80.0</p_gain>
-            <i_gain>8.0</i_gain>
-            <d_gain>4.0</d_gain>
-            <i_max>100</i_max>
-            <i_min>-100</i_min>
-            <cmd_max>150</cmd_max>
-            <cmd_min>-150</cmd_min>
+            <p_gain>50.0</p_gain>
+            <i_gain>0.0</i_gain>
+            <d_gain>8.0</d_gain>
+            <cmd_max>100.0</cmd_max>
+            <cmd_min>-100.0</cmd_min>
         </plugin>
 
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>z_wrist_joint</joint_name>
             <topic>/ros_interface/cmd/z_wrist_joint</topic>
-            <p_gain>80.0</p_gain>
-            <i_gain>8.0</i_gain>
-            <d_gain>4.0</d_gain>
-            <i_max>100</i_max>
-            <i_min>-100</i_min>
-            <cmd_max>150</cmd_max>
-            <cmd_min>-150</cmd_min>
+            <p_gain>50.0</p_gain>
+            <i_gain>0.0</i_gain>
+            <d_gain>8.0</d_gain>
+            <cmd_max>100.0</cmd_max>
+            <cmd_min>-100.0</cmd_min>
         </plugin>
 
         <plugin filename="gz-sim-joint-state-publisher-system"
@@ -185,8 +177,8 @@
                 <limit>
                     <lower>-3.14</lower>
                     <upper>3.14</upper>
-                    <effort>1000.0</effort>
-                    <velocity>2.0</velocity>
+                    <effort>1200.0</effort>
+                    <velocity>12.0</velocity>
                 </limit>
                 <dynamics>
                     <damping>0.2</damping>
@@ -259,8 +251,8 @@
                 <limit>
                     <lower>-3.14</lower>
                     <upper>3.14</upper>
-                    <effort>500.0</effort>
-                    <velocity>3.0</velocity>
+                    <effort>1200.0</effort>
+                    <velocity>12.0</velocity>
                 </limit>
                 <dynamics>
                     <damping>0.5</damping>
@@ -333,8 +325,8 @@
                 <limit>
                     <lower>-3.14</lower>
                     <upper>3.14</upper>
-                    <effort>500.0</effort>
-                    <velocity>3.5</velocity>
+                    <effort>1200.0</effort>
+                    <velocity>12.0</velocity>
                 </limit>
                 <dynamics>
                     <damping>0.15</damping>
@@ -366,8 +358,8 @@
                 <limit>
                     <lower>-1.6</lower>
                     <upper>1.6</upper>
-                    <effort>1000.0</effort>
-                    <velocity>4.0</velocity>
+                    <effort>1200.0</effort>
+                    <velocity>12.0</velocity>
                 </limit>
                 <dynamics>
                     <damping>0.10</damping>
@@ -397,8 +389,8 @@
                 <limit>
                     <lower>-3.14</lower>
                     <upper>3.14</upper>
-                    <effort>1000.0</effort>
-                    <velocity>4.0</velocity>
+                    <effort>1200.0</effort>
+                    <velocity>12.0</velocity>
                 </limit>
                 <dynamics>
                     <damping>0.10</damping>
@@ -471,8 +463,8 @@
                 <limit>
                     <lower>-3.14</lower>
                     <upper>3.14</upper>
-                    <effort>1000.0</effort>
-                    <velocity>4.0</velocity>
+                    <effort>1200.0</effort>
+                    <velocity>12.0</velocity>
                 </limit>
                 <dynamics>
                     <damping>0.10</damping>

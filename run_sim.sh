@@ -138,8 +138,6 @@ python3 -m pp_proj.rl_agent.main \
   --model "$PROJECT_ROOT/models_mujoco/sac_cartesian5/best_model" \
   --episodes 10 \
   --use-policy \
-  --action-scale 1.0 \
-  --action-alpha 1.0 \
   --track-pos-tol 0.20 \
   "$@"
 

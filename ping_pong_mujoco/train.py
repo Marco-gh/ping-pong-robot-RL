@@ -243,8 +243,8 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "render_eval": True,
         "realtime_factor": 1,
         "eval_episodes": 20,
-        "model": "models_mujoco/sac_cartesian5/best_model.zip",
-        "action_mode": "cartesian",
+        "model": "models_mujoco/sac_joints1/best_model.zip",
+        "action_mode": "joints",
         "algo": "sac",
     },
     "eval_sac": {
@@ -253,8 +253,8 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "realtime_factor": 0.0,
         "n_eval_envs": 8,
         "eval_episodes": 1000,
-        "model": "models_mujoco/sac_cartesian5/best_model.zip",
-        "action_mode": "cartesian",
+        "model": "models_mujoco/sac_joints1/best_model.zip",
+        "action_mode": "joints",
         "algo": "sac",
     },
     "eval_ddpg": {
