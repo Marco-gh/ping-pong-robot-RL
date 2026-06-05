@@ -107,7 +107,7 @@ def _update_buf(buf: dict, info: dict, reward: float) -> None:
     if 'r_contact'   in info: buf['had_contact'] = True
     if 'penalty_arm' in info: buf['arm_hit']     = True
     if info.get('edge_hit'):  buf['edge_hit']    = True
-    if 'r_net_cross' in info: buf['net_crossed'] = True
+    if info.get('net_crossed') or 'r_net_cross' in info: buf['net_crossed'] = True
     if info.get('success'):   buf['success']     = True
 
 
@@ -115,11 +115,22 @@ _SYM = {'point': '✓', 'net_crossed': '↗', 'touched': '~',
         'edge_hit': '◌', 'arm_foul': '✗', 'not_touched': '·'}
 
 
-def run_episodes(model, vec_env, n_episodes: int) -> list[dict]:
-    n_envs  = vec_env.num_envs
+def run_episodes(model, vec_env, n_episodes: int, base_seed: int = 0) -> list[dict]:
+    n_envs = vec_env.num_envs
+    if n_episodes % n_envs != 0:
+        nearest = round(n_episodes / n_envs) * n_envs
+        raise ValueError(
+            f"--episodes ({n_episodes}) deve essere divisibile per --n-envs ({n_envs}). "
+            f"Suggerimento: usa {nearest}."
+        )
+    eps_per_env = n_episodes // n_envs
+
+    vec_env.seed(base_seed)
+    obs  = vec_env.reset()
+
+    ep_done_count = np.zeros(n_envs, dtype=int)
     results: list[dict] = []
-    bufs    = [_new_ep_buf() for _ in range(n_envs)]
-    obs     = vec_env.reset()
+    bufs = [_new_ep_buf() for _ in range(n_envs)]
 
     while len(results) < n_episodes:
         actions, _ = model.predict(obs, deterministic=True)
@@ -129,21 +140,21 @@ def run_episodes(model, vec_env, n_episodes: int) -> list[dict]:
             _update_buf(bufs[i], infos[i], float(rewards[i]))
 
             if dones[i]:
-                buf = bufs[i]
-                buf['outcome'] = classify(
-                    buf['had_contact'], buf['arm_hit'], buf['edge_hit'],
-                    buf['net_crossed'], buf['success'],
-                )
-                results.append(buf)
-                n = len(results)
-                sym = _SYM[buf['outcome']]
-                print(f"  ep {n:4d}/{n_episodes}  {sym}  {buf['outcome']:<28s}"
-                      f"return={buf['ep_return']:+8.1f}")
+                if ep_done_count[i] < eps_per_env:
+                    buf = bufs[i]
+                    buf['outcome'] = classify(
+                        buf['had_contact'], buf['arm_hit'], buf['edge_hit'],
+                        buf['net_crossed'], buf['success'],
+                    )
+                    results.append(buf)
+                    n = len(results)
+                    sym = _SYM[buf['outcome']]
+                    print(f"  ep {n:4d}/{n_episodes}  {sym}  {buf['outcome']:<28s}"
+                          f"return={buf['ep_return']:+8.1f}")
+                    ep_done_count[i] += 1
                 bufs[i] = _new_ep_buf()
-                if n >= n_episodes:
-                    break
 
-    return results[:n_episodes]
+    return results
 
 
 # ── Helpers grafici ───────────────────────────────────────────────────────────
@@ -551,8 +562,8 @@ def main() -> None:
                         help='Numero di env paralleli (SubprocVecEnv se >1)')
     parser.add_argument('--algo',        default='sac', choices=['sac', 'ddpg'])
     parser.add_argument('--action-mode', default='cartesian', choices=['cartesian', 'joints'])
-    parser.add_argument('--seed',         type=int, default=None,
-                        help='Seme RNG (default: casuale)')
+    parser.add_argument('--seed',         type=int, default=42,
+                        help='Seme base RNG (default: 42, stesso usato dalla eval di training)')
     parser.add_argument('--sim-freq-hz',  type=int, default=1000,
                         help='Frequenza simulazione MuJoCo (deve corrispondere al timestep nel XML)')
     parser.add_argument('--save',         default=None)
@@ -570,11 +581,7 @@ def main() -> None:
         run_dir = run_dir.parent
     vec_normalize_path = run_dir / 'vecnormalize.pkl'
 
-    if args.seed is None:
-        args.seed = int(np.random.randint(0, 2**31))
-        print(f'Seed generato casualmente: {args.seed}')
-    else:
-        print(f'Seed: {args.seed}')
+    print(f'Seed base: {args.seed}  (env i → seed {args.seed}+i)')
 
     if args.render:
         args.n_envs = 1
@@ -610,7 +617,7 @@ def main() -> None:
     print(f'Modello:  {model_path.name}  ({args.algo.upper()}, device={model.device})')
     print(f'Episodi:  {args.episodes}  |  env paralleli: {n_envs}\n')
 
-    results = run_episodes(model, vec_env, args.episodes)
+    results = run_episodes(model, vec_env, args.episodes, base_seed=args.seed)
     vec_env.close()
 
     by_outcome = {k: [ep for ep in results if ep['outcome'] == k]

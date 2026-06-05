@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
 from gymnasium.utils.env_checker import check_env
-from ping_pong_env import PingPongEnv
+from ping_pong_mujoco.ping_pong_env import PingPongEnv
 
 
 def test_api_compliance():
