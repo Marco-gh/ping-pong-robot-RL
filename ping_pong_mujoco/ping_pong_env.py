@@ -34,11 +34,12 @@ Reward (dense + sparse):
     penalty_oob      — if ball exits play volume without contact
 
 Episode termination (failure):
+    • Ball touches racket or arm before first bounce on robot's own half (pre-bounce foul)
     • Double racket hit: two separate contacts without the ball bouncing on opponent's side
     • Double bounce on robot's own half (table_own)
     • Ball touches any arm geom except the racket
-    • Ball touches the floor
-    • Ball goes out of bounds
+    • Ball touches the floor (only penalized if robot had already contacted the ball)
+    • Ball goes out of bounds (only penalized if robot had already contacted the ball)
     • Max steps reached
 
 Episode termination (success):
@@ -147,8 +148,9 @@ PENALTY_FLOOR        = -25.0
 PENALTY_ARM_HIT      = -5.0
 PENALTY_RACKET_TABLE = -5.0  # racchetta tocca il tavolo → fallo fisico
 PENALTY_RACKET_TORSO = -5.0  # racchetta tocca il torso → fallo fisico
-PENALTY_DOUBLE_BOUNCE = -3.0
-PENALTY_DOUBLE_HIT   = -10.0   # secondo contatto racchetta → fallo ping pong
+PENALTY_DOUBLE_BOUNCE    = -3.0
+PENALTY_DOUBLE_HIT       = -10.0   # secondo contatto racchetta → fallo ping pong
+PENALTY_PREBOUNCE_HIT    = -10.0   # racchetta/braccio toccati prima del rimbalzo sul campo proprio → fallo
 
 # Edge-foul detector: uses the MuJoCo contact normal projected onto the cylinder axis (Y body).
 # Cylinder axis = Y body (disc axis, perpendicular to the two rubber faces).
@@ -284,6 +286,7 @@ class PingPongEnv(gym.Env):
         self._net_crossed            = False   # True dopo che la palla supera x=0 post-contatto
         self._arm_hit                = False
         self._floor_hit              = False
+        self._prebounce_racket_hit   = False   # palla toccata da racchetta/braccio prima del rimbalzo sul proprio campo
         self._rng                    = np.random.default_rng(seed)
         self._prev_ball_x: float     = 0.0   # x palla allo step precedente (per net crossing)
         self._difficulty: float      = float(np.clip(difficulty, 0.0, 2.0))
@@ -354,6 +357,7 @@ class PingPongEnv(gym.Env):
         self._net_crossed            = False
         self._arm_hit                = False
         self._floor_hit              = False
+        self._prebounce_racket_hit   = False
         self._racket_table_hit               = False
         self._racket_torso_hit               = False
         self._racket_table_penalty_applied   = False
@@ -390,8 +394,6 @@ class PingPongEnv(gym.Env):
             self._racket_hit_count += 1
 
         first_contact = racket_edge and (self._racket_hit_count == 1)
-        if first_contact:
-            self._had_contact = True
 
         # Latch failure flags — persist until episode end
         _arm_first = cr.arm and not self._arm_hit
@@ -399,6 +401,15 @@ class PingPongEnv(gym.Env):
         if cr.floor:        self._floor_hit         = True
         if cr.racket_table: self._racket_table_hit  = True
         if cr.racket_torso: self._racket_torso_hit  = True
+
+        # Pre-bounce foul: braccio o racchetta toccati prima del primo rimbalzo sul campo proprio.
+        # Il braccio è fallo in ogni caso; la racchetta è valida solo dopo il rimbalzo su table_own.
+        if (_arm_first or first_contact) and self._own_bounce_count == 0:
+            self._prebounce_racket_hit = True
+            first_contact = False  # colpo non valido — nessun reward di contatto
+
+        if first_contact:
+            self._had_contact = True
 
         # Own-side bounce counter — rising edge only (one count per landing, not per sim step)
         _table_own_new = cr.table_own and not self._prev_table_own_contact
@@ -847,13 +858,17 @@ class PingPongEnv(gym.Env):
                       ball_pos[1] < OOB_Y[0] or ball_pos[1] > OOB_Y[1] or
                       ball_pos[2] > OOB_Z[1])
 
-        if floor_fall:
+        # Penalità floor/OOB solo se il robot aveva già colpito la palla:
+        # se cade prima del colpo (es. palla non raccolta) non è colpa del robot.
+        if floor_fall and self._had_contact:
             reward += PENALTY_FLOOR;  info["penalty_floor"] = PENALTY_FLOOR
-        elif true_oob:
+        elif true_oob and self._had_contact:
             reward += PENALTY_OOB;    info["penalty_oob"]   = PENALTY_OOB
 
         if self._floor_hit:         reward += PENALTY_FLOOR;         info["penalty_floor"]         = PENALTY_FLOOR
         if self._arm_hit:           reward += PENALTY_ARM_HIT;       info["penalty_arm"]           = PENALTY_ARM_HIT
+        if self._prebounce_racket_hit:
+            reward += PENALTY_PREBOUNCE_HIT; info["penalty_prebounce_hit"] = PENALTY_PREBOUNCE_HIT
         if self._racket_table_hit and not self._racket_table_penalty_applied:
             self._racket_table_penalty_applied = True
             reward += PENALTY_RACKET_TABLE;  info["penalty_racket_table"] = PENALTY_RACKET_TABLE
@@ -897,11 +912,19 @@ class PingPongEnv(gym.Env):
         terminated = natural episode end (success or failure).
         truncated  = max steps reached.
         """
+        # Pre-bounce foul: racchetta o braccio toccati prima del rimbalzo sul campo proprio
+        if self._prebounce_racket_hit:
+            return True, False
+
         # Success
         if self._had_contact and contact_table_opp:
             if self._landing_pos is None:
                 self._landing_pos  = ball_pos.copy()
                 self._landing_type = "opp_table"
+            return True, False
+
+        # Palla va sul campo avversario senza che il robot l'abbia colpita → episodio finito, nessuna penalità
+        if not self._had_contact and contact_table_opp:
             return True, False
 
         # floor fall: ball passes through floor (ball-floor collision masked in XML)
