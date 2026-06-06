@@ -249,6 +249,11 @@ class PingPongEnvDR(PingPongEnv):
 
     def reset(self, *, seed: Optional[int] = None, options: Optional[dict] = None):
         obs, info = super().reset(seed=seed, options=options)
+        # Re-semina np_random da _rng ad ogni reset (un draw fisso per episodio),
+        # esattamente come _rng viene usato per lo spawn della palla. Questo rende
+        # i ritardi e il rumore DR riproducibili tra eval run diverse, indipendente
+        # dalla lunghezza degli episodi precedenti.
+        self.np_random = np.random.default_rng(int(self._rng.integers(0, 2**31)))
         self._bootstrap(obs)
         if self._randomize_gains:
             f = self._dr_factor

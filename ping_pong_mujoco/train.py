@@ -269,10 +269,10 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
     },
     # Fine-tuning con DR v2 (ritardi, rumore, guadagni) partendo dal modello trained.
     "train_sac_dr_v2": {
-        "timesteps": 3_000_000,
+        "timesteps": 1_000_000,
         "device": "cuda",
         "n_envs": 8,
-        "n_eval_envs": 4,
+        "n_eval_envs": 8,
         "vec_env": "subproc",
         "batch_size": 512,
         "buffer_size": 500_000,
@@ -302,8 +302,8 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "dr_v2_train": True,
         "dr_v2_eval": True,
         "dr_v2_factor_start": 0.0,
-        "dr_v2_factor_end": 1.0,
-        "dr_v2_end_fraction": 0.80,
+        "dr_v2_factor_end": 0.0,
+        "dr_v2_end_fraction": 1,
         "best_model_criterion": "success_rate",
     },
 }
