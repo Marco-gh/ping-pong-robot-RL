@@ -144,11 +144,9 @@ class RosInterface(Node):
         self._actual_joints_received = False
         self._joint_state_seq = 0
 
-        # Stato interno del comando rate-limited.
-        # IMPORTANTE: viene riallineato DOPO episode_ready, non prima del reset.
+        # Ultimo comando joint inviato; riallineato a HOME dopo ogni reset.
         self._cmd_joints = HOME_QPOS.copy()
         self._last_sent_joints = HOME_QPOS.astype(np.float32).copy()
-        self._JOINT_DELTA_MAX = 0.2
 
         self._episode_ready = False
         self._racket_hit = False
@@ -413,14 +411,7 @@ class RosInterface(Node):
         with self._lock:
             ref = self._cmd_joints.astype(np.float64).copy()
             ik_joints = self._closest_equivalent_joints(ik_joints, ref)
-
-            delta = np.clip(
-                ik_joints - ref,
-                -self._JOINT_DELTA_MAX,
-                self._JOINT_DELTA_MAX,
-            )
-            q_cmd = self._clip_joints(ref + delta).astype(np.float64)
-
+            q_cmd = self._clip_joints(ik_joints).astype(np.float64)
             self._cmd_joints = q_cmd.copy()
             self._last_sent_joints = q_cmd.astype(np.float32)
 
