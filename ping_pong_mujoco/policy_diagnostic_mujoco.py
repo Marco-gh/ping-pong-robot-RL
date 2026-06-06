@@ -52,12 +52,6 @@ MUJOCO_DIR = SCRIPT_DIR
 if str(MUJOCO_DIR) not in sys.path:
     sys.path.insert(0, str(MUJOCO_DIR))
 
-<<<<<<< HEAD
-=======
-from ping_pong_mujoco.ping_pong_env import PingPongEnv
-
-
->>>>>>> 73592532ed37f5f3378ff49ac74fec9af83878be
 OBS_NAMES = [
     "ball_x", "ball_y", "ball_z",
     "ball_vx", "ball_vy", "ball_vz",
@@ -208,7 +202,10 @@ def discover_models(models_dir: Path) -> list[Path]:
 def diagnostic_one(args, model_path: str, *, log_path: Path | None = None, quiet: bool = False) -> dict:
     assert_model_artifacts(model_path)
 
-    from ping_pong_env import PingPongEnv
+    if getattr(args, "dr", False):
+        from domain_randomization_v2 import PingPongEnvDR as EnvClass
+    else:
+        from ping_pong_env import PingPongEnv as EnvClass
 
     model, algo = load_model(model_path)
     normalize, norm_path, obs_mean, obs_var, clip_obs = load_vecnormalize_stats(model_path)
@@ -225,7 +222,7 @@ def diagnostic_one(args, model_path: str, *, log_path: Path | None = None, quiet
         log_path = PROJECT_ROOT / "logs_mujoco" / f"policy_diag_{run_dir.name}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    env = PingPongEnv(
+    env = EnvClass(
         render_mode="human" if args.render else None,
         seed=args.seed,
         realtime_factor=1.0 if args.render else 0.0,
@@ -410,6 +407,11 @@ def main():
     parser.add_argument("--difficulty", type=float, default=1.0)
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--dr",
+        action="store_true",
+        help="Usa PingPongEnvDR invece di PingPongEnv (modella osservazioni ritardate).",
+    )
     parser.add_argument(
         "--log",
         default=None,

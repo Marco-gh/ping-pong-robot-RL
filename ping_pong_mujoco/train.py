@@ -267,14 +267,12 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "action_mode": "cartesian",
         "algo": "ddpg",
     },
-    # ── Domain Randomization presets ─────────────────────────────────────
-    "train_sac_dr": {
-        # Come train_sac_cartesian ma con DR abilitato su train + eval.
-        # Obiettivo: policy robusta a variazioni fisiche fuori distribuzione.
-        "timesteps": 500_000,
+    # Fine-tuning con DR v2 (ritardi, rumore, guadagni) partendo dal modello trained.
+    "train_sac_dr_v2": {
+        "timesteps": 1_000_000,
         "device": "cuda",
         "n_envs": 8,
-        "n_eval_envs": 4,
+        "n_eval_envs": 8,
         "vec_env": "subproc",
         "batch_size": 512,
         "buffer_size": 500_000,
@@ -295,28 +293,18 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "realtime_factor": 0.0,
         "action_mode": "cartesian",
         "algo": "sac",
-        "model": None,
-        "resume": False,
-        "curriculum": True,
+        "model": "models_mujoco/sac_cartesian5/latest_model.zip",
+        "resume": True,
+        "curriculum": False,
         "curriculum_start_difficulty": 1.0,
         "curriculum_end_difficulty": 1.0,
-        "curriculum_end_fraction": 0,
-        "dr_train": True,
-        "dr_eval": True,
-        "dr_preset": "full",
-    },
-    # Eval di robustezza: testa il modello nominale su fisica randomizzata (out-of-distribution).
-    "eval_sac_dr": {
-        "eval": True,
-        "render_eval": False,
-        "realtime_factor": 0.0,
-        "n_eval_envs": 8,
-        "eval_episodes": 1000,
-        "model": "models_mujoco/sac_cartesian5/best_model.zip",
-        "action_mode": "cartesian",
-        "algo": "sac",
-        "dr_eval": True,
-        "dr_preset": "full",
+        "curriculum_end_fraction": 0.0,
+        "dr_v2_train": True,
+        "dr_v2_eval": True,
+        "dr_v2_factor_start": 0.0,
+        "dr_v2_factor_end": 0.0,
+        "dr_v2_end_fraction": 1,
+        "best_model_criterion": "success_rate",
     },
 }
 
@@ -583,6 +571,58 @@ class CurriculumCallback(BaseCallback):
             print(f"[Curriculum] difficulty → {difficulty:.2f}  ({self.num_timesteps:,} steps)")
 
 
+class CurriculumDRCallback(BaseCallback):
+    """
+    Aumenta linearmente dr_factor da start_factor a end_factor
+    nell'arco della sessione di training corrente (analogo a CurriculumCallback).
+
+    Chiama env_method("set_dr_factor", f) su tutti i training env ad ogni step.
+    """
+
+    def __init__(
+        self,
+        session_timesteps: int,
+        start_factor:      float = 0.0,
+        end_factor:        float = 1.0,
+        warmup_fraction:   float = 0.05,
+        end_fraction:      float = 1.0,
+        verbose:           int   = 1,
+    ):
+        super().__init__(verbose)
+        self._session_ts   = session_timesteps
+        self._start        = start_factor
+        self._end          = end_factor
+        self._warmup       = warmup_fraction
+        self._end_fraction = end_fraction
+        self._current      = -1.0
+        self._start_ts     = 0
+
+    def _on_training_start(self) -> None:
+        self._start_ts = self.num_timesteps
+        self._apply(self._start)
+
+    def _on_step(self) -> bool:
+        progress = (self.num_timesteps - self._start_ts) / max(1, self._session_ts)
+        if progress < self._warmup:
+            f = self._start
+        elif progress >= self._end_fraction:
+            f = self._end
+        else:
+            t = (progress - self._warmup) / (self._end_fraction - self._warmup)
+            f = self._start + t * (self._end - self._start)
+
+        if abs(f - self._current) >= 0.01:
+            self._apply(f)
+        self.logger.record("curriculum/dr_factor", self._current)
+        return True
+
+    def _apply(self, f: float) -> None:
+        self._current = f
+        self.training_env.env_method("set_dr_factor", f)
+        if self.verbose >= 1:
+            print(f"[CurriculumDR] dr_factor → {f:.2f}  ({self.num_timesteps:,} steps)")
+
+
 # ── Run naming ─────────────────────────────────────────────────────────────
 
 def _run_prefix(action_mode: str, algo: str = "ddpg") -> str:
@@ -672,13 +712,6 @@ def make_env(seed: int = 0, render: bool = False, realtime_factor: float = 0.0,
     return Monitor(env, str(log_dir / f"monitor_{seed}"))
 
 
-def _get_dr_config(args: argparse.Namespace, mode: str):
-    """Returns DRConfig for 'train' or 'eval' mode, or None if DR is disabled."""
-    if not getattr(args, f"dr_{mode}", False):
-        return None
-    from ping_pong_mujoco.domain_randomization import DR_LIGHT, DR_FULL
-    return {"light": DR_LIGHT, "full": DR_FULL}[getattr(args, "dr_preset", "full")]
-
 
 def make_env_fn(
     rank: int,
@@ -687,9 +720,24 @@ def make_env_fn(
     *,
     render: bool = False,
     difficulty: float = 1.0,
-    dr_config=None,
+    dr_v2_factor: float | None = None,
 ) -> Callable[[], PingPongEnv]:
     def _factory():
+        if dr_v2_factor is not None:
+            from ping_pong_mujoco.domain_randomization_v2 import PingPongEnvDR as _DRv2
+            env = _DRv2(
+                seed=rank,
+                difficulty=difficulty,
+                action_mode=args.action_mode,
+                max_episode_steps=args.max_episode_steps,
+                control_freq_hz=args.control_freq_hz,
+                sim_freq_hz=args.sim_freq_hz,
+                render_mode="human" if render else None,
+                realtime_factor=args.realtime_factor,
+                dr_factor=dr_v2_factor,
+            )
+            (run_dir / "monitors").mkdir(parents=True, exist_ok=True)
+            return Monitor(env, str(run_dir / "monitors" / f"monitor_{rank}"))
         env = make_env(
             seed=rank,
             render=render,
@@ -701,9 +749,6 @@ def make_env_fn(
             sim_freq_hz=args.sim_freq_hz,
             difficulty=difficulty,
         )
-        if dr_config is not None:
-            from ping_pong_mujoco.domain_randomization import PingPongEnvDR
-            env = PingPongEnvDR(env, config=dr_config, seed=rank)
         return env
     return _factory
 
@@ -761,8 +806,8 @@ def train(args: argparse.Namespace) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
     _append_params(run_dir, args, resumed=bool(args.resume and resume_dir))
 
-    dr_config_train = _get_dr_config(args, "train")
-    dr_config_eval  = _get_dr_config(args, "eval")
+    dr_v2_train     = getattr(args, "dr_v2_train", False)
+    dr_v2_eval      = getattr(args, "dr_v2_eval",  False)
 
     print("=" * 60)
     print(f"  Ping Pong Robot — {args.algo.upper()} Training")
@@ -771,8 +816,10 @@ def train(args: argparse.Namespace) -> None:
     print(f"  Device      : {args.device}")
     print(f"  Vec env     : {args.vec_env} ({args.n_envs} train envs, {args.n_eval_envs} eval envs)")
     print(f"  Timesteps   : {args.timesteps:,}")
-    print(f"  DR train    : {'ON (' + args.dr_preset + ')' if dr_config_train else 'off'}")
-    print(f"  DR eval     : {'ON (' + args.dr_preset + ')' if dr_config_eval  else 'off'}")
+    if dr_v2_train:
+        print(f"  DR v2 train : ON  (factor {getattr(args,'dr_v2_factor_start',0.0):.2f}→{getattr(args,'dr_v2_factor_end',1.0):.2f})")
+    if dr_v2_eval:
+        print(f"  DR v2 eval  : ON  (factor {getattr(args,'dr_v2_factor_end',1.0):.2f})")
     if args.resume:
         if resume_dir:
             print(f"  Resumed from: {resume_dir}")
@@ -785,9 +832,11 @@ def train(args: argparse.Namespace) -> None:
     print("=" * 60)
 
     # ── Environments ──────────────────────────────────────────────────────
-    init_difficulty = args.curriculum_start_difficulty if args.curriculum else 1.0
+    init_difficulty    = args.curriculum_start_difficulty if args.curriculum else 1.0
+    dr_v2_train_factor = getattr(args, "dr_v2_factor_start", 0.0) if dr_v2_train else None
+    dr_v2_eval_factor  = getattr(args, "dr_v2_factor_end",   1.0) if dr_v2_eval  else None
     train_env_fns = [
-        make_env_fn(i, run_dir, args, difficulty=init_difficulty, dr_config=dr_config_train)
+        make_env_fn(i, run_dir, args, difficulty=init_difficulty, dr_v2_factor=dr_v2_train_factor)
         for i in range(args.n_envs)
     ]
     VecEnvCls = SubprocVecEnv if args.vec_env == "subproc" else DummyVecEnv
@@ -797,7 +846,8 @@ def train(args: argparse.Namespace) -> None:
     # Con n_eval_envs > 1 gli episodi girano in parallelo → eval più veloce.
     # render solo sul primo env per non aprire finestre multiple.
     eval_env_fns = [
-        make_env_fn(42 + i, run_dir, args, render=(args.render_eval and i == 0), dr_config=dr_config_eval)
+        make_env_fn(42 + i, run_dir, args, render=(args.render_eval and i == 0),
+                    dr_v2_factor=dr_v2_eval_factor)
         for i in range(args.n_eval_envs)
     ]
     eval_env = VecEnvCls(eval_env_fns) if args.n_eval_envs > 1 else DummyVecEnv(eval_env_fns)
@@ -988,6 +1038,14 @@ def train(args: argparse.Namespace) -> None:
             end_fraction           = args.curriculum_end_fraction,
             verbose                = 1,
         ))
+    if dr_v2_train:
+        cb_list.append(CurriculumDRCallback(
+            session_timesteps = args.timesteps,
+            start_factor      = getattr(args, "dr_v2_factor_start", 0.0),
+            end_factor        = getattr(args, "dr_v2_factor_end",   1.0),
+            end_fraction      = getattr(args, "dr_v2_end_fraction", 1.0),
+            verbose           = 1,
+        ))
     callbacks = CallbackList(cb_list)
 
     # ── Training ──────────────────────────────────────────────────────────
@@ -1063,13 +1121,10 @@ def evaluate(args: argparse.Namespace) -> None:
         )
     eps_per_env = n_eps // n_envs
 
-    dr_config_eval = _get_dr_config(args, "eval")
-    dr_label = f"  DR eval: ON ({args.dr_preset})" if dr_config_eval else ""
-    print(f"Evaluating: {model_path}  [{n_envs} envs × {eps_per_env} ep = {n_eps} ep total]{dr_label}")
+    print(f"Evaluating: {model_path}  [{n_envs} envs × {eps_per_env} ep = {n_eps} ep total]")
 
     fns = [
-        make_env_fn(42 + i, run_dir=run_dir, args=args, render=(rendering and i == 0),
-                    dr_config=dr_config_eval)
+        make_env_fn(42 + i, run_dir=run_dir, args=args, render=(rendering and i == 0))
         for i in range(n_envs)
     ]
     env = SubprocVecEnv(fns) if n_envs > 1 else DummyVecEnv(fns)
@@ -1241,13 +1296,17 @@ def main() -> None:
     parser.add_argument("--best-model-criterion", type=str, default="reward",
                         choices=["reward", "success_rate"],
                         help="Criterio per salvare best_model: 'reward' (mean return) o 'success_rate'")
-    # ── Domain Randomization ─────────────────────────────────────────────
-    parser.add_argument("--dr-train",  action="store_true", default=False,
-                        help="Abilita Domain Randomization durante il training")
-    parser.add_argument("--dr-eval",   action="store_true", default=False,
-                        help="Abilita Domain Randomization durante la valutazione (sim2sim robustness)")
-    parser.add_argument("--dr-preset", type=str, default="full", choices=["light", "full"],
-                        help="Livello DR: 'light' (±5–15%) o 'full' (±15–50%)")
+    # ── Domain Randomization v2 (ritardi, rumore, guadagni) ───────────────
+    parser.add_argument("--dr-v2-train",        action="store_true", default=False,
+                        help="Usa PingPongEnvDR v2 per il training")
+    parser.add_argument("--dr-v2-eval",         action="store_true", default=False,
+                        help="Usa PingPongEnvDR v2 per la valutazione")
+    parser.add_argument("--dr-v2-factor-start", type=float, default=0.0,
+                        help="dr_factor iniziale per CurriculumDRCallback [0,1]")
+    parser.add_argument("--dr-v2-factor-end",   type=float, default=1.0,
+                        help="dr_factor finale per CurriculumDRCallback [0,1]")
+    parser.add_argument("--dr-v2-end-fraction", type=float, default=1.0,
+                        help="Frazione di timestep entro cui completare la rampa DR v2")
     # Legacy --eval flag: delegates to evaluate.py (kept for preset backward compat)
     parser.add_argument("--eval",               action="store_true")
     parser.add_argument("--two-player",         action="store_true")

@@ -468,6 +468,11 @@ class PingPongEnv(gym.Env):
     def set_difficulty(self, difficulty: float) -> None:
         self._difficulty = float(np.clip(difficulty, 0.0, 2.0))
 
+    def _on_sim_step(self, step_idx: int) -> None:
+        """Hook chiamato ad ogni mj_step dentro _simulate_and_detect_contacts.
+        No-op nel base env; le subclass lo overridano per accedere agli stati intermedi."""
+        pass
+
     # ════════════════════════════════════════════════════════════════════════
     # Internal helpers
     # ════════════════════════════════════════════════════════════════════════
@@ -534,8 +539,9 @@ class PingPongEnv(gym.Env):
         _model        = self.model
         _data         = self.data
 
-        for _ in range(self._sim_steps_per_ctrl):
+        for _step in range(self._sim_steps_per_ctrl):
             mujoco.mj_step(_model, _data)
+            self._on_sim_step(_step)
             for i in range(_data.ncon):
                 _c = _data.contact[i]
                 g1 = _c.geom1

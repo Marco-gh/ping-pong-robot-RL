@@ -527,9 +527,13 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
         subtitle_parts.append(f"ep={meta['episodes']}")
     if meta.get('seed') is not None:
         subtitle_parts.append(f"seed={meta['seed']}")
+    if meta.get('dr'):
+        subtitle_parts.append(f"DR f={meta.get('dr_factor', 1.0):.2f}")
     subtitle = ('  |  ' + '  |  '.join(subtitle_parts)) if subtitle_parts else ''
-    fig.suptitle(f'Diagnostic  —  Success rate: {success_rate:.1f}%{subtitle}',
-                 fontsize=12, fontweight='bold', color='#1e8449')
+    title_color = '#8e44ad' if meta.get('dr') else '#1e8449'
+    dr_tag = f"  [DR f={meta.get('dr_factor', 1.0):.2f}]" if meta.get('dr') else ''
+    fig.suptitle(f'Diagnostic{dr_tag}  —  Success rate: {success_rate:.1f}%{subtitle}',
+                 fontsize=12, fontweight='bold', color=title_color)
 
     if save_path:
         fig.savefig(save_path, dpi=150, bbox_inches='tight')
@@ -562,6 +566,10 @@ def main() -> None:
                         help='Apre il viewer MuJoCo (forza n-envs=1)')
     parser.add_argument('--realtime-factor', type=float, default=1.0,
                         help='Fattore velocità rendering: 1.0=real-time, 0.5=metà, 0.0=illimitato')
+    parser.add_argument('--dr', action='store_true', default=False,
+                        help='Usa PingPongEnvDR (osservazioni ritardate) invece di PingPongEnv')
+    parser.add_argument('--dr-factor', type=float, default=1.0,
+                        help='Fattore curriculum DR [0,1]: 0=MuJoCo nominale, 1=DR completa (solo con --dr)')
     args = parser.parse_args()
 
     model_path = Path(args.model).resolve()
@@ -580,13 +588,23 @@ def main() -> None:
         args.n_envs = 1
         print('Render attivo → forzato n-envs=1')
 
+    if args.dr:
+        from ping_pong_mujoco.domain_randomization_v2 import PingPongEnvDR
+        EnvClass = PingPongEnvDR
+        print(f'DR attivo → PingPongEnvDR (dr_factor={args.dr_factor:.2f})')
+    else:
+        EnvClass = PingPongEnv
+
     def _env_factory(rank: int):
         # rank-0 gets the viewer when --render is set; others run headless
         render_mode     = "human" if (args.render and rank == 0) else None
         realtime_factor = args.realtime_factor if args.render else 0.0
-        return lambda: PingPongEnv(seed=args.seed + rank, difficulty=1.0,
-                                   action_mode=args.action_mode, sim_freq_hz=args.sim_freq_hz,
-                                   render_mode=render_mode, realtime_factor=realtime_factor)
+        kwargs = dict(seed=args.seed + rank, difficulty=1.0,
+                      action_mode=args.action_mode, sim_freq_hz=args.sim_freq_hz,
+                      render_mode=render_mode, realtime_factor=realtime_factor)
+        if args.dr:
+            kwargs['dr_factor'] = args.dr_factor
+        return lambda: EnvClass(**kwargs)
 
     n_envs  = max(1, args.n_envs)
     env_fns = [_env_factory(i) for i in range(n_envs)]
@@ -622,16 +640,18 @@ def main() -> None:
         print(f'  {OUTCOME_LABELS[k]:<30s} {n:4d}  ({pct:.1f}%)')
     print('─────────────────────────────────────────────────────')
 
-    model_stem = model_path.stem  # e.g. "latest_model"
-    meta = {'model': model_stem, 'episodes': args.episodes, 'seed': args.seed}
+    model_name = run_dir.name  # e.g. "sac_cartesian5"
+    meta = {'model': model_name, 'episodes': args.episodes, 'seed': args.seed,
+            'dr': args.dr, 'dr_factor': args.dr_factor}
 
     if args.save:
         save_path = Path(args.save)
     else:
         diag_dir = Path(__file__).parent / 'diagnostics'
         diag_dir.mkdir(exist_ok=True)
-        safe_stem = model_stem.replace(' ', '_')
-        save_path = diag_dir / f"diag_{safe_stem}_ep{args.episodes}_seed{args.seed}.png"
+        safe_name = model_name.replace(' ', '_')
+        dr_suffix = f'_dr{int(round(args.dr_factor * 100))}' if args.dr else ''
+        save_path = diag_dir / f"diag_{safe_name}_ep{args.episodes}_seed{args.seed}{dr_suffix}.png"
 
     plot_results(results, save_path, hide_points=not args.show_points, meta=meta)
 
