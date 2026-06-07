@@ -18,20 +18,26 @@ REWARD — 3 sorgenti, tutte >= 0, nessuna penalità esplicita
 
   r_landing   — one-shot allo step di contatto, dalla fisica reale (fast-forward)
                 W_LANDING × exp(−miss_dist / σ)
-                miss_dist = distanza del punto di atterraggio dal bordo più vicino
-                            del tavolo avversario (0 se atterra sul tavolo)
-                Asimmetrico: atterrare sul proprio lato della rete aggiunge
-                NET_EXTRA_DIST = altezza_rete alla miss_dist.
+                miss_dist calcolata sull'intersezione della traiettoria con il
+                piano z = TABLE_Z sul lato avversario (non sul punto di caduta
+                al pavimento), per una misura più accurata dei near-miss.
+                Asimmetrico: lato proprio aggiunge NET_EXTRA_DIST alla miss_dist.
 
-Gradiente implicito: fallo < miss lontano < miss vicino < punto
+  r_point     — one-shot, aggiuntivo a r_landing, solo se la palla atterra
+                fisicamente sul tavolo avversario (punto effettivo)
+                W_POINT — scarto netto tra punto segnato e mancato di poco
+
+Gradiente implicito: fallo < miss lontano < miss vicino < punto < punto+bonus
 
 Scale:
-  r_approach totale (≈ 1–2 m miglioramento, W=8)  ≈   8–16   (< 2 %)
-  r_contact                                        =   80      (  8 %)
-  r_landing perfetto (sul tavolo)                  = 1000      (100 %)
-  r_landing near-miss (30 cm dal bordo)            ≈  687      ( 69 %)
-  r_landing alla baseline robot (x=1.37)           =   80      = W_CONTACT
-  r_landing oltre la baseline                      <   80
+  r_approach totale (≈ 1–2 m miglioramento, W=8)  ≈    8–16  (< 1 %)
+  r_contact                                        =    80     (  5 %)
+  r_landing perfetto (sul tavolo)                  =  1000     ( 65 %)
+  r_point (bonus punto effettivo)                  =   250     ( 16 %)
+  r_landing + r_point (punto)                      =  1250     ( 81 %)
+  r_landing near-miss (30 cm dal bordo)            ≈   687     ( 45 %)
+  r_landing alla baseline robot (x=1.37)           =    80     = W_CONTACT
+  r_landing oltre la baseline                      <    80
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 TERMINAZIONE MDP
@@ -129,7 +135,8 @@ EDGE_FOUL_THRESHOLD = 0.7
 
 # ── Reward V2 ─────────────────────────────────────────────────────────────────
 W_LANDING_V2  = 1000.0
-W_CONTACT_V2  =   80.0   # 8 % di W_LANDING: milestone "hai colpito la palla"
+W_CONTACT_V2  =   80.0   # milestone "hai colpito la palla"
+W_POINT_V2    =  250.0   # bonus extra per punto effettivo (palla sul tavolo avversario)
 W_APPROACH_V2 =    8.0   # per metro di miglioramento distanza (one-sided, >= 0)
 
 # Penalità netta asimmetrica: altezza fisica della rete sopra il tavolo
@@ -486,7 +493,8 @@ class PingPongEnvV2(gym.Env):
             land_xy, landing_type = self._fast_forward_to_outcome()
             miss_dist = _distance_to_opp_table(land_xy[0], land_xy[1])
             r_landing = W_LANDING_V2 * float(np.exp(-miss_dist / LANDING_SIGMA))
-            reward    = W_CONTACT_V2 + r_landing
+            r_point   = W_POINT_V2 if landing_type == "opp_table" else 0.0
+            reward    = W_CONTACT_V2 + r_landing + r_point
 
             self._landing_type = landing_type
             if landing_type == "opp_table":
@@ -495,10 +503,13 @@ class PingPongEnvV2(gym.Env):
             info.update({
                 "r_contact":    W_CONTACT_V2,
                 "r_landing":    r_landing,
+                "r_point":      r_point,
                 "miss_dist":    miss_dist,
                 "landing_type": landing_type,
                 "success":      landing_type == "opp_table",
-                "landing_pos":  self._landing_pos,
+                # landing_pos sempre 3D da land_xy: diagnostic usa x<0 per net_crossed
+                "landing_pos":  np.array([land_xy[0], land_xy[1], float(TABLE_Z)],
+                                         dtype=np.float32),
             })
         else:
             info["success"] = False
@@ -526,6 +537,8 @@ class PingPongEnvV2(gym.Env):
         _model   = self.model
         _data    = self.data
 
+        prev_pos = _data.sensordata[self._sl_ball_pos].copy()
+
         for _ in range(_FF_MAX_STEPS):
             mujoco.mj_step(_model, _data)
             ball_pos = _data.sensordata[self._sl_ball_pos]
@@ -540,6 +553,15 @@ class PingPongEnvV2(gym.Env):
                     if other == _own_id:
                         return ball_pos[:2].copy(), "own_table"
 
+            # intersezione con il piano z = TABLE_Z sul lato avversario:
+            # misura dove la palla avrebbe attraversato il piano del tavolo,
+            # indipendentemente da dove atterrerebbe al pavimento.
+            if ball_pos[0] < 0.0 and prev_pos[2] > TABLE_Z >= ball_pos[2]:
+                alpha   = (prev_pos[2] - TABLE_Z) / (prev_pos[2] - ball_pos[2])
+                x_cross = float(prev_pos[0] + alpha * (ball_pos[0] - prev_pos[0]))
+                y_cross = float(prev_pos[1] + alpha * (ball_pos[1] - prev_pos[1]))
+                return np.array([x_cross, y_cross], dtype=np.float32), "floor"
+
             if ball_pos[2] < OOB_Z[0]:
                 return ball_pos[:2].copy(), "floor"
 
@@ -547,6 +569,8 @@ class PingPongEnvV2(gym.Env):
                     ball_pos[1] < OOB_Y[0] or ball_pos[1] > OOB_Y[1] or
                     ball_pos[2] > OOB_Z[1]):
                 return ball_pos[:2].copy(), "oob"
+
+            prev_pos = ball_pos.copy()
 
         return _data.sensordata[self._sl_ball_pos][:2].copy(), "timeout"
 
