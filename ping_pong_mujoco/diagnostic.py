@@ -541,6 +541,117 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
     plt.show()
 
 
+# ── Analisi traiettorie "touched" ─────────────────────────────────────────────
+
+def plot_trajectory_analysis(results: list[dict],
+                              save_path: Optional[Path] = None) -> None:
+    """Istogrammi comparativi touched (giallo) vs point (blu) sulle variabili della traiettoria."""
+    touched = [ep for ep in results if ep['outcome'] == 'touched']
+    point   = [ep for ep in results if ep['outcome'] == 'point']
+
+    if not touched:
+        print("Nessun episodio 'touched' — analisi traiettorie saltata.")
+        return
+
+    C_T = OUTCOME_COLORS['touched']
+    C_P = OUTCOME_COLORS['point']
+
+    def _hist(ax, vals_t, vals_p, xlabel, title, bins=16):
+        ax.hist(vals_t, bins=bins, color=C_T, alpha=0.65,
+                label=f'Touched  (N={len(vals_t)})', density=True)
+        ax.hist(vals_p, bins=bins, color=C_P, alpha=0.65,
+                label=f'Point    (N={len(vals_p)})', density=True)
+        if vals_t:
+            ax.axvline(np.mean(vals_t), color=C_T, linestyle='--', linewidth=1.5, alpha=0.9)
+        if vals_p:
+            ax.axvline(np.mean(vals_p), color=C_P, linestyle='--', linewidth=1.5, alpha=0.9)
+        ax.set_xlabel(xlabel, fontsize=9)
+        ax.set_ylabel('Densità', fontsize=9)
+        ax.set_title(title, fontsize=10, fontweight='bold')
+        ax.legend(fontsize=8)
+        ax.grid(alpha=0.3, linewidth=0.5)
+
+    def _vx(ep):
+        if ep['spawn'] is None or ep['bounce'] is None or not ep['ball_flight_time']:
+            return None
+        return (ep['bounce'][0] - ep['spawn'][0]) / ep['ball_flight_time']
+
+    def _vy_abs(ep):
+        if ep['spawn'] is None or ep['bounce'] is None or not ep['ball_flight_time']:
+            return None
+        return abs((ep['bounce'][1] - ep['spawn'][1]) / ep['ball_flight_time'])
+
+    fig, axes = plt.subplots(3, 3, figsize=(18, 14), layout='constrained')
+    n_total = len(results)
+    fig.suptitle(
+        f"Analisi traiettorie  ■ touched (N={len(touched)})  vs  ■ point (N={len(point)})"
+        f"  —  {100*len(touched)/n_total:.1f}% degli episodi non supera la rete",
+        fontsize=11, fontweight='bold', color='#7d6608',
+    )
+
+    # ① Flight time
+    _hist(axes[0, 0],
+          [ep['ball_flight_time'] for ep in touched if ep['ball_flight_time']],
+          [ep['ball_flight_time'] for ep in point   if ep['ball_flight_time']],
+          'Tempo di volo (s)\n← veloce         lento →', '① Tempo di volo')
+
+    # ② vx in ingresso (spawn → primo rimbalzo)
+    _hist(axes[0, 1],
+          [v for ep in touched if (v := _vx(ep)) is not None],
+          [v for ep in point   if (v := _vx(ep)) is not None],
+          'vx spawn→rimbalzo (m/s)', '② Velocità orizzontale palla (vx)')
+
+    # ③ |vy| laterale
+    _hist(axes[0, 2],
+          [v for ep in touched if (v := _vy_abs(ep)) is not None],
+          [v for ep in point   if (v := _vy_abs(ep)) is not None],
+          '|vy| spawn→rimbalzo (m/s)', '③ Componente laterale palla (|vy|)')
+
+    # ④ Spawn X
+    _hist(axes[1, 0],
+          [ep['spawn'][0] for ep in touched if ep['spawn'] is not None],
+          [ep['spawn'][0] for ep in point   if ep['spawn'] is not None],
+          'Spawn X (m)\n← lontano         vicino →', '④ Posizione spawn X')
+
+    # ⑤ Bounce X (distanza dalla rete)
+    _hist(axes[1, 1],
+          [ep['bounce'][0] for ep in touched if ep['bounce'] is not None],
+          [ep['bounce'][0] for ep in point   if ep['bounce'] is not None],
+          'Bounce X (m)\n← rete         fondo →', '⑤ Bounce X sul campo robot')
+
+    # ⑥ Posizione X del contatto racchetta (dove il robot colpisce)
+    cx_t = [ep['second_contact'][0] for ep in touched if ep['second_contact'] is not None]
+    cx_p = [ep['second_contact'][0] for ep in point   if ep['second_contact'] is not None]
+    _hist(axes[1, 2], cx_t, cx_p,
+          'Contact X (m)\n← rete         fondo →',
+          '⑥ Posizione X contatto racchetta')
+
+    # ④b Spawn Y
+    _hist(axes[2, 0],
+          [ep['spawn'][1] for ep in touched if ep['spawn'] is not None],
+          [ep['spawn'][1] for ep in point   if ep['spawn'] is not None],
+          'Spawn Y (m)\n← sx         dx →', '④b Posizione spawn Y')
+
+    # ⑤b Bounce Y
+    _hist(axes[2, 1],
+          [ep['bounce'][1] for ep in touched if ep['bounce'] is not None],
+          [ep['bounce'][1] for ep in point   if ep['bounce'] is not None],
+          'Bounce Y (m)\n← sx         dx →', '⑤b Bounce Y sul campo robot')
+
+    # ⑥b Contact Y
+    cy_t = [ep['second_contact'][1] for ep in touched if ep['second_contact'] is not None]
+    cy_p = [ep['second_contact'][1] for ep in point   if ep['second_contact'] is not None]
+    _hist(axes[2, 2], cy_t, cy_p,
+          'Contact Y (m)\n← sx         dx →',
+          '⑥b Posizione Y contatto racchetta')
+
+    if save_path:
+        out = save_path.parent / f"{save_path.stem}_trajectory_analysis.png"
+        fig.savefig(out, dpi=150, bbox_inches='tight')
+        print(f"Analisi traiettorie salvata in: {out}")
+    plt.show()
+
+
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
 def main() -> None:
@@ -654,6 +765,7 @@ def main() -> None:
         save_path = diag_dir / f"diag_{safe_name}_ep{args.episodes}_seed{args.seed}{dr_suffix}.png"
 
     plot_results(results, save_path, hide_points=not args.show_points, meta=meta)
+    plot_trajectory_analysis(results, save_path)
 
 
 if __name__ == '__main__':

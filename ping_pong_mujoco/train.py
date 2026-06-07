@@ -276,9 +276,9 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "vec_env": "subproc",
         "batch_size": 512,
         "buffer_size": 500_000,
-        "learning_starts": 10_000,
-        "learning_rate": 1e-4,
-        "end_learning_rate": 1e-4,
+        "learning_starts": 0,
+        "learning_rate": 3e-4,
+        "end_learning_rate": 3e-4,
         "lr_schedule": False,
         "train_freq": 1,
         "train_unit": "step",
@@ -301,10 +301,11 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "curriculum_end_fraction": 0.0,
         "dr_v2_train": True,
         "dr_v2_eval": True,
-        "dr_v2_factor_start": 0.0,
-        "dr_v2_factor_end": 0.0,
+        "dr_v2_factor_start": 0.1,
+        "dr_v2_factor_end": 0.2,
         "dr_v2_end_fraction": 1,
         "best_model_criterion": "success_rate",
+        "reset_replay_buffer": False,
     },
 }
 
@@ -318,14 +319,17 @@ class LatestModelCallback(BaseCallback):
     """
 
     def __init__(self, run_dir: Path, save_freq: int, normalize: bool = False,
-                 train_env=None, verbose: int = 1):
+                 train_env=None, skip_until_timesteps: int = 0, verbose: int = 1):
         super().__init__(verbose)
-        self._run_dir   = run_dir
-        self._save_freq = save_freq
-        self._normalize = normalize
-        self._train_env = train_env
+        self._run_dir    = run_dir
+        self._save_freq  = save_freq
+        self._normalize  = normalize
+        self._train_env  = train_env
+        self._skip_until = skip_until_timesteps
 
     def _on_step(self) -> bool:
+        if self._skip_until > 0 and self.num_timesteps < self._skip_until:
+            return True
         if self.n_calls % self._save_freq == 0:
             self.model.save(str(self._run_dir / "latest_model"))
             self.model.save_replay_buffer(str(self._run_dir / "latest_replay_buffer"))
@@ -336,6 +340,19 @@ class LatestModelCallback(BaseCallback):
         return True
 
 
+class _CheckpointCallbackSkippable(CheckpointCallback):
+    """CheckpointCallback che salta i salvataggi durante la fase di raccolta dati iniziale."""
+
+    def __init__(self, *args, skip_until_timesteps: int = 0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._skip_until = skip_until_timesteps
+
+    def _on_step(self) -> bool:
+        if self._skip_until > 0 and self.num_timesteps < self._skip_until:
+            return True
+        return super()._on_step()
+
+
 class EvalCallbackWithBuffer(EvalCallback):
     """
     EvalCallback esteso: salva best_replay_buffer.pkl ogni volta che best_model.zip
@@ -344,9 +361,10 @@ class EvalCallbackWithBuffer(EvalCallback):
       - "success_rate" : best_model quando il tasso di successo migliora
     """
 
-    def __init__(self, *args, criterion: str = "reward", **kwargs):
+    def __init__(self, *args, criterion: str = "reward", skip_until_timesteps: int = 0, **kwargs):
         super().__init__(*args, **kwargs)
         self._criterion = criterion
+        self._skip_until = skip_until_timesteps
         self.best_success_rate: float = -np.inf
         n_envs = self.eval_env.num_envs
         if self.n_eval_episodes % n_envs != 0:
@@ -358,6 +376,8 @@ class EvalCallbackWithBuffer(EvalCallback):
 
     def _on_step(self) -> bool:
         if self.eval_freq <= 0 or self.n_calls % self.eval_freq != 0:
+            return True
+        if self._skip_until > 0 and self.num_timesteps < self._skip_until:
             return True
 
         # Sincronizza statistiche VecNormalize train→eval
@@ -933,7 +953,7 @@ def train(args: argparse.Namespace) -> None:
                 if _legacy:
                     rb_path = _legacy[-1]
 
-            if rb_path is not None:
+            if rb_path is not None and not getattr(args, "reset_replay_buffer", False):
                 model.load_replay_buffer(str(rb_path))
                 buf_n_envs   = model.replay_buffer.n_envs
                 buf_opt_mem  = getattr(model.replay_buffer, "optimize_memory_usage", False)
@@ -971,6 +991,15 @@ def train(args: argparse.Namespace) -> None:
 
     print(f"Model running on device: {model.device}")
 
+    # Con resume, num_timesteps è già alto (es. 22M), quindi learning_starts
+    # sarebbe immediatamente soddisfatto. Quando si resetta il buffer (nuova
+    # distribuzione di osservazioni) lo shiftiamo in avanti così gli update
+    # partono solo dopo aver raccolto learning_starts step freschi.
+    if getattr(args, "reset_replay_buffer", False) and args.learning_starts > 0:
+        model.learning_starts = model.num_timesteps + args.learning_starts
+        print(f"learning_starts shiftato a {model.learning_starts:,} "
+              f"({args.learning_starts:,} step dalla sessione corrente)")
+
     # Fixed TensorBoard directory — all sessions append to the same folder so
     # the timeseries is continuous across resumes.
     tb_dir = run_dir / "tb"
@@ -983,12 +1012,13 @@ def train(args: argparse.Namespace) -> None:
     ckpt_freq = max(1, args.checkpoint_freq // args.n_envs)
     ev_freq   = max(1, args.eval_freq       // args.n_envs)
 
-    checkpoint_cb = CheckpointCallback(
-        save_freq          = ckpt_freq,
-        save_path          = str(run_dir / "checkpoints"),
-        name_prefix        = "ddpg_ping_pong",
-        save_replay_buffer = False,   # i .pkl per-checkpoint pesano ~220 MB l'uno
-        save_vecnormalize  = args.normalize,
+    checkpoint_cb = _CheckpointCallbackSkippable(
+        save_freq            = ckpt_freq,
+        save_path            = str(run_dir / "checkpoints"),
+        name_prefix          = "ddpg_ping_pong",
+        save_replay_buffer   = False,   # i .pkl per-checkpoint pesano ~220 MB l'uno
+        save_vecnormalize    = args.normalize,
+        skip_until_timesteps = model.learning_starts,
     )
 
     eval_cb = EvalCallbackWithBuffer(
@@ -1001,6 +1031,7 @@ def train(args: argparse.Namespace) -> None:
         render               = args.render_eval,
         verbose              = 1,
         criterion            = args.best_model_criterion,
+        skip_until_timesteps = model.learning_starts,
     )
     # Alla ripresa, ripristina la metrica best della sessione precedente
     # così best_model.zip non viene sovrascritto finché non si supera davvero il best storico.
@@ -1016,11 +1047,12 @@ def train(args: argparse.Namespace) -> None:
             print(f"Eval callback: best_mean_reward ripristinato a {_prev_best:.2f}")
 
     latest_cb = LatestModelCallback(
-        run_dir    = run_dir,
-        save_freq  = ckpt_freq,
-        normalize  = args.normalize,
-        train_env  = train_env if args.normalize else None,
-        verbose    = 1,
+        run_dir              = run_dir,
+        save_freq            = ckpt_freq,
+        normalize            = args.normalize,
+        train_env            = train_env if args.normalize else None,
+        skip_until_timesteps = model.learning_starts,
+        verbose              = 1,
     )
     # Callback stack (ordine irrilevante):
     #   CheckpointCallback     — numbered .zip checkpoints in /checkpoints/
@@ -1293,6 +1325,9 @@ def main() -> None:
     parser.add_argument("--reset-reward-stats",   action="store_true",
                         help="Azzera le statistiche reward di VecNormalize (mantiene obs stats); utile "
                              "quando si fa fine-tuning con una reward strutturalmente diversa")
+    parser.add_argument("--reset-replay-buffer",  action="store_true",
+                        help="Non carica il replay buffer dal run ripreso; utile quando si cambia "
+                             "distribuzione delle osservazioni (es. passaggio a DR)")
     parser.add_argument("--best-model-criterion", type=str, default="reward",
                         choices=["reward", "success_rate"],
                         help="Criterio per salvare best_model: 'reward' (mean return) o 'success_rate'")
