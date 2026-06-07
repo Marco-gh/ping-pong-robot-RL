@@ -81,12 +81,15 @@ Rumore di misura (posizione palla):
         σ = BALL_POS_NOISE_STD  [m] — un valore per tutti e tre gli assi.
 
 Curriculum DR (dr_factor ∈ [0, 1]):
-    Tutti i range di perturbazione vengono scalati linearmente da 0 (condizioni
-    nominali MuJoCo, nessuna perturbazione) a 1 (DR completa).
+    Tutti i range di perturbazione vengono scalati con dr_factor.
         guadagni:  U[mid - f·hw,  mid + f·hw]   (mid = nominale, hw = metà ampiezza)
-        ritardi:   U[0, round(f · max_full)]
+        ritardi:   _sample_delay(f, max_full)    (interpolazione lineare tra uniformi)
         rumore:    σ_eff = f · σ_full
     Da impostare tramite set_dr_factor(f) durante il training per curriculum graduale.
+
+    Il campionamento dei ritardi discreti segue un'interpolazione continua:
+    a f=k/D il ritardo è U{0,...,k}; tra due valori interi la distribuzione
+    interpola linearmente, introducendo il nuovo valore senza gradini.
 """
 
 from __future__ import annotations
@@ -132,11 +135,13 @@ RECEIVE_DELAY_MAX: int = SAMPLE_EVERY - 1
 ARM_SAMPLE_EVERY: int = SAMPLE_EVERY
 ARM_RECEIVE_DELAY_MAX: int = RECEIVE_DELAY_MAX
 
-ACTION_DELAY_MAX: int = 2
+ACTION_DELAY_MAX: int = 0
 # Ritardo applicazione azione [step fisici]. Campionato U(0, D).
 # Modella: tempo di inferenza della policy.
 # Il joint controller non ha frequenza di campionamento fissa: riceve il comando
 # non appena disponibile (nessun desync aggiuntivo oltre l'inference time).
+# Disattivato (=0): il curriculum degradava bruscamente quando l'action delay
+# diventava effettivo (~dr_factor 0.26); da riabilitare con frame-stacking nell'obs.
 
 # ── Range randomizzazione guadagni attuatori ──────────────────────────────────
 # ±30% attorno ai valori nominali MuJoCo (kp_arm=500, kd_arm=30, kp_wrist=50, kd_wrist=8).
@@ -267,8 +272,7 @@ class PingPongEnvDR(PingPongEnv):
 
     def step(self, action: np.ndarray):
         self._dr_act_buf.append(np.asarray(action, dtype=np.float32))
-        eff_d = int(round(self._dr_factor * self._dr_act_delay_max))
-        d = int(self.np_random.integers(0, eff_d + 1))
+        d = _sample_delay(self.np_random, self._dr_factor, self._dr_act_delay_max)
         return super().step(self._dr_act_buf[-1 - d])
 
     # ── Guadagni attuatori ────────────────────────────────────────────────────
@@ -339,8 +343,9 @@ class PingPongEnvDR(PingPongEnv):
         """
         Sostituisce obs[0:3] e obs[3:6] con posizione e velocità ritardate.
 
-        Desync ~ U_int{0, ..., M-1} step fisici, ricampionato ad ogni chiamata.
         Anchor = recv_delay + desync step fisici fa rispetto all'istante corrente.
+        I delay discreti sono campionati con _sample_delay (interpolazione lineare
+        tra distribuzioni uniformi successive, vedere docstring della funzione).
         """
         buf = self._dr_step_buf
         if len(buf) < buf.maxlen:
@@ -348,10 +353,8 @@ class PingPongEnvDR(PingPongEnv):
 
         # ── Palla ─────────────────────────────────────────────────────────────
         f = self._dr_factor
-        eff_recv   = int(round(f * self._dr_recv))
-        eff_desync = int(round(f * (self._dr_m - 1)))
-        recv:   int = int(self.np_random.integers(0, eff_recv   + 1))
-        desync: int = int(self.np_random.integers(0, eff_desync + 1))
+        recv:   int = _sample_delay(self.np_random, f, self._dr_recv)
+        desync: int = _sample_delay(self.np_random, f, self._dr_m - 1)
         anchor: int = recv + desync
 
         positions = [
@@ -362,7 +365,8 @@ class PingPongEnvDR(PingPongEnv):
 
         eff_noise = f * self._ball_pos_noise_std
         if eff_noise > 0.0:
-            pos_stack = pos_stack + self.np_random.normal(0.0, eff_noise, pos_stack.shape)
+            noise = self.np_random.normal(0.0, eff_noise, pos_stack.shape)
+            pos_stack = pos_stack + np.clip(noise, -3.0 * eff_noise, 3.0 * eff_noise)
 
         pos_corrected = pos_stack - self._dr_grav_corr
         out      = obs.copy()
@@ -372,10 +376,8 @@ class PingPongEnvDR(PingPongEnv):
         # ── Racchetta ──────────────────────────────────────────────────────────
         arm_buf = self._dr_arm_buf
         if len(arm_buf) >= arm_buf.maxlen:
-            eff_arm_recv   = int(round(f * self._dr_arm_recv))
-            eff_arm_desync = int(round(f * (self._dr_arm_m - 1)))
-            arm_recv:   int = int(self.np_random.integers(0, eff_arm_recv   + 1))
-            arm_desync: int = int(self.np_random.integers(0, eff_arm_desync + 1))
+            arm_recv:   int = _sample_delay(self.np_random, f, self._dr_arm_recv)
+            arm_desync: int = _sample_delay(self.np_random, f, self._dr_arm_m - 1)
             arm_anchor: int = arm_recv + arm_desync
             out[6:18] = arm_buf[-1 - arm_anchor].astype(np.float32)
 
@@ -383,6 +385,36 @@ class PingPongEnvDR(PingPongEnv):
 
 
 # ── Utility ────────────────────────────────────────────────────────────────────
+
+def _sample_delay(rng: np.random.Generator, dr_factor: float, d_max: int) -> int:
+    """
+    Campiona un ritardo intero in {0, ..., d_max} con distribuzione che cresce
+    continuamente con dr_factor (interpolazione lineare tra uniformi successive).
+
+    Proprietà chiave per D=d_max:
+        f=0          → sempre 0
+        f=k/D        → U{0,...,k}          (per k intero)
+        f tra k/D e (k+1)/D → interpolazione:
+            con prob α      campiona U{0,...,k+1}
+            con prob (1-α)  campiona U{0,...,k}
+            dove α = f*D - k  (parte frazionaria di f*D)
+
+    Esempi per d_max=2:
+        f=0.00 → P(0)=1
+        f=0.25 → P(0)=3/4, P(1)=1/4
+        f=0.50 → P(0)=P(1)=1/2
+        f=0.75 → P(0)=P(1)=5/12, P(2)=1/6
+        f=1.00 → P(0)=P(1)=P(2)=1/3
+    """
+    if d_max == 0:
+        return 0
+    k_cont = dr_factor * d_max
+    n      = int(k_cont)          # floor
+    alpha  = k_cont - n           # parte frazionaria
+    if rng.random() < alpha:
+        return int(rng.integers(0, n + 2))   # U{0,...,n+1}
+    return int(rng.integers(0, n + 1))       # U{0,...,n}  (= 0 se n==0)
+
 
 def _ls_weights(N: int, dt: float) -> np.ndarray:
     """

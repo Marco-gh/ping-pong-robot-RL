@@ -545,30 +545,35 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
 
 def plot_trajectory_analysis(results: list[dict],
                               save_path: Optional[Path] = None) -> None:
-    """Istogrammi comparativi touched (giallo) vs point (blu) sulle variabili della traiettoria."""
-    touched = [ep for ep in results if ep['outcome'] == 'touched']
-    point   = [ep for ep in results if ep['outcome'] == 'point']
+    """Istogrammi per tre categorie: touched / net_crossed / point."""
+    touched     = [ep for ep in results if ep['outcome'] == 'touched']
+    net_crossed = [ep for ep in results if ep['outcome'] == 'net_crossed']
+    point       = [ep for ep in results if ep['outcome'] == 'point']
 
     if not touched:
         print("Nessun episodio 'touched' — analisi traiettorie saltata.")
         return
 
-    C_T = OUTCOME_COLORS['touched']
-    C_P = OUTCOME_COLORS['point']
+    C_T = '#FF0000'   # rosso  — touched (non supera rete)
+    C_N = '#00CC00'   # verde  — net_crossed (supera rete, no punto)
+    C_P = '#0000FF'   # blu    — point
+    # blending additivo matplotlib: R+G=giallo, R+B=magenta, G+B=ciano, R+G+B=bianco
 
-    def _hist(ax, vals_t, vals_p, xlabel, title, bins=16):
-        ax.hist(vals_t, bins=bins, color=C_T, alpha=0.65,
-                label=f'Touched  (N={len(vals_t)})', density=True)
-        ax.hist(vals_p, bins=bins, color=C_P, alpha=0.65,
-                label=f'Point    (N={len(vals_p)})', density=True)
-        if vals_t:
-            ax.axvline(np.mean(vals_t), color=C_T, linestyle='--', linewidth=1.5, alpha=0.9)
-        if vals_p:
-            ax.axvline(np.mean(vals_p), color=C_P, linestyle='--', linewidth=1.5, alpha=0.9)
+    def _hist(ax, vals_t, vals_n, vals_p, xlabel, title, bins=16):
+        all_vals = vals_t + vals_n + vals_p
+        edges = np.histogram_bin_edges(all_vals, bins=bins) if all_vals else bins
+        for vals, color, label in [
+            (vals_t, C_T, f'Non supera rete  (N={len(vals_t)})'),
+            (vals_n, C_N, f'Supera rete      (N={len(vals_n)})'),
+            (vals_p, C_P, f'Punto            (N={len(vals_p)})'),
+        ]:
+            if vals:
+                ax.hist(vals, bins=edges, color=color, alpha=0.55, label=label, density=True)
+                ax.axvline(np.mean(vals), color=color, linestyle='--', linewidth=1.5, alpha=0.9)
         ax.set_xlabel(xlabel, fontsize=9)
         ax.set_ylabel('Densità', fontsize=9)
         ax.set_title(title, fontsize=10, fontweight='bold')
-        ax.legend(fontsize=8)
+        ax.legend(fontsize=7.5)
         ax.grid(alpha=0.3, linewidth=0.5)
 
     def _vx(ep):
@@ -581,69 +586,81 @@ def plot_trajectory_analysis(results: list[dict],
             return None
         return abs((ep['bounce'][1] - ep['spawn'][1]) / ep['ball_flight_time'])
 
-    fig, axes = plt.subplots(3, 3, figsize=(18, 14), layout='constrained')
+    def _xy_angle(ep):
+        vx_ = _vx(ep)
+        vy_ = _vy_abs(ep)
+        if vx_ is None or vy_ is None or vx_ <= 0:
+            return None
+        return np.degrees(np.arctan2(vy_, vx_))
+
+    fig, axes = plt.subplots(3, 4, figsize=(24, 14), layout='constrained')
+    axes[1, 3].set_visible(False)
+    axes[2, 3].set_visible(False)
     n_total = len(results)
     fig.suptitle(
-        f"Analisi traiettorie  ■ touched (N={len(touched)})  vs  ■ point (N={len(point)})"
+        f"Analisi traiettorie  —  touched={len(touched)}  net_crossed={len(net_crossed)}  point={len(point)}"
         f"  —  {100*len(touched)/n_total:.1f}% degli episodi non supera la rete",
         fontsize=11, fontweight='bold', color='#7d6608',
     )
 
+    def _get(eps, fn):
+        return [v for ep in eps if (v := fn(ep)) is not None]
+
     # ① Flight time
     _hist(axes[0, 0],
-          [ep['ball_flight_time'] for ep in touched if ep['ball_flight_time']],
-          [ep['ball_flight_time'] for ep in point   if ep['ball_flight_time']],
+          _get(touched,     lambda ep: ep['ball_flight_time']),
+          _get(net_crossed, lambda ep: ep['ball_flight_time']),
+          _get(point,       lambda ep: ep['ball_flight_time']),
           'Tempo di volo (s)\n← veloce         lento →', '① Tempo di volo')
 
-    # ② vx in ingresso (spawn → primo rimbalzo)
-    _hist(axes[0, 1],
-          [v for ep in touched if (v := _vx(ep)) is not None],
-          [v for ep in point   if (v := _vx(ep)) is not None],
+    # ② vx
+    _hist(axes[0, 1], _get(touched, _vx), _get(net_crossed, _vx), _get(point, _vx),
           'vx spawn→rimbalzo (m/s)', '② Velocità orizzontale palla (vx)')
 
-    # ③ |vy| laterale
-    _hist(axes[0, 2],
-          [v for ep in touched if (v := _vy_abs(ep)) is not None],
-          [v for ep in point   if (v := _vy_abs(ep)) is not None],
+    # ③ |vy|
+    _hist(axes[0, 2], _get(touched, _vy_abs), _get(net_crossed, _vy_abs), _get(point, _vy_abs),
           '|vy| spawn→rimbalzo (m/s)', '③ Componente laterale palla (|vy|)')
 
-    # ④ Spawn X
+    # ④ Angolo XY
+    _hist(axes[0, 3],
+          _get(touched, _xy_angle), _get(net_crossed, _xy_angle), _get(point, _xy_angle),
+          'Angolo XY (°)\n0° = dritto, 90° = parallelo a Y', '④ Angolo traiettoria nel piano XY')
+
+    # ⑤ Spawn X/Y
     _hist(axes[1, 0],
-          [ep['spawn'][0] for ep in touched if ep['spawn'] is not None],
-          [ep['spawn'][0] for ep in point   if ep['spawn'] is not None],
-          'Spawn X (m)\n← lontano         vicino →', '④ Posizione spawn X')
-
-    # ⑤ Bounce X (distanza dalla rete)
-    _hist(axes[1, 1],
-          [ep['bounce'][0] for ep in touched if ep['bounce'] is not None],
-          [ep['bounce'][0] for ep in point   if ep['bounce'] is not None],
-          'Bounce X (m)\n← rete         fondo →', '⑤ Bounce X sul campo robot')
-
-    # ⑥ Posizione X del contatto racchetta (dove il robot colpisce)
-    cx_t = [ep['second_contact'][0] for ep in touched if ep['second_contact'] is not None]
-    cx_p = [ep['second_contact'][0] for ep in point   if ep['second_contact'] is not None]
-    _hist(axes[1, 2], cx_t, cx_p,
-          'Contact X (m)\n← rete         fondo →',
-          '⑥ Posizione X contatto racchetta')
-
-    # ④b Spawn Y
+          _get(touched, lambda ep: ep['spawn'][0] if ep['spawn'] is not None else None),
+          _get(net_crossed, lambda ep: ep['spawn'][0] if ep['spawn'] is not None else None),
+          _get(point,   lambda ep: ep['spawn'][0] if ep['spawn'] is not None else None),
+          'Spawn X (m)\n← lontano         vicino →', '⑤ Posizione spawn X')
     _hist(axes[2, 0],
-          [ep['spawn'][1] for ep in touched if ep['spawn'] is not None],
-          [ep['spawn'][1] for ep in point   if ep['spawn'] is not None],
-          'Spawn Y (m)\n← sx         dx →', '④b Posizione spawn Y')
+          _get(touched, lambda ep: ep['spawn'][1] if ep['spawn'] is not None else None),
+          _get(net_crossed, lambda ep: ep['spawn'][1] if ep['spawn'] is not None else None),
+          _get(point,   lambda ep: ep['spawn'][1] if ep['spawn'] is not None else None),
+          'Spawn Y (m)\n← sx         dx →', '⑤b Posizione spawn Y')
 
-    # ⑤b Bounce Y
+    # ⑥ Bounce X/Y
+    _hist(axes[1, 1],
+          _get(touched, lambda ep: ep['bounce'][0] if ep['bounce'] is not None else None),
+          _get(net_crossed, lambda ep: ep['bounce'][0] if ep['bounce'] is not None else None),
+          _get(point,   lambda ep: ep['bounce'][0] if ep['bounce'] is not None else None),
+          'Bounce X (m)\n← rete         fondo →', '⑥ Bounce X sul campo robot')
     _hist(axes[2, 1],
-          [ep['bounce'][1] for ep in touched if ep['bounce'] is not None],
-          [ep['bounce'][1] for ep in point   if ep['bounce'] is not None],
-          'Bounce Y (m)\n← sx         dx →', '⑤b Bounce Y sul campo robot')
+          _get(touched, lambda ep: ep['bounce'][1] if ep['bounce'] is not None else None),
+          _get(net_crossed, lambda ep: ep['bounce'][1] if ep['bounce'] is not None else None),
+          _get(point,   lambda ep: ep['bounce'][1] if ep['bounce'] is not None else None),
+          'Bounce Y (m)\n← sx         dx →', '⑥b Bounce Y sul campo robot')
 
-    # ⑥b Contact Y
-    cy_t = [ep['second_contact'][1] for ep in touched if ep['second_contact'] is not None]
-    cy_p = [ep['second_contact'][1] for ep in point   if ep['second_contact'] is not None]
-    _hist(axes[2, 2], cy_t, cy_p,
-          'Contact Y (m)\n← sx         dx →',
-          '⑥b Posizione Y contatto racchetta')
+    # ⑦ Contact X/Y
+    _hist(axes[1, 2],
+          _get(touched, lambda ep: ep['second_contact'][0] if ep['second_contact'] is not None else None),
+          _get(net_crossed, lambda ep: ep['second_contact'][0] if ep['second_contact'] is not None else None),
+          _get(point,   lambda ep: ep['second_contact'][0] if ep['second_contact'] is not None else None),
+          'Contact X (m)\n← rete         fondo →', '⑦ Posizione X contatto racchetta')
+    _hist(axes[2, 2],
+          _get(touched, lambda ep: ep['second_contact'][1] if ep['second_contact'] is not None else None),
+          _get(net_crossed, lambda ep: ep['second_contact'][1] if ep['second_contact'] is not None else None),
+          _get(point,   lambda ep: ep['second_contact'][1] if ep['second_contact'] is not None else None),
+          'Contact Y (m)\n← sx         dx →', '⑦b Posizione Y contatto racchetta')
 
     if save_path:
         out = save_path.parent / f"{save_path.stem}_trajectory_analysis.png"
