@@ -555,36 +555,36 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
 
 def plot_trajectory_analysis(results: list[dict],
                               save_path: Optional[Path] = None) -> None:
-    """Istogrammi per tre categorie: touched / net_crossed / point."""
-    touched     = [ep for ep in results if ep['outcome'] == 'touched']
-    net_crossed = [ep for ep in results if ep['outcome'] == 'net_crossed']
-    point       = [ep for ep in results if ep['outcome'] == 'point']
+    """Istogrammi per tutte le categorie di outcome, stesso schema colori dei grafici scatter."""
+    by_outcome = {k: [ep for ep in results if ep['outcome'] == k] for k in OUTCOME_ORDER}
 
-    if not touched:
-        print("Nessun episodio 'touched' — analisi traiettorie saltata.")
+    if not any(by_outcome.values()):
+        print("Nessun episodio — analisi traiettorie saltata.")
         return
 
-    C_T = '#FF0000'   # rosso  — touched (non supera rete)
-    C_N = '#00CC00'   # verde  — net_crossed (supera rete, no punto)
-    C_P = '#0000FF'   # blu    — point
-    # blending additivo matplotlib: R+G=giallo, R+B=magenta, G+B=ciano, R+G+B=bianco
-
-    def _hist(ax, vals_t, vals_n, vals_p, xlabel, title, bins=16):
-        all_vals = vals_t + vals_n + vals_p
+    def _hist(ax, vals_by_outcome, xlabel, title, bins=16):
+        all_vals = [v for vs in vals_by_outcome.values() for v in vs]
         edges = np.histogram_bin_edges(all_vals, bins=bins) if all_vals else bins
-        for vals, color, label in [
-            (vals_t, C_T, f'Non supera rete  (N={len(vals_t)})'),
-            (vals_n, C_N, f'Supera rete      (N={len(vals_n)})'),
-            (vals_p, C_P, f'Punto            (N={len(vals_p)})'),
-        ]:
-            if vals:
-                ax.hist(vals, bins=edges, color=color, alpha=0.55, label=label, density=True)
-                ax.axvline(np.mean(vals), color=color, linestyle='--', linewidth=1.5, alpha=0.9)
+        for outcome in OUTCOME_ORDER:
+            vals = vals_by_outcome.get(outcome, [])
+            if not vals:
+                continue
+            color = OUTCOME_COLORS[outcome]
+            label = f'{OUTCOME_LABELS[outcome]}  (N={len(vals)})'
+            ax.hist(vals, bins=edges, histtype='step', color=color, linewidth=1.6,
+                    label=label, density=True)
+            ax.axvline(np.mean(vals), color=color, linestyle='--', linewidth=1.2, alpha=0.8)
         ax.set_xlabel(xlabel, fontsize=9)
         ax.set_ylabel('Densità', fontsize=9)
         ax.set_title(title, fontsize=10, fontweight='bold')
         ax.legend(fontsize=7.5)
         ax.grid(alpha=0.3, linewidth=0.5)
+
+    def _get(outcome, fn):
+        return [v for ep in by_outcome[outcome] if (v := fn(ep)) is not None]
+
+    def _vals(fn):
+        return {k: _get(k, fn) for k in OUTCOME_ORDER}
 
     def _vx(ep):
         if ep['spawn'] is None or ep['bounce'] is None or not ep['ball_flight_time']:
@@ -603,73 +603,49 @@ def plot_trajectory_analysis(results: list[dict],
             return None
         return np.degrees(np.arctan2(vy_, vx_))
 
+    n_total = len(results)
+    counts  = {k: len(v) for k, v in by_outcome.items()}
     fig, axes = plt.subplots(3, 4, figsize=(24, 14), layout='constrained')
     axes[1, 3].set_visible(False)
     axes[2, 3].set_visible(False)
-    n_total = len(results)
     fig.suptitle(
-        f"Analisi traiettorie  —  touched={len(touched)}  net_crossed={len(net_crossed)}  point={len(point)}"
-        f"  —  {100*len(touched)/n_total:.1f}% degli episodi non supera la rete",
-        fontsize=11, fontweight='bold', color='#7d6608',
+        '  '.join(f'{OUTCOME_LABELS[k]}: {counts[k]} ({100*counts[k]/n_total:.1f}%)'
+                  for k in OUTCOME_ORDER if counts[k] > 0),
+        fontsize=10, fontweight='bold',
     )
 
-    def _get(eps, fn):
-        return [v for ep in eps if (v := fn(ep)) is not None]
-
     # ① Flight time
-    _hist(axes[0, 0],
-          _get(touched,     lambda ep: ep['ball_flight_time']),
-          _get(net_crossed, lambda ep: ep['ball_flight_time']),
-          _get(point,       lambda ep: ep['ball_flight_time']),
+    _hist(axes[0, 0], _vals(lambda ep: ep['ball_flight_time']),
           'Tempo di volo (s)\n← veloce         lento →', '① Tempo di volo')
 
     # ② vx
-    _hist(axes[0, 1], _get(touched, _vx), _get(net_crossed, _vx), _get(point, _vx),
+    _hist(axes[0, 1], _vals(_vx),
           'vx spawn→rimbalzo (m/s)', '② Velocità orizzontale palla (vx)')
 
     # ③ |vy|
-    _hist(axes[0, 2], _get(touched, _vy_abs), _get(net_crossed, _vy_abs), _get(point, _vy_abs),
+    _hist(axes[0, 2], _vals(_vy_abs),
           '|vy| spawn→rimbalzo (m/s)', '③ Componente laterale palla (|vy|)')
 
     # ④ Angolo XY
-    _hist(axes[0, 3],
-          _get(touched, _xy_angle), _get(net_crossed, _xy_angle), _get(point, _xy_angle),
+    _hist(axes[0, 3], _vals(_xy_angle),
           'Angolo XY (°)\n0° = dritto, 90° = parallelo a Y', '④ Angolo traiettoria nel piano XY')
 
     # ⑤ Spawn X/Y
-    _hist(axes[1, 0],
-          _get(touched, lambda ep: ep['spawn'][0] if ep['spawn'] is not None else None),
-          _get(net_crossed, lambda ep: ep['spawn'][0] if ep['spawn'] is not None else None),
-          _get(point,   lambda ep: ep['spawn'][0] if ep['spawn'] is not None else None),
+    _hist(axes[1, 0], _vals(lambda ep: ep['spawn'][0] if ep['spawn'] is not None else None),
           'Spawn X (m)\n← lontano         vicino →', '⑤ Posizione spawn X')
-    _hist(axes[2, 0],
-          _get(touched, lambda ep: ep['spawn'][1] if ep['spawn'] is not None else None),
-          _get(net_crossed, lambda ep: ep['spawn'][1] if ep['spawn'] is not None else None),
-          _get(point,   lambda ep: ep['spawn'][1] if ep['spawn'] is not None else None),
+    _hist(axes[2, 0], _vals(lambda ep: ep['spawn'][1] if ep['spawn'] is not None else None),
           'Spawn Y (m)\n← sx         dx →', '⑤b Posizione spawn Y')
 
     # ⑥ Bounce X/Y
-    _hist(axes[1, 1],
-          _get(touched, lambda ep: ep['bounce'][0] if ep['bounce'] is not None else None),
-          _get(net_crossed, lambda ep: ep['bounce'][0] if ep['bounce'] is not None else None),
-          _get(point,   lambda ep: ep['bounce'][0] if ep['bounce'] is not None else None),
+    _hist(axes[1, 1], _vals(lambda ep: ep['bounce'][0] if ep['bounce'] is not None else None),
           'Bounce X (m)\n← rete         fondo →', '⑥ Bounce X sul campo robot')
-    _hist(axes[2, 1],
-          _get(touched, lambda ep: ep['bounce'][1] if ep['bounce'] is not None else None),
-          _get(net_crossed, lambda ep: ep['bounce'][1] if ep['bounce'] is not None else None),
-          _get(point,   lambda ep: ep['bounce'][1] if ep['bounce'] is not None else None),
+    _hist(axes[2, 1], _vals(lambda ep: ep['bounce'][1] if ep['bounce'] is not None else None),
           'Bounce Y (m)\n← sx         dx →', '⑥b Bounce Y sul campo robot')
 
     # ⑦ Contact X/Y
-    _hist(axes[1, 2],
-          _get(touched, lambda ep: ep['second_contact'][0] if ep['second_contact'] is not None else None),
-          _get(net_crossed, lambda ep: ep['second_contact'][0] if ep['second_contact'] is not None else None),
-          _get(point,   lambda ep: ep['second_contact'][0] if ep['second_contact'] is not None else None),
+    _hist(axes[1, 2], _vals(lambda ep: ep['second_contact'][0] if ep['second_contact'] is not None else None),
           'Contact X (m)\n← rete         fondo →', '⑦ Posizione X contatto racchetta')
-    _hist(axes[2, 2],
-          _get(touched, lambda ep: ep['second_contact'][1] if ep['second_contact'] is not None else None),
-          _get(net_crossed, lambda ep: ep['second_contact'][1] if ep['second_contact'] is not None else None),
-          _get(point,   lambda ep: ep['second_contact'][1] if ep['second_contact'] is not None else None),
+    _hist(axes[2, 2], _vals(lambda ep: ep['second_contact'][1] if ep['second_contact'] is not None else None),
           'Contact Y (m)\n← sx         dx →', '⑦b Posizione Y contatto racchetta')
 
     if save_path:
@@ -704,7 +680,7 @@ def main() -> None:
                         help='Apre il viewer MuJoCo (forza n-envs=1)')
     parser.add_argument('--realtime-factor', type=float, default=1.0,
                         help='Fattore velocità rendering: 1.0=real-time, 0.5=metà, 0.0=illimitato')
-    parser.add_argument('--env-version', default='v1', choices=['v1', 'v2'],
+    parser.add_argument('--env-version', default='v2', choices=['v1', 'v2'],
                         help='Versione env: v1=PingPongEnv (originale), v2=PingPongEnvV2 (reward ridisegnata)')
     parser.add_argument('--dr', action='store_true', default=False,
                         help='Usa PingPongEnvDR (osservazioni ritardate) invece di PingPongEnv')
