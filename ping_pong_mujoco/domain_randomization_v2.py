@@ -100,7 +100,8 @@ from typing import Optional, Tuple
 import mujoco
 import numpy as np
 
-from ping_pong_mujoco.ping_pong_env import PingPongEnv, _quat_to_rpy
+from ping_pong_mujoco.ping_pong_env import _quat_to_rpy
+from ping_pong_mujoco.ping_pong_env_v2 import PingPongEnvV2
 
 
 # ── Iperparametri DR ───────────────────────────────────────────────────────────
@@ -154,7 +155,7 @@ WRIST_KD_RANGE: Tuple[float, float] = (5.6,   10.4)    # nominal 8   ±30%
 BALL_POS_NOISE_STD: float = 0.003  # [m] σ rumore gaussiano isotropo per asse (telecamera stereo dedicata)
 
 
-class PingPongEnvDR(PingPongEnv):
+class PingPongEnvDR(PingPongEnvV2):
     """
     PingPongEnv con osservazioni ritardate, azioni ritardate e dinamiche PID randomizzate.
 

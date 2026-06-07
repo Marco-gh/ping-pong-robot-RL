@@ -539,6 +539,18 @@ class PingPongEnvV2(gym.Env):
 
         prev_pos = _data.sensordata[self._sl_ball_pos].copy()
 
+        _rendering = self.render_mode == "human"
+        _do_rt     = _rendering and self._realtime_factor > 0.0
+        if _do_rt:
+            _t_ff   = time.monotonic()
+            _sim_t0 = float(_data.time)
+
+        # Posizione di reward già determinata dall'incrocio del piano tavolo;
+        # se stiamo renderizzando continuiamo la simulazione fino all'atterraggio
+        # fisico per non congelare la palla a mezz'aria.
+        _reward_xy:   Optional[np.ndarray] = None
+        _reward_type: str                  = ""
+
         for _ in range(_FF_MAX_STEPS):
             mujoco.mj_step(_model, _data)
             ball_pos = _data.sensordata[self._sl_ball_pos]
@@ -549,26 +561,44 @@ class PingPongEnvV2(gym.Env):
                 if g1 == _ball_id or g2 == _ball_id:
                     other = g2 if g1 == _ball_id else g1
                     if other == _opp_id:
-                        return ball_pos[:2].copy(), "opp_table"
+                        if _reward_xy is None:
+                            return ball_pos[:2].copy(), "opp_table"
+                        return _reward_xy, _reward_type
                     if other == _own_id:
-                        return ball_pos[:2].copy(), "own_table"
+                        if _reward_xy is None:
+                            return ball_pos[:2].copy(), "own_table"
+                        return _reward_xy, _reward_type
 
             # intersezione con il piano z = TABLE_Z sul lato avversario:
             # misura dove la palla avrebbe attraversato il piano del tavolo,
             # indipendentemente da dove atterrerebbe al pavimento.
-            if ball_pos[0] < 0.0 and prev_pos[2] > TABLE_Z >= ball_pos[2]:
+            if _reward_xy is None and ball_pos[0] < 0.0 and prev_pos[2] > TABLE_Z >= ball_pos[2]:
                 alpha   = (prev_pos[2] - TABLE_Z) / (prev_pos[2] - ball_pos[2])
                 x_cross = float(prev_pos[0] + alpha * (ball_pos[0] - prev_pos[0]))
                 y_cross = float(prev_pos[1] + alpha * (ball_pos[1] - prev_pos[1]))
-                return np.array([x_cross, y_cross], dtype=np.float32), "floor"
+                if not _rendering:
+                    return np.array([x_cross, y_cross], dtype=np.float32), "floor"
+                _reward_xy   = np.array([x_cross, y_cross], dtype=np.float32)
+                _reward_type = "floor"
 
             if ball_pos[2] < OOB_Z[0]:
+                if _reward_xy is not None:
+                    return _reward_xy, _reward_type
                 return ball_pos[:2].copy(), "floor"
 
             if (ball_pos[0] < OOB_X[0] or ball_pos[0] > OOB_X[1] or
                     ball_pos[1] < OOB_Y[0] or ball_pos[1] > OOB_Y[1] or
                     ball_pos[2] > OOB_Z[1]):
+                if _reward_xy is not None:
+                    return _reward_xy, _reward_type
                 return ball_pos[:2].copy(), "oob"
+
+            if _rendering:
+                self.render()
+                if _do_rt:
+                    gap = (_data.time - _sim_t0) / self._realtime_factor - (time.monotonic() - _t_ff)
+                    if gap > 0:
+                        time.sleep(gap)
 
             prev_pos = ball_pos.copy()
 

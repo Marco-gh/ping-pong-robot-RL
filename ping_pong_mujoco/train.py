@@ -244,9 +244,10 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "render_eval": True,
         "realtime_factor": 1,
         "eval_episodes": 20,
-        "model": "models_mujoco/sac_cartesian5_backup/best_model.zip",
+        "model": "models_mujoco/sac_cartesian7/best_model.zip",
         "action_mode": "cartesian",
         "algo": "sac",
+        "env_version": "v2",
     },
     "eval_sac": {
         "eval": True,
@@ -271,7 +272,7 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "algo": "ddpg",
     },
     "train_sac_cartesian_v2": {
-        "timesteps": 600_000,
+        "timesteps": 500_000,
         "device": "cuda",
         "n_envs": 8,
         "n_eval_envs": 4,
@@ -415,6 +416,50 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "dr_v2_factor_end": 0.3,
         "dr_v2_end_fraction": 0.75,
         "best_model_criterion": "reward",
+    },
+    # Fine-tuning sac_cartesian7 → nuova cartella, pesi+VecNormalize+buffer caricati,
+    # episode tracking azzerato (nuovo run pulito).
+    "finetune_sac_dr_v2": {
+        "timesteps": 1_000_000,
+        "device": "cuda",
+        "n_envs": 8,
+        "n_eval_envs": 4,
+        "vec_env": "subproc",
+        "batch_size": 512,
+        "buffer_size": 500_000,
+        "learning_starts": 0,
+        "learning_rate": 3e-4,
+        "end_learning_rate": 3e-4,
+        "lr_schedule": False,
+        "train_freq": 1,
+        "train_unit": "step",
+        "gradient_steps": -1,
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 50_000,
+        "eval_episodes": 1000,
+        "realtime_factor": 0.0,
+        "action_mode": "cartesian",
+        "algo": "sac",
+        "env_version": "v2",
+        "model": "models_mujoco/sac_cartesian7/best_model.zip",
+        "resume": False,
+        "finetune": True,
+        "curriculum": False,
+        "curriculum_start_difficulty": 1.0,
+        "curriculum_end_difficulty": 1.0,
+        "curriculum_end_fraction": 1.0,
+        "dr_v2_train": True,
+        "dr_v2_eval": True,
+        "dr_v2_factor_start": 0.0,
+        "dr_v2_factor_end": 1.0,
+        "dr_v2_end_fraction": 0.7,
+        "dr_v2_eval_factor": 1.0,
+        "best_model_criterion": "success_rate",
+        "reset_replay_buffer": False,
     },
 }
 
@@ -980,6 +1025,22 @@ def train(args: argparse.Namespace) -> None:
                 train_env.ret_rms = RunningMeanStd(shape=())
                 train_env.ret     = np.zeros(train_env.num_envs, dtype=np.float64)
                 print("Reset reward normalization statistics (obs stats preserved)")
+        elif getattr(args, "finetune", False) and args.model:
+            _ft_dir = Path(args.model).parent if Path(args.model).is_file() else Path(args.model)
+            _ft_vn  = _ft_dir / "vecnormalize.pkl"
+            if _ft_vn.exists():
+                train_env = VecNormalize.load(str(_ft_vn), train_env)
+                train_env.training    = True
+                train_env.norm_reward = True
+                eval_env  = VecNormalize.load(str(_ft_vn), eval_env)
+                eval_env.training    = False
+                eval_env.norm_reward = False
+                print(f"Fine-tune: VecNormalize caricato da {_ft_vn}")
+            else:
+                print(f"Fine-tune: vecnormalize.pkl non trovato in {_ft_dir}, partenza da zero.")
+                train_env = VecNormalize(train_env, norm_obs=True, norm_reward=True, clip_obs=10.0)
+                eval_env  = VecNormalize(eval_env,  norm_obs=True, norm_reward=False,
+                                         training=False, clip_obs=10.0)
         else:
             train_env = VecNormalize(train_env, norm_obs=True, norm_reward=True, clip_obs=10.0)
             eval_env  = VecNormalize(eval_env,  norm_obs=True, norm_reward=False,
@@ -1078,10 +1139,33 @@ def train(args: argparse.Namespace) -> None:
 
     if not args.resume or not resume_dir:
         AlgoCls = SAC if args.algo == "sac" else DDPG
-        create_kwargs = dict(policy="MlpPolicy", env=train_env, device=args.device, **algo_kwargs)
-        if action_noise is not None:
-            create_kwargs["action_noise"] = action_noise
-        model = AlgoCls(**create_kwargs)
+        if getattr(args, "finetune", False) and args.model:
+            _ft_path = Path(args.model)
+            _ft_dir  = _ft_path.parent if _ft_path.is_file() else _ft_path
+            load_kw  = dict(env=train_env, learning_rate=lr_value, device=args.device)
+            if action_noise is not None:
+                load_kw["action_noise"] = action_noise
+            model = AlgoCls.load(str(_ft_path.with_suffix("")), **load_kw)
+
+            # Replay buffer dalla sorgente
+            _rb_names = ["best_replay_buffer.pkl", "latest_replay_buffer.pkl"]
+            rb_path = next((_ft_dir / n for n in _rb_names if (_ft_dir / n).exists()), None)
+            if rb_path and not getattr(args, "reset_replay_buffer", False):
+                model.load_replay_buffer(str(rb_path))
+                print(f"Fine-tune: replay buffer caricato — {model.replay_buffer.size()} transizioni")
+            else:
+                print("Fine-tune: buffer non trovato o reset richiesto — buffer vuoto.")
+
+            # Reset episode tracking; pesi e buffer rimangono intatti
+            model.num_timesteps = 0
+            model._episode_num  = 0
+            model.learning_starts = 0  # buffer già popolato, niente esplorazione random iniziale
+            print(f"Fine-tuning da {_ft_path.name} — episode tracking azzerato, learning_starts=0")
+        else:
+            create_kwargs = dict(policy="MlpPolicy", env=train_env, device=args.device, **algo_kwargs)
+            if action_noise is not None:
+                create_kwargs["action_noise"] = action_noise
+            model = AlgoCls(**create_kwargs)
 
     print(f"Model running on device: {model.device}")
 
@@ -1433,6 +1517,9 @@ def main() -> None:
                         help="dr_factor fisso per l'eval env [0,1]; default 1.0")
     parser.add_argument("--dr-v2-end-fraction", type=float, default=1.0,
                         help="Frazione di timestep entro cui completare la rampa DR v2")
+    parser.add_argument("--finetune",            action="store_true", default=False,
+                        help="Carica pesi+VecNormalize+buffer da --model in una nuova cartella, "
+                             "azzerando il tracciamento degli episodi (num_timesteps, ep_info_buffer)")
     # Legacy --eval flag: delegates to evaluate.py (kept for preset backward compat)
     parser.add_argument("--eval",               action="store_true")
     parser.add_argument("--two-player",         action="store_true")
