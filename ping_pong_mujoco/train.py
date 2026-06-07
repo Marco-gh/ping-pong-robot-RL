@@ -243,7 +243,7 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "render_eval": True,
         "realtime_factor": 1,
         "eval_episodes": 20,
-        "model": "models_mujoco/sac_cartesian5/best_model.zip",
+        "model": "models_mujoco/sac_cartesian5_backup/best_model.zip",
         "action_mode": "cartesian",
         "algo": "sac",
     },
@@ -251,11 +251,13 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "eval": True,
         "render_eval": False,
         "realtime_factor": 0.0,
-        "n_eval_envs": 8,
+        "n_eval_envs": 1,
         "eval_episodes": 1000,
         "model": "models_mujoco/sac_cartesian5/best_model.zip",
         "action_mode": "cartesian",
         "algo": "sac",
+        "dr_v2_eval": True,
+        "dr_v2_eval_factor": 0.3,
     },
     "eval_ddpg": {
         "eval": True,
@@ -304,6 +306,7 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "dr_v2_factor_start": 0.0,
         "dr_v2_factor_end": 0.3,
         "dr_v2_end_fraction": 1,
+        "dr_v2_eval_factor": 1.0,
         "best_model_criterion": "success_rate",
         "reset_replay_buffer": False,
     },
@@ -806,7 +809,7 @@ def train(args: argparse.Namespace) -> None:
     if args.resume:
         if args.model:
             resume_dir = Path(args.model).resolve()
-            if resume_dir.is_file():
+            if resume_dir.is_file() or resume_dir.suffix == ".zip":
                 resume_dir = resume_dir.parent
             if resume_dir.name == "checkpoints":
                 resume_dir = resume_dir.parent
@@ -854,7 +857,7 @@ def train(args: argparse.Namespace) -> None:
     # ── Environments ──────────────────────────────────────────────────────
     init_difficulty    = args.curriculum_start_difficulty if args.curriculum else 1.0
     dr_v2_train_factor = getattr(args, "dr_v2_factor_start", 0.0) if dr_v2_train else None
-    dr_v2_eval_factor  = getattr(args, "dr_v2_factor_end",   1.0) if dr_v2_eval  else None
+    dr_v2_eval_factor  = getattr(args, "dr_v2_eval_factor",  1.0) if dr_v2_eval  else None
     train_env_fns = [
         make_env_fn(i, run_dir, args, difficulty=init_difficulty, dr_v2_factor=dr_v2_train_factor)
         for i in range(args.n_envs)
@@ -1153,10 +1156,16 @@ def evaluate(args: argparse.Namespace) -> None:
         )
     eps_per_env = n_eps // n_envs
 
-    print(f"Evaluating: {model_path}  [{n_envs} envs × {eps_per_env} ep = {n_eps} ep total]")
+    dr_v2_factor = (
+        getattr(args, "dr_v2_eval_factor", 1.0)
+        if getattr(args, "dr_v2_eval", False) else None
+    )
+    print(f"Evaluating: {model_path}  [{n_envs} envs × {eps_per_env} ep = {n_eps} ep total]"
+          + (f"  DR factor={dr_v2_factor:.2f}" if dr_v2_factor is not None else ""))
 
     fns = [
-        make_env_fn(42 + i, run_dir=run_dir, args=args, render=(rendering and i == 0))
+        make_env_fn(42 + i, run_dir=run_dir, args=args, render=(rendering and i == 0),
+                    dr_v2_factor=dr_v2_factor)
         for i in range(n_envs)
     ]
     env = SubprocVecEnv(fns) if n_envs > 1 else DummyVecEnv(fns)
@@ -1340,6 +1349,8 @@ def main() -> None:
                         help="dr_factor iniziale per CurriculumDRCallback [0,1]")
     parser.add_argument("--dr-v2-factor-end",   type=float, default=1.0,
                         help="dr_factor finale per CurriculumDRCallback [0,1]")
+    parser.add_argument("--dr-v2-eval-factor",  type=float, default=1.0,
+                        help="dr_factor fisso per l'eval env [0,1]; default 1.0")
     parser.add_argument("--dr-v2-end-fraction", type=float, default=1.0,
                         help="Frazione di timestep entro cui completare la rampa DR v2")
     # Legacy --eval flag: delegates to evaluate.py (kept for preset backward compat)
