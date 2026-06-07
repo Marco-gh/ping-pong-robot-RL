@@ -714,7 +714,7 @@ class CurriculumCallback(BaseCallback):
             t = (progress - self._warmup) / (self._end - self._warmup)
             d = self._start_difficulty + t * (self._end_difficulty - self._start_difficulty)
 
-        if abs(d - self._current_difficulty) >= 0.01:
+        if abs(d - self._current_difficulty) >= 0.01 or (d == self._end_difficulty and self._current_difficulty != self._end_difficulty):
             self._apply(d)
         self.logger.record("curriculum/difficulty", self._current_difficulty)
         return True
@@ -766,7 +766,7 @@ class CurriculumDRCallback(BaseCallback):
             t = (progress - self._warmup) / (self._end_fraction - self._warmup)
             f = self._start + t * (self._end - self._start)
 
-        if abs(f - self._current) >= 0.01:
+        if abs(f - self._current) >= 0.01 or (f == self._end and self._current != self._end):
             self._apply(f)
         self.logger.record("curriculum/dr_factor", self._current)
         return True
