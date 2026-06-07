@@ -102,9 +102,14 @@ _SPAWN_Y  = (-0.60,  0.60)
 _SPAWN_Z  = (TABLE_Z + 0.02, TABLE_Z + 1.00)  # height in the flight arc above opponent side
 _LAND_X   = (0.10, 1.20)            # target landing on robot's half (table_own)
 _LAND_Y   = (-0.60, 0.60)
-_T_FLIGHT = (0.30, 0.65)            # time of flight spawn→landing [s]
+_T_FLIGHT = (0.35, 0.65)            # time of flight spawn→landing [s]
 LAUNCH_SPIN = 25.0                   # max angular speed [rad/s]
 _G = 9.81
+_VX_MIN      = 0.4                  # min forward velocity [m/s]
+_VX_MAX      = 5.5                  # max forward velocity [m/s]
+_SPEED_MAX   = 7.5                  # max total ball speed [m/s]
+_MAX_XY_DEG  = 50.0                 # max angle from X axis in XY plane [deg]: evita traiettorie quasi parallele all'asse Y
+_TAN_MAX_XY  = np.tan(np.radians(_MAX_XY_DEG))
 
 # IK home configuration [waist, shoulder, elbow, x_wrist, y_wrist, z_wrist]
 # waist=0: arm faces the field; racket ≈ (0.75, 0, 1.09) — center field, 33 cm above table
@@ -615,9 +620,11 @@ class PingPongEnv(gym.Env):
             vy = (yT - y0) / t
             vz = (TABLE_Z - z0) / t + 0.5 * _G * t
 
-            if not (0.4 <= vx <= 7.0):
+            if not (_VX_MIN <= vx <= _VX_MAX):
                 continue
-            if np.sqrt(vx**2 + vy**2 + vz**2) > 9.0:
+            if np.sqrt(vx**2 + vy**2 + vz**2) > _SPEED_MAX:
+                continue
+            if abs(vy) > vx * _TAN_MAX_XY:
                 continue
 
             # Net clearance: z at x=0 must clear the net top
