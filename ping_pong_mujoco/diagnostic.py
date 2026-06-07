@@ -31,6 +31,7 @@ PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from ping_pong_mujoco.ping_pong_env import PingPongEnv, TABLE_OWN_X, TABLE_OPP_X, TABLE_Y
+from ping_pong_mujoco.ping_pong_env_v2 import PingPongEnvV2
 
 # ── Outcome ───────────────────────────────────────────────────────────────────
 OUTCOME_ORDER = ['not_touched', 'arm_foul', 'edge_hit', 'touched', 'net_crossed', 'point']
@@ -104,11 +105,20 @@ def _update_buf(buf: dict, info: dict, reward: float) -> None:
     if info.get('landing_pos') is not None:
         buf['landing']      = np.array(info['landing_pos'], dtype=float)
         buf['landing_type'] = info.get('landing_type', '')
-    if 'r_contact'   in info: buf['had_contact'] = True
-    if 'penalty_arm' in info: buf['arm_hit']     = True
-    if info.get('edge_hit'):  buf['edge_hit']    = True
-    if 'r_net_cross' in info: buf['net_crossed'] = True
-    if info.get('success'):   buf['success']     = True
+    if 'r_contact' in info:
+        buf['had_contact'] = True
+    # arm foul: V1 usa 'penalty_arm'; V2 traccia via second_contact_type='arm'
+    if 'penalty_arm' in info or info.get('second_contact_type') == 'arm':
+        buf['arm_hit'] = True
+    if info.get('edge_hit'):
+        buf['edge_hit'] = True
+    # net_crossed: V1 usa 'r_net_cross'; V2: landing_pos[0]<0 (lato avversario) e non è punto
+    if 'r_net_cross' in info:
+        buf['net_crossed'] = True
+    elif info.get('landing_pos') is not None and float(info['landing_pos'][0]) < 0 and not info.get('success'):
+        buf['net_crossed'] = True
+    if info.get('success'):
+        buf['success'] = True
 
 
 _SYM = {'point': '✓', 'net_crossed': '↗', 'touched': '~',
@@ -694,6 +704,8 @@ def main() -> None:
                         help='Apre il viewer MuJoCo (forza n-envs=1)')
     parser.add_argument('--realtime-factor', type=float, default=1.0,
                         help='Fattore velocità rendering: 1.0=real-time, 0.5=metà, 0.0=illimitato')
+    parser.add_argument('--env-version', default='v1', choices=['v1', 'v2'],
+                        help='Versione env: v1=PingPongEnv (originale), v2=PingPongEnvV2 (reward ridisegnata)')
     parser.add_argument('--dr', action='store_true', default=False,
                         help='Usa PingPongEnvDR (osservazioni ritardate) invece di PingPongEnv')
     parser.add_argument('--dr-factor', type=float, default=1.0,
@@ -720,6 +732,9 @@ def main() -> None:
         from ping_pong_mujoco.domain_randomization_v2 import PingPongEnvDR
         EnvClass = PingPongEnvDR
         print(f'DR attivo → PingPongEnvDR (dr_factor={args.dr_factor:.2f})')
+    elif args.env_version == 'v2':
+        EnvClass = PingPongEnvV2
+        print('Env: PingPongEnvV2 (reward ridisegnata)')
     else:
         EnvClass = PingPongEnv
 
