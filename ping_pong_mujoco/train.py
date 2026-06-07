@@ -44,6 +44,7 @@ from stable_baselines3.common.noise import NormalActionNoise
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 from ping_pong_mujoco.ping_pong_env import PingPongEnv
+from ping_pong_mujoco.ping_pong_env_v2 import PingPongEnvV2
 from two_player_env import TwoPlayerPingPongEnv
 
 
@@ -268,6 +269,40 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "model": "models_mujoco/cartesian6/best_model.zip",
         "action_mode": "cartesian",
         "algo": "ddpg",
+    },
+    "train_sac_cartesian_v2": {
+        "timesteps": 2_000_000,
+        "device": "cuda",
+        "n_envs": 8,
+        "n_eval_envs": 4,
+        "vec_env": "subproc",
+        "batch_size": 512,
+        "buffer_size": 500_000,
+        "learning_starts": 10_000,
+        "learning_rate": 3e-4,
+        "end_learning_rate": 3e-4,
+        "lr_schedule": False,
+        "train_freq": 1,
+        "train_unit": "step",
+        "gradient_steps": -1,
+        "normalize": True,
+        "max_episode_steps": 500,
+        "control_freq_hz": 50,
+        "sim_freq_hz": 1000,
+        "checkpoint_freq": 50_000,
+        "eval_freq": 50_000,
+        "eval_episodes": 1000,
+        "realtime_factor": 0.0,
+        "action_mode": "cartesian",
+        "algo": "sac",
+        "env_version": "v2",
+        "model": None,
+        "resume": False,
+        "curriculum": True,
+        "curriculum_start_difficulty": 0.0,
+        "curriculum_end_difficulty": 1.0,
+        "curriculum_end_fraction": 0.7,
+        "best_model_criterion": "success_rate",
     },
     # Fine-tuning con DR v2 (ritardi, rumore, guadagni) partendo dal modello trained.
     "train_sac_dr_v2": {
@@ -720,8 +755,10 @@ def make_env(seed: int = 0, render: bool = False, realtime_factor: float = 0.0,
              max_episode_steps: int = 500,
              control_freq_hz: int = 50,
              sim_freq_hz: int = 1000,
-             difficulty: float = 1.0) -> PingPongEnv:
-    env = PingPongEnv(
+             difficulty: float = 1.0,
+             env_version: str = "v1") -> Monitor:
+    EnvCls = PingPongEnvV2 if env_version == "v2" else PingPongEnv
+    env = EnvCls(
         max_episode_steps = max_episode_steps,
         control_freq_hz   = control_freq_hz,
         sim_freq_hz       = sim_freq_hz,
@@ -771,6 +808,7 @@ def make_env_fn(
             control_freq_hz=args.control_freq_hz,
             sim_freq_hz=args.sim_freq_hz,
             difficulty=difficulty,
+            env_version=getattr(args, "env_version", "v1"),
         )
         return env
     return _factory
@@ -835,6 +873,7 @@ def train(args: argparse.Namespace) -> None:
     print("=" * 60)
     print(f"  Ping Pong Robot — {args.algo.upper()} Training")
     print(f"  Run name    : {run_name}")
+    print(f"  Env version : {getattr(args, 'env_version', 'v1').upper()}")
     print(f"  Action mode : {args.action_mode}")
     print(f"  Device      : {args.device}")
     print(f"  Vec env     : {args.vec_env} ({args.n_envs} train envs, {args.n_eval_envs} eval envs)")
@@ -1340,6 +1379,10 @@ def main() -> None:
     parser.add_argument("--best-model-criterion", type=str, default="reward",
                         choices=["reward", "success_rate"],
                         help="Criterio per salvare best_model: 'reward' (mean return) o 'success_rate'")
+    parser.add_argument("--env-version",          type=str,   default="v1",
+                        choices=["v1", "v2"],
+                        help="Versione dell'env reward: v1=PingPongEnv (originale), "
+                             "v2=PingPongEnvV2 (reward ridisegnata)")
     # ── Domain Randomization v2 (ritardi, rumore, guadagni) ───────────────
     parser.add_argument("--dr-v2-train",        action="store_true", default=False,
                         help="Usa PingPongEnvDR v2 per il training")
