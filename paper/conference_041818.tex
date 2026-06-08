@@ -301,27 +301,105 @@ to split the 6-DOF problem into a 3-DOF position sub-problem
 % ──────────────────────────────────────────────────────────────────────────────
 \section{Learning Approach}
 
+\subsection{Training Setup}
+\label{sec:pipeline}
+
+\subsubsection{Algorithm}
+All policies are trained with SAC \cite{haarnoja2018sac} via
+Stable-Baselines3 \cite{sb3}.
+The network is an MLP with architecture $[400, 300]$ for both actor
+and critic.
+Hyperparameters are in Table~\ref{tab:sac}.
+Observations and rewards are normalized online.
+Training uses 8 parallel environments; evaluation uses 4--8
+environments with a fixed seed (42).
+The best model is selected by success rate on periodic evaluation.
+
+\begin{table}[t]
+\centering
+\caption{SAC hyperparameters}
+\label{tab:sac}
+\begin{tabular}{lc}
+\toprule
+Hyperparameter & Value \\
+\midrule
+Architecture (actor and critic) & MLP $[400,\,300]$ \\
+Entropy coefficient $\alpha$ & adaptive \\
+Discount $\gamma$ & 0.99 \\
+Soft update $\tau$ & 0.005 \\
+Batch size & 512 \\
+Replay buffer & 500\,K \\
+Learning rate $\eta$ & $3 \times 10^{-4}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Training procedure}
+\label{sec:phases}
+All policies first undergo base training, then DR fine-tuning; each
+stage is run independently for the two action modalities.
+
+\textbf{Base training --- difficulty curriculum.}
+Training starts from scratch without DR.
+The difficulty $d$ increases linearly from 0 to 1 over the session,
+progressing from slow, predictable trajectories to full speed and
+spin.
+Joint-space mode requires a longer base training than Cartesian mode
+due to the greater complexity of exploration.
+
+\textbf{DR fine-tuning.}
+Starting from the base training best checkpoint, the DR factor $f$ (Section~\ref{sec:dr}) is
+brought from 0 to 1 during the first portion of the session (60\% of
+steps for Cartesian, 100\% for joint-space).
+The gradual ramp avoids destabilizing a converged policy.
+We evaluate two variants of DR fine-tuning.
+
+\textbf{DR fine-tuning without frame stacking (+DR).}
+The policy is fine-tuned with DR using the same 18- or 24-dimensional
+observation as in base training.
+While this improves robustness to gain and friction perturbations, the
+policy receives a single delayed observation at each step with no
+access to prior states, limiting its ability to compensate for
+perception delays.
+
+\textbf{DR fine-tuning with frame stacking (+DR+FS).}
+To address this limitation, we augment the observation with
+$n_{\mathrm{stack}} = 4$ stacked frames, expanding it from 18 to 72
+dimensions (Cartesian) or from 24 to 96 (joint-space), so that the
+policy can infer ball velocity and acceleration from the history of
+delayed observations.
+Because the expanded input layer is incompatible with the base
+training weights, a \emph{network surgery} procedure is applied: the
+new first layer is initialized to zero and the base policy weights are
+copied into the slot corresponding to the last frame.
+At the first training step the policy thus behaves identically to the
+pre-trained model and gradually learns to exploit the additional
+history.
+The entropy coefficient $\alpha$ is also transferred to prevent
+entropic overshooting at the start of fine-tuning.
+The DR curriculum follows the same ramp as the +DR variant.
+
 \subsection{Reward Function}
 
 The MuJoCo reward is designed as a short sequence of non-negative
 milestones, so that each qualitative improvement in the rally is worth
 substantially more than the previous one.
+Numerical values are in Table~\ref{tab:reward}.
 
 \subsubsection{Approach reward}
-Before contact, the agent receives a small dense reward for reducing
-the ball--racket distance between two consecutive control steps,
-scaled by a factor. The term is one-sided: moving closer is rewarded,
-while moving away simply gives no shaping reward.  This provides a
-useful interception gradient without dominating the outcome-based
-signal.
+Before contact, the agent receives a small dense reward $W_A$ for
+reducing the ball--racket distance between two consecutive control
+steps. The term is one-sided: moving closer is rewarded, while moving
+away gives no shaping reward. This provides a useful interception
+gradient without dominating the outcome-based signal.
 
 \subsubsection{Contact reward}
 The next milestone is the first legal racket contact, allowed only
 after the ball has bounced on the robot side.  Contacts before this
 bounce terminate the episode as fouls.  The contact normal is then
-projected onto the racket cylinder axis to reject rim hits. If the the
-hit is invalid and receives zero reward. A valid flat-face hit receives
-the contact bonus.
+projected onto the racket cylinder axis to reject rim hits: a rim
+contact receives zero reward, while a flat-face contact earns the
+contact bonus $W_C$.
 
 \subsubsection{Outcome reward}
 After a valid flat-face hit, the simulator is advanced internally
@@ -332,14 +410,40 @@ contact transition.  This avoids diluting the learning signal over
 uncontrolled post-impact frames and keeps credit assignment focused on
 the pre-contact action.
 
-The landing term is an exponential score based on the miss distance
-from the opponent's table, with maximum value for a predicted in-table
-landing.  Near misses are evaluated at the table-height crossing point,
-so shots passing just outside the table are still distinguished from
-poor returns.  If the ball remains on the robot side, the miss distance
-is increased by the net height above the table.  A
-physical landing on the opponent's table adds the point bonus,
-making the hierarchy: contact, close miss, successful return.
+The landing term $W_L \cdot e^{-d_\mathrm{miss}/\sigma}$ is an
+exponential score based on the miss distance $d_\mathrm{miss}$ from
+the opponent's table, with standard deviation $\sigma$.
+Near misses are evaluated at the table-height crossing point, so shots
+passing just outside the table are still distinguished from poor
+returns.
+If the ball remains on the robot side, $d_\mathrm{miss}$ is increased
+by the net penalty $\Delta_\mathrm{net}$.
+A physical landing on the opponent's table adds the point bonus $W_P$,
+making the hierarchy: contact ($W_C$), close miss ($W_C + W_L\,e^{-d/\sigma}$),
+successful return ($W_C + W_L + W_P$).
+
+\begin{table}[t]
+\centering
+\caption{Reward function parameters}
+\label{tab:reward}
+\begin{tabular}{llc}
+\toprule
+Symbol & Description & Value \\
+\midrule
+\multicolumn{3}{l}{\textit{Reward weights}} \\
+\midrule
+$W_A$ & Approach weight (per metre) & 8 \\
+$W_C$ & Flat-face contact bonus & 80 \\
+$W_L$ & Landing Gaussian weight & 1000 \\
+$W_P$ & Opponent-table point bonus & 250 \\
+\midrule
+\multicolumn{3}{l}{\textit{Physical parameters}} \\
+\midrule
+$\sigma$ & Landing Gaussian std.\ dev. & 0.603\,m \\
+$\Delta_{\mathrm{net}}$ & Net-side miss distance & 0.1525\,m \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \subsubsection{Episode termination}
 The episode terminates at the first legal racket contact after the
@@ -432,84 +536,6 @@ between successive uniform distributions, and position noise becomes
 $\sigma_{\mathrm{eff}} = f \cdot \sigma_{\mathrm{pos}}$.
 The DR curriculum increases $f$ linearly from 0 to 1 during
 fine-tuning.
-
-\subsection{Training Setup}
-\label{sec:pipeline}
-
-\subsubsection{Algorithm}
-All policies are trained with SAC \cite{haarnoja2018sac} via
-Stable-Baselines3 \cite{sb3}.
-The network is an MLP with architecture $[400, 300]$ for both actor
-and critic.
-Hyperparameters are in Table~\ref{tab:sac}.
-Observations and rewards are normalized online.
-Training uses 8 parallel environments; evaluation uses 4--8
-environments with a fixed seed (42).
-The best model is selected by success rate on periodic evaluation.
-
-\begin{table}[t]
-\centering
-\caption{SAC hyperparameters}
-\label{tab:sac}
-\begin{tabular}{lc}
-\toprule
-Hyperparameter & Value \\
-\midrule
-Architecture (actor and critic) & MLP $[400,\,300]$ \\
-Entropy coefficient $\alpha$ & adaptive \\
-Discount $\gamma$ & 0.99 \\
-Soft update $\tau$ & 0.005 \\
-Batch size & 512 \\
-Replay buffer & 500\,K \\
-Learning rate $\eta$ & $3 \times 10^{-4}$ \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsubsection{Training procedure}
-\label{sec:phases}
-All policies first undergo base training, then DR fine-tuning; each
-stage is run independently for the two action modalities.
-
-\textbf{Base training --- difficulty curriculum.}
-Training starts from scratch without DR.
-The difficulty $d$ increases linearly from 0 to 1 over the session,
-progressing from slow, predictable trajectories to full speed and
-spin.
-Joint-space mode requires a longer base training than Cartesian mode
-due to the greater complexity of exploration.
-
-\textbf{DR fine-tuning.}
-Starting from the base training best checkpoint, the DR factor $f$ is
-brought from 0 to 1 during the first portion of the session (60\% of
-steps for Cartesian, 100\% for joint-space).
-The gradual ramp avoids destabilizing a converged policy.
-We evaluate two variants of DR fine-tuning.
-
-\textbf{DR fine-tuning without frame stacking (+DR).}
-The policy is fine-tuned with DR using the same 18- or 24-dimensional
-observation as in base training.
-While this improves robustness to gain and friction perturbations, the
-policy receives a single delayed observation at each step with no
-access to prior states, limiting its ability to compensate for
-perception delays.
-
-\textbf{DR fine-tuning with frame stacking (+DR+FS).}
-To address this limitation, we augment the observation with
-$n_{\mathrm{stack}} = 4$ stacked frames, expanding it from 18 to 72
-dimensions (Cartesian) or from 24 to 96 (joint-space), so that the
-policy can infer ball velocity and acceleration from the history of
-delayed observations.
-Because the expanded input layer is incompatible with the base
-training weights, a \emph{network surgery} procedure is applied: the
-new first layer is initialized to zero and the base policy weights are
-copied into the slot corresponding to the last frame.
-At the first training step the policy thus behaves identically to the
-pre-trained model and gradually learns to exploit the additional
-history.
-The entropy coefficient $\alpha$ is also transferred to prevent
-entropic overshooting at the start of fine-tuning.
-The DR curriculum follows the same ramp as the +DR variant.
 
 % ──────────────────────────────────────────────────────────────────────────────
 \section{Experiments}
