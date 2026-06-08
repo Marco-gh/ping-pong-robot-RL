@@ -46,9 +46,12 @@ weight-transfer procedure (network surgery) for initializing
 frame-stacking policies from pre-trained checkpoints.
 We measure success rate and landing accuracy in both nominal and fully
 randomized conditions.
-Our results characterize the trade-offs between the two action spaces
-and quantify the robustness gains from DR fine-tuning, as a step
-toward sim-to-sim transfer with ROS/Gazebo.
+Our results show that Cartesian control achieves higher nominal success
+(87.6\% vs.\ 72.7\%), while DR fine-tuning with frame stacking
+recovers robustness under full perturbation for both action spaces.
+Notably, the Joints variant retains its nominal performance after
+fine-tuning at no cost, whereas the Cartesian variant trades nominal
+accuracy for comparable DR robustness.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -184,6 +187,17 @@ The robot base is placed 23\,cm behind the robot's end of the table,
 at the centreline, with the shoulder joint at a height of 1.60\,m.
 The racket consists of a cylindrical disk (radius 0.08\,m,
 thickness 0.02\,m) mounted on a rectangular handle 0.10\,m long.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\columnwidth]{../doc/img/Screenshot.png}
+  \caption{MuJoCo simulation of the ping-pong robot. The 6-DOF arm
+           (waist, shoulder, elbow, spherical wrist) is mounted behind
+           the robot's half of the table; the racket is the flat disk
+           at the end-effector.}
+  \label{fig:robot}
+\end{figure}
+
 \subsection{Scene, Physics, and Ball Generation}
 The simulation uses MuJoCo with a Gymnasium interface.
 The physics runs at 1000\,Hz; the policy is queried at 50\,Hz
@@ -363,12 +377,14 @@ Starting from the base training best checkpoint, the DR factor
 $f$ (Section~\ref{sec:dr}) is brought from 0 to 1 during the first
 portion of the session.  The gradual ramp avoids destabilizing a converged
 policy.  We use frame stacking because an initial single-frame DR
-fine-tuning attempt degraded severely under delayed observations. \\
+fine-tuning attempt degraded severely under delayed observations.
+
 The observation is augmented with
 $n_{\mathrm{stack}} = 4$ stacked frames, expanding it from 18 to 72
 dimensions (Cartesian) or from 24 to 96 (joint-space), so that the
 policy can infer ball velocity and acceleration from the history of
-delayed observations. \\
+delayed observations.
+
 Because frame stacking changes the input size, the first layer of the
 base policy cannot be reused directly.  We therefore apply
 \textbf{network surgery}: the new input layer is initialized to zero,
@@ -377,7 +393,7 @@ connected to the most recent frame.  The columns connected to older
 frames remain zero at initialization.  As a result, before fine-tuning
 starts, the stacked policy ignores the added history and produces the
 same action as the pre-trained policy; during fine-tuning, it can
-gradually learn how to use the previous frames. \\
+gradually learn how to use the previous frames.
 The entropy coefficient $\alpha$ is also transferred to prevent
 entropic overshooting at the start of fine-tuning.
 
@@ -422,6 +438,18 @@ by the net penalty $\Delta_\mathrm{net}$.
 A physical landing on the opponent's table adds the point bonus $W_P$,
 making the hierarchy: contact ($W_C$), close miss ($W_C + W_L\,e^{-d/\sigma}$),
 successful return ($W_C + W_L + W_P$).
+Fig.\,\ref{fig:reward_gradient} illustrates the total reward as a
+function of landing position on the opponent's side.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{../ping_pong_mujoco/diagnostics/reward_gradient.png}
+  \caption{Reward landscape as a function of ball landing position.
+           The Gaussian landing term $W_L \cdot e^{-d_\mathrm{miss}/\sigma}$
+           provides a smooth gradient toward the opponent's table (blue),
+           with a discrete jump of $W_P$ for landings inside the table boundary.}
+  \label{fig:reward_gradient}
+\end{figure*}
 
 \begin{table}[t]
 \centering
@@ -450,8 +478,8 @@ $\Delta_{\mathrm{net}}$ & Net-side miss distance & 0.1525\,m \\
 The episode terminates at the first legal racket contact after the
 fast-forwarded outcome has been evaluated.  Before contact, it also
 terminates on pre-bounce racket or arm contact, double bounce on the
-robot side, ball contact with the arm, the ball leaving the play
-volume, or the maximum step count being reached (truncation).
+robot side, the ball leaving the play volume, or the maximum step
+count being reached (truncation).
 
 \subsection{Domain Randomization}
 \label{sec:dr}
@@ -538,87 +566,259 @@ policy is not exposed to the full sim-to-real gap in a single step.
 \section{Experiments}
 
 \subsection{Evaluation Metrics}
-We evaluate all policies on a fixed set of episodes with a fixed
-random seed. The primary metrics are:
+We evaluate all policies on 1000 episodes with a fixed random seed
+(42). The primary metrics are:
 \begin{itemize}
     \item \textbf{Success rate}: fraction of episodes in which the ball
         lands on the opponent's table;
     \item \textbf{Mean episode reward}: total undiscounted reward
         averaged over episodes;
-    \item \textbf{Landing accuracy}: mean distance of the ball landing
-        point from the center of the opponent's table, over successful
-        episodes only;
-    \item \textbf{Miss distance}: mean distance from the opponent's
-        table edge, over failed episodes.
+    \item \textbf{Failure breakdown}: for all episodes, the distribution
+        across outcome categories: point, net crossed, valid contact,
+        edge hit, arm fault, and missed.
 \end{itemize}
-Each policy is evaluated both in nominal conditions ($f=0$) and under
-full DR ($f=1$) to separately assess task performance and robustness.
+Each policy is evaluated both in nominal conditions (no DR, ground-truth
+observations) and under full DR ($f=1$) to separately assess task
+performance and robustness.
 
 \subsection{Evaluated Configurations}
-We evaluate four configurations:
-\begin{enumerate}
-    \item \textbf{Cartesian} --- Cartesian policy, base training only
-        (no DR);
-    \item \textbf{Joints} --- joint-space policy, base training only
-        (no DR);
-    \item \textbf{Cartesian+DR+FS} --- Cartesian DR fine-tuning with
-        frame stacking;
-    \item \textbf{Joints+DR+FS} --- joint-space DR fine-tuning with
-        frame stacking.
-\end{enumerate}
-
-\subsection{Nominal Performance}
-Configurations 1 and 2 are compared under $f=0$ to isolate the effect
-of action-space choice.
-We report all four metrics and analyze the distribution of landing
-points.
-
-\subsection{Robustness to Domain Randomization}
-All four configurations are evaluated under $f=1$.
-Comparing configurations 1--2 (no DR training) with 3--4
-(DR-trained with frame stacking) quantifies the robustness gap and the
-gain from DR fine-tuning.
-
-\subsection{Failure Analysis}
-We categorize failure modes --- trajectories too fast to reach in
-time, edge hits, pre-bounce faults --- to distinguish learning
-limitations from structural limits of the manipulator (workspace,
-joint limits, DOF count).
+We evaluate two pairs of configurations.
+The first pair, \textbf{Cartesian} and \textbf{Joints}, corresponds to
+base training only (no DR) and serves as a baseline to isolate the
+effect of action-space choice.
+The second pair, \textbf{Cartesian+DR+FS} and \textbf{Joints+DR+FS},
+is obtained by fine-tuning the respective base checkpoints with DR and
+4 stacked frames via network surgery (Section~\ref{sec:phases}), and
+assesses whether DR fine-tuning with frame stacking recovers
+performance under perturbation and improves robustness to perception
+delays.
 
 % ──────────────────────────────────────────────────────────────────────────────
 \section{Results and Discussion}
 
-\subsection{Learning Curves}
-\textit{(Results in progress --- to be completed.)}
+Tables~\ref{tab:results} and~\ref{tab:rewards} summarise success rates
+and mean episode returns across all four configurations and both
+evaluation conditions; Table~\ref{tab:failure} provides the full
+outcome breakdown.
+
+\begin{table}[t]
+  \caption{Success Rate (\%) --- 1000 episodes, seed 42}
+  \label{tab:results}
+  \centering
+  \begin{tabular}{lcc}
+    \toprule
+    \textbf{Configuration} & \textbf{Nominal} & \textbf{Under DR} \\
+    \midrule
+    Joints          & 72.7 & 22.4 \\
+    Cartesian       & 87.6 & 29.4 \\
+    Joints+DR+FS    & 73.7 & 66.4 \\
+    Cartesian+DR+FS & 67.7 & 68.0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[t]
+  \caption{Mean Episode Return ($\pm$ std) --- 1000 episodes, seed 42}
+  \label{tab:rewards}
+  \centering
+  \begin{tabular}{lcc}
+    \toprule
+    \textbf{Configuration} & \textbf{Nominal} & \textbf{Under DR} \\
+    \midrule
+    Joints          & $1111 \pm 414$ & $506 \pm 512$ \\
+    Cartesian       & $1231 \pm 324$ & $588 \pm 547$ \\
+    Joints+DR+FS    & $1105 \pm 430$ & $1058 \pm 438$ \\
+    Cartesian+DR+FS & $1011 \pm 518$ & $1053 \pm 461$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table*}[t]
+  \caption{Outcome breakdown (\%) --- 1000 episodes, seed 42.
+           \emph{Net crossed}: ball crossed the net but missed the opponent's table.
+           \emph{Valid contact}: flat-face hit, ball did not cross the net.
+           \emph{Edge hit}: rim contact (foul).
+           \emph{Arm fault}: arm/torso contact before legal hit.
+           \emph{Missed}: ball not touched.}
+  \label{tab:failure}
+  \centering
+  \begin{tabular}{llcccccc}
+    \toprule
+    \textbf{Configuration} & \textbf{Condition}
+      & \textbf{Point} & \textbf{Net crossed} & \textbf{Valid contact}
+      & \textbf{Edge hit} & \textbf{Arm fault} & \textbf{Missed} \\
+    \midrule
+    \multirow{2}{*}{Joints}
+      & Nominal & 72.7 &  6.5 & 16.9 &  1.7 & 0.2 &  2.0 \\
+      & DR      & 22.4 & 12.1 & 42.4 & 10.8 & 3.4 &  8.9 \\
+    \midrule
+    \multirow{2}{*}{Cartesian}
+      & Nominal & 87.6 &  4.8 &  4.0 &  1.1 & 0.5 &  2.0 \\
+      & DR      & 29.4 & 11.7 & 35.7 &  5.3 & 6.3 & 11.6 \\
+    \midrule
+    \multirow{2}{*}{Joints+DR+FS}
+      & Nominal & 73.7 &  3.2 & 17.5 &  4.6 & 0.0 &  1.0 \\
+      & DR      & 66.4 &  9.3 & 19.2 &  3.2 & 0.3 &  1.6 \\
+    \midrule
+    \multirow{2}{*}{Cartesian+DR+FS}
+      & Nominal & 67.7 &  7.7 & 12.3 & 10.0 & 0.8 &  1.5 \\
+      & DR      & 68.0 & 11.1 & 15.3 &  2.6 & 0.7 &  2.3 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
 
 \subsection{Nominal Performance}
-\textit{(Results in progress --- to be completed.)}
+Under nominal conditions (no DR, ground-truth observations),
+\textbf{Cartesian} achieves a success rate of 87.6\% while
+\textbf{Joints} reaches 72.7\%.
+The Cartesian advantage is consistent with the task-aligned
+representation: by acting directly in racket-pose space, the policy
+does not need to implicitly learn forward kinematics, which benefits
+both sample efficiency and final performance.
+Outright misses account for only 2.0\% of episodes for both
+configurations.
+The dominant failure mode differs across action spaces: for Cartesian,
+non-scoring episodes are split roughly equally between balls clearing
+the net but landing out of bounds (4.8\%) and valid contacts that do
+not cross the net (4.0\%); for Joints, the dominant failure is valid
+contacts that fail to cross the net (16.9\%), suggesting that the
+joint-space policy is less precise in directing the return.
+Edge hits and arm faults are negligible ($\leq 1.7\%$ and
+$\leq 0.5\%$ respectively).
+
+When \textbf{Joints+DR+FS} and \textbf{Cartesian+DR+FS} are evaluated
+in the nominal setting, their success rates are 73.7\% and 67.7\%
+respectively.
+\textbf{Joints+DR+FS} is essentially unchanged from the base
+\textbf{Joints} policy (72.7\%), while \textbf{Cartesian+DR+FS} shows
+a notable regression of 19.9\,pp relative to the base \textbf{Cartesian}
+(87.6\%).
+This asymmetry reveals a trade-off specific to the Cartesian variant:
+DR fine-tuning with frame stacking improves robustness at the cost of
+some nominal accuracy, whereas the Joints variant retains nominal
+performance after fine-tuning.
 
 \subsection{Robustness to Domain Randomization}
-\textit{(Results in progress --- to be completed.)}
+When the base checkpoints are evaluated under full DR ($f=1$) without
+having been trained on it, performance collapses: \textbf{Cartesian}
+drops to 29.4\% ($-$58.2\,pp) and \textbf{Joints} to 22.4\%
+($-$50.3\,pp).
+Both representations are therefore brittle to the perception delays
+and noise introduced by DR, with Cartesian showing the larger absolute
+degradation despite its higher nominal baseline.
 
-\subsection{Landing Accuracy}
-\textit{(Results in progress --- to be completed.)}
+After DR fine-tuning with 4 stacked frames,
+\textbf{Cartesian+DR+FS} recovers to 68.0\% under full DR
+($+$38.6\,pp over the base Cartesian under DR), approximately
+matching its own nominal performance (67.7\%).
+\textbf{Joints+DR+FS} reaches 66.4\% ($+$44.0\,pp), similarly
+recovering to near its nominal level (73.7\%).
+The two fine-tuned configurations perform comparably under DR
+(68.0\% vs.\ 66.4\%), in contrast to the larger gap observed
+nominally.
+The key asymmetry is in the nominal cost of fine-tuning:
+\textbf{Joints+DR+FS} maintains its nominal performance essentially
+for free, while \textbf{Cartesian+DR+FS} trades 19.9\,pp of nominal
+accuracy for DR robustness.
+Both frame-stacking variants substantially outperform their base
+counterparts under DR, confirming that temporal observation history
+is effective for compensating perception delays regardless of action
+space.
+
+\subsection{Failure Analysis}
+Outright misses and arm faults remain rare across all configurations.
+The dominant failure mode differs by action space: Joints policies
+show a higher rate of valid contacts that do not clear the net
+(16.9\% for base Joints, 17.5\% for Joints+DR+FS nominally), whereas
+Cartesian policies distribute failures more evenly between
+net-crossing and non-crossing contacts.
+Under DR, both fine-tuned configurations retain this pattern: the
+ball is reliably intercepted but landing accuracy is reduced,
+shifting episodes from success toward the cleared-net and
+valid-contact categories.
+\textbf{Cartesian+DR+FS} evaluated nominally shows a marked rise in
+edge hits (10.0\% vs.\ 1.1\% for the base Cartesian), indicating
+that DR fine-tuning partially compromises contact precision while
+substantially restoring robustness.
+\textbf{Joints+DR+FS} shows a smaller increase in edge hits
+(4.6\% vs.\ 1.7\%), consistent with the absence of a nominal
+regression for the Joints variant.
 
 % ──────────────────────────────────────────────────────────────────────────────
 \section{Conclusions and Future Work}
 
 We developed a custom MuJoCo ping-pong environment and compared
 Cartesian and joint-space action representations with SAC.
-Both were evaluated under difficulty curriculum training, DR
-fine-tuning, and DR fine-tuning with frame stacking.
-DR fine-tuning with frame stacking --- enabled by a network surgery
-initialization procedure --- proved the most effective approach for
-handling perception delays.
-The environment and training infrastructure are designed to support
-future sim-to-sim transfer: a ROS/Gazebo bridge was developed
-preliminarily but was not employed for the reported results given
-MuJoCo's greater speed and stability for RL training.
+Cartesian control achieves higher nominal success (87.6\% vs.\ 72.7\%)
+owing to its task-aligned representation.
+Under full DR, both base policies degrade sharply; DR fine-tuning
+with 4 stacked frames --- enabled by a network surgery initialization
+procedure --- recovers performance to 68.0\% (Cartesian+DR+FS) and
+66.4\% (Joints+DR+FS).
+The Joints variant maintains its nominal performance after
+fine-tuning, while the Cartesian variant trades 19.9\,pp of nominal
+accuracy for comparable DR robustness, suggesting that the
+action-space choice influences the cost of robustness fine-tuning.
 
-Future directions include sim-to-sim transfer to Gazebo as a step
-toward real-robot deployment, exploration of recurrent architectures
-(LSTM) as an alternative to frame stacking, and extension to a
-two-player self-play setting.
+Several directions are planned for future work.
+
+\textbf{Sim-to-sim and sim-to-real transfer.}
+A ROS\,2/Gazebo bridge has been developed preliminarily, providing a
+natural next step for sim-to-sim validation before physical deployment.
+The DR module already covers the dominant sources of the reality gap
+(perception delays, measurement noise, actuator variability); bridging
+to Gazebo would expose additional unmodelled dynamics---contact
+compliance, motor current limits, communication jitter---that can be
+incorporated into an extended DR schedule.
+Deployment on the physical robot would ultimately require integrating
+the policy with the low-level joint controller and validating the
+learned behavior outside simulation.
+
+\textbf{Computer vision pipeline.}
+The current setup assumes ground-truth ball position and velocity from
+the simulator.
+Replacing this with real perception requires a vision pipeline capable
+of estimating the 3D ball trajectory in real time from one or more
+cameras.
+Stereo reconstruction or monocular depth estimation combined with a
+Kalman filter or learned predictor can provide the ball state
+observations that the policy expects.
+The velocity estimation module already present in the DR environment
+--- which computes ball velocity via least-squares regression over a
+short history of noisy position samples --- is designed to be
+compatible with such a pipeline: the same interface can receive
+detections from a real tracker without changes to the policy.
+
+\textbf{Kinematic extension: shoulder roll.}
+The current 6-DOF chain (waist, shoulder pitch, elbow pitch, spherical
+wrist) lacks a shoulder roll degree of freedom.
+This limits the reachable workspace for balls arriving close to the
+torso: to intercept a low, central trajectory the arm must rely
+entirely on the waist rotation and the wrist, producing awkward
+configurations with reduced velocity budget.
+Adding a shoulder roll joint between the shoulder pitch and the elbow
+would allow the arm to abduct laterally, freeing the wrist to maintain
+a favorable racket orientation independently of the ball's lateral
+position.
+This is also more representative of human and commercial manipulator
+kinematics, and would make the analytical IK only marginally more
+complex by introducing one additional decoupled rotation before the
+wrist sub-problem.
+We expect this modification to reduce the frequency of valid-contact
+failures for centrally arriving balls, which is currently one of the
+dominant failure modes for joint-space policies.
+
+\textbf{Multi-agent self-play.}
+The single-agent formulation used here trains against a fixed ball
+launcher that covers a predefined trajectory distribution.
+Extending to a two-player self-play setting, where two policies
+compete against each other, would expose each agent to an
+adversarially adaptive opponent and is expected to drive further
+improvements in both precision and strategic behavior.
+Multi-agent RL algorithms such as MADDPG \cite{lowe2017maddpg} or
+self-play variants of SAC provide a natural starting point, with the
+current environment requiring only the addition of a second robot arm
+on the opponent side and a shared match-level reward structure.
 
 % ──────────────────────────────────────────────────────────────────────────────
 \begin{thebibliography}{00}
@@ -674,6 +874,12 @@ J. Tebbe, L. Krauch, Y. Gao, and A. Zell,
 ``Sample-efficient reinforcement learning in robotic table tennis,''
 \textit{Proc. ICRA}, 2021.
 \href{https://arxiv.org/abs/2011.03275}{[arXiv:2011.03275]}
+
+\bibitem{lowe2017maddpg}
+R. Lowe, Y. Wu, A. Tamar, J. Harb, P. Abbeel, and I. Mordatch,
+``Multi-agent actor-critic for mixed cooperative-competitive environments,''
+\textit{Proc. NeurIPS}, 2017.
+\href{https://arxiv.org/abs/1706.02275}{[arXiv:1706.02275]}
 
 \end{thebibliography}
 

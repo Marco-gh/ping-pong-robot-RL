@@ -1,7 +1,9 @@
 # Fdb version 4
-["pdflatex"] 1780951095.09662 "/home/marco/ping-pong-robot-RL/paper/conference_041818.tex" "conference_041818.pdf" "conference_041818" 1780951095.4095 0
-  "/etc/texmf/web2c/texmf.cnf" 1780851419.00552 475 c0e671620eb5563b2130f56340a5fde8 ""
-  "/home/marco/ping-pong-robot-RL/paper/conference_041818.tex" 1780951094.94062 29621 5e5ed13c4f718cea5d9d89a95ece55a0 ""
+["pdflatex"] 1780956353.99579 "/home/emanuele/ping-pong-robot-RL/paper/conference_041818.tex" "conference_041818.pdf" "conference_041818" 1780956354.41257 0
+  "../doc/img/Screenshot.png" 1780950976.15693 54770 fe08845ae40d4e476a88f0ad3e34f9f5 ""
+  "../ping_pong_mujoco/diagnostics/reward_gradient.png" 1780950629.99285 198811 22b252533ea0f4e519f4298860210e6d ""
+  "/etc/texmf/web2c/texmf.cnf" 1780927273.57159 475 c0e671620eb5563b2130f56340a5fde8 ""
+  "/home/emanuele/ping-pong-robot-RL/paper/conference_041818.tex" 1780956353.80272 40833 12f0d9801fec0346db54d90a8a4caa15 ""
   "/usr/share/texlive/texmf-dist/fonts/enc/dvips/base/8r.enc" 1165713224 4850 80dc9bab7f31fb78a000ccfed0e27cab ""
   "/usr/share/texlive/texmf-dist/fonts/map/fontname/texfonts.map" 1577235249 3524 cb3e574dea2d1052e39280babc910dc8 ""
   "/usr/share/texlive/texmf-dist/fonts/tfm/adobe/times/ptmb7t.tfm" 1136768653 2172 fd0c924230362ff848a33632ed45dc23 ""
@@ -37,6 +39,7 @@
   "/usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi8.pfb" 1248133631 35469 70d41d2b9ea31d5d813066df7c99281c ""
   "/usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi9.pfb" 1248133631 36094 798f80770b3b148ceedd006d487db67c ""
   "/usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr10.pfb" 1248133631 35752 024fb6c41858982481f6968b5fc26508 ""
+  "/usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr5.pfb" 1248133631 31809 8670ca339bf94e56da1fc21c80635e2a ""
   "/usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr6.pfb" 1248133631 32734 69e00a6b65cedb993666e42eedb3d48f ""
   "/usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr7.pfb" 1248133631 32762 224316ccc9ad3ca0423a14971cfa7fc1 ""
   "/usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr8.pfb" 1248133631 32726 0a1aea6fcd6468ee2cf64d891f5c43c8 ""
@@ -114,11 +117,12 @@
   "/usr/share/texlive/texmf-dist/tex/latex/xcolor/xcolor.sty" 1700082560 55487 80a65caedd3722f4c20a14a69e785d8f ""
   "/usr/share/texlive/texmf-dist/web2c/texmf.cnf" 1707919699 40399 f2c302f7d2af602abb742093540a5834 ""
   "/usr/share/texmf/web2c/texmf.cnf" 1707919699 40399 f2c302f7d2af602abb742093540a5834 ""
-  "/var/lib/texmf/fonts/map/pdftex/updmap/pdftex.map" 1780948320.52411 165012 f177baa1c39a3ebd62c3096a43521a0d ""
-  "/var/lib/texmf/web2c/pdftex/pdflatex.fmt" 1780948340 6831140 50259a5c6782b7247d84bbe8105aa100 ""
-  "IEEEtran.cls" 1780948570.0381 281957 5b2e4fa15b0f7eabb840ebf67df4c0f7 ""
-  "conference_041818.aux" 1780951095.36897 7634 62a29eafff2cacf2f5c7ca172bb3892b "pdflatex"
-  "conference_041818.out" 1780951095.36897 6627 d59bd11ae42f5805cede60f8331875af "pdflatex"
+  "/var/lib/texmf/fonts/map/pdftex/updmap/pdftex.map" 1780927278.64741 165012 f177baa1c39a3ebd62c3096a43521a0d ""
+  "/var/lib/texmf/web2c/pdftex/pdflatex.fmt" 1780927302 6831118 321b47d6c66174e7db7a9924fc8611f3 ""
+  "IEEEtran.cls" 1780926194.91322 281957 5b2e4fa15b0f7eabb840ebf67df4c0f7 ""
+  "conference_041818.aux" 1780956354.37216 9723 148c6d434340078265f0b434e5ce2651 "pdflatex"
+  "conference_041818.out" 1780956354.37316 5748 02b72f5cac02f467a39ebc19b04e806b "pdflatex"
+  "conference_041818.tex" 1780956353.80272 40833 12f0d9801fec0346db54d90a8a4caa15 ""
   (generated)
   "conference_041818.aux"
   "conference_041818.log"

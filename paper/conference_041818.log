@@ -1,10 +1,10 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.25 (TeX Live 2023/Debian) (preloaded format=pdflatex 2026.6.8)  8 JUN 2026 22:38
+This is pdfTeX, Version 3.141592653-2.6-1.40.25 (TeX Live 2023/Debian) (preloaded format=pdflatex 2026.6.8)  9 JUN 2026 00:05
 entering extended mode
  restricted \write18 enabled.
  file:line:error style messages enabled.
  %&-line parsing enabled.
-**/home/marco/ping-pong-robot-RL/paper/conference_041818.tex
-(/home/marco/ping-pong-robot-RL/paper/conference_041818.tex
+**/home/emanuele/ping-pong-robot-RL/paper/conference_041818.tex
+(/home/emanuele/ping-pong-robot-RL/paper/conference_041818.tex
 LaTeX2e <2023-11-01> patch level 1
 L3 programming layer <2024-01-22>
 (./IEEEtran.cls
@@ -407,48 +407,66 @@ Package hyperref Info: Link coloring ON on input line 13.
 
 
 ]
-
-LaTeX Warning: Reference `fig:robot' on page 2 undefined on input line 173.
-
-LaTeX Font Info:    Trying to load font information for U+msa on input line 175.
-(/usr/share/texlive/texmf-dist/tex/latex/amsfonts/umsa.fd
+LaTeX Font Info:    Trying to load font information for U+msa on input line 178.
+ (/usr/share/texlive/texmf-dist/tex/latex/amsfonts/umsa.fd
 File: umsa.fd 2013/01/14 v3.01 AMS symbols A
 )
-LaTeX Font Info:    Trying to load font information for U+msb on input line 175.
+LaTeX Font Info:    Trying to load font information for U+msb on input line 178.
  (/usr/share/texlive/texmf-dist/tex/latex/amsfonts/umsb.fd
 File: umsb.fd 2013/01/14 v3.01 AMS symbols B
 )
-Underfull \hbox (badness 3219) in paragraph at lines 230--231
+<../doc/img/Screenshot.png, id=176, 602.25pt x 602.25pt>
+File: ../doc/img/Screenshot.png Graphic file (type png)
+<use ../doc/img/Screenshot.png>
+Package pdftex.def Info: ../doc/img/Screenshot.png  used on input line 193.
+(pdftex.def)             Requested size: 239.39923pt x 239.39783pt.
+
+Underfull \hbox (badness 3219) in paragraph at lines 244--245
  \OT1/ptm/m/it/10 1) Ob-ser-va-tion: [][][] \OT1/ptm/m/n/10 The base ob-ser-va-tion vec-tor is 18-
  []
 
-
-Overfull \hbox (11.07405pt too wide) in paragraph at lines 269--281
+[2 <../doc/img/Screenshot.png>]
+Overfull \hbox (11.07405pt too wide) in paragraph at lines 283--295
  [][] 
  []
 
-[2]
-Underfull \hbox (badness 10000) in paragraph at lines 384--387
- \OT1/ptm/m/it/10 3) Mea-sure-ment noise: [][][] \OT1/ptm/m/n/10 Isotropic Gaus-sian noise
+[3]
+<../ping_pong_mujoco/diagnostics/reward_gradient.png, id=223, 922.647pt x 500.1084pt>
+File: ../ping_pong_mujoco/diagnostics/reward_gradient.png Graphic file (type png)
+<use ../ping_pong_mujoco/diagnostics/reward_gradient.png>
+Package pdftex.def Info: ../ping_pong_mujoco/diagnostics/reward_gradient.png  used on input line 446.
+(pdftex.def)             Requested size: 490.19843pt x 265.70482pt.
+ [4]
+Underfull \vbox (badness 10000) has occurred while \output is active []
+
+
+
+LaTeX Font Warning: Font shape `OT1/ptm/m/scit' undefined
+(Font)              using `OT1/ptm/m/it' instead on input line 642.
+
+
+LaTeX Font Warning: Font shape `OT1/ptm/m/scit' undefined
+(Font)              using `OT1/ptm/m/it' instead on input line 642.
+
+
+LaTeX Font Warning: Font shape `OT1/ptm/m/scit' undefined
+(Font)              using `OT1/ptm/m/it' instead on input line 642.
+
+
+LaTeX Font Warning: Font shape `OT1/ptm/m/scit' undefined
+(Font)              using `OT1/ptm/m/it' instead on input line 642.
+
+
+LaTeX Font Warning: Font shape `OT1/ptm/m/scit' undefined
+(Font)              using `OT1/ptm/m/it' instead on input line 642.
+
+[5 <../ping_pong_mujoco/diagnostics/reward_gradient.png>]
+Underfull \hbox (badness 1990) in paragraph at lines 710--727
+[]\OT1/ptm/m/n/10 After DR fine-tuning with 4 stacked frames, \OT1/ptm/b/n/10 Carte-
  []
 
-
-Underfull \hbox (badness 4492) in paragraph at lines 384--387
-\OMS/cmsy/m/n/10 N\OT1/cmr/m/n/10 (0\OML/cmm/m/it/10 ;  ^^[[]I[]\OT1/cmr/m/n/10 )$ \OT1/ptm/m/n/10 is added to each ball po-si-tion sam-ple,
- []
-
-
-Underfull \hbox (badness 1701) in paragraph at lines 384--387
-\OT1/ptm/m/n/10 mod-el-ing visual-tracker in-ac-cu-racy; the noise prop-a-gates
- []
-
-
-Overfull \hbox (15.11777pt too wide) in paragraph at lines 399--426
- [][] 
- []
-
-[3] [4]
-Underfull \hbox (badness 1354) in paragraph at lines 652--656
+[6]
+Underfull \hbox (badness 1354) in paragraph at lines 873--877
 \OT1/ptm/m/n/8 in-force-ment learn-ing in robotic ta-ble ten-nis,'' \OT1/ptm/m/it/8 Proc. ICRA\OT1/ptm/m/n/8 , 2021.
  []
 
@@ -463,33 +481,27 @@ Before submitting the final camera ready copy, remember to:
  uses only Type 1 fonts and that every step in the generation
  process uses the appropriate paper size.
 
-[5
-
-] (./conference_041818.aux)
+[7] (./conference_041818.aux)
  ***********
 LaTeX2e <2023-11-01> patch level 1
 L3 programming layer <2024-01-22>
  ***********
-
-
-LaTeX Warning: There were undefined references.
-
 Package rerunfilecheck Info: File `conference_041818.out' has not changed.
-(rerunfilecheck)             Checksum: D59BD11AE42F5805CEDE60F8331875AF;6627.
+(rerunfilecheck)             Checksum: 02B72F5CAC02F467A39EBC19B04E806B;5748.
  ) 
 Here is how much of TeX's memory you used:
- 11242 strings out of 476106
- 174138 string characters out of 5793934
+ 11261 strings out of 476106
+ 174928 string characters out of 5793934
  1949975 words of memory out of 5000000
- 33037 multiletter control sequences out of 15000+600000
- 599903 words of font info for 116 fonts, out of 8000000 for 9000
+ 33058 multiletter control sequences out of 15000+600000
+ 601010 words of font info for 117 fonts, out of 8000000 for 9000
  59 hyphenation exceptions out of 8191
- 75i,11n,79p,438b,494s stack positions out of 10000i,1000n,20000p,200000b,200000s
-</usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi10.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi6.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi7.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi8.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi9.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr10.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr6.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr7.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr8.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr9.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy10.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy6.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy7.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy8.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy9.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/symbols/msbm10.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/times/utmb8a.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/times/utmbi8a.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/times/utmr8a.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/times/utmri8a.pfb>
-Output written on conference_041818.pdf (5 pages, 247045 bytes).
+ 75i,13n,79p,520b,526s stack positions out of 10000i,1000n,20000p,200000b,200000s
+</usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi10.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi6.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi7.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi8.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi9.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr10.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr5.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr6.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr7.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr8.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmr9.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy10.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy6.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy7.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy8.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy9.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/symbols/msbm10.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/times/utmb8a.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/times/utmbi8a.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/times/utmr8a.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/times/utmri8a.pfb>
+Output written on conference_041818.pdf (7 pages, 504170 bytes).
 PDF statistics:
- 360 PDF objects out of 1000 (max. 8388607)
- 309 compressed objects within 4 object streams
- 70 named destinations out of 1000 (max. 500000)
- 321 words of extra memory for PDF output out of 10000 (max. 10000000)
+ 372 PDF objects out of 1000 (max. 8388607)
+ 313 compressed objects within 4 object streams
+ 67 named destinations out of 1000 (max. 500000)
+ 291 words of extra memory for PDF output out of 10000 (max. 10000000)
 

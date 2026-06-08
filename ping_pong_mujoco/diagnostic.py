@@ -46,23 +46,23 @@ OUTCOME_COLORS = {
 }
 
 OUTCOME_LABELS = {
-    'not_touched': 'Palla mancata',
-    'arm_foul':    'Fallo braccio/torso',
-    'edge_hit':    'Colpo di bordo (foul)',
-    'touched':     'Colpo valido, non passa la rete',
-    'net_crossed': 'Passa la rete',
-    'point':       'Punto',
+    'not_touched': 'Ball missed',
+    'arm_foul':    'Arm/torso foul',
+    'edge_hit':    'Edge hit (foul)',
+    'touched':     'Valid hit, did not clear the net',
+    'net_crossed': 'Crossed the net',
+    'point':       'Point',
 }
 
 # ── Secondo contatto ──────────────────────────────────────────────────────────
-_SC_LABELS  = {'racket': 'Racchetta', 'arm': 'Braccio/torso',
-               'table': '2° rimbalzo tavolo', 'floor': 'Pavimento', 'oob': 'Fuori campo'}
+_SC_LABELS  = {'racket': 'Racket', 'arm': 'Arm/torso',
+               'table': '2nd table bounce', 'floor': 'Floor', 'oob': 'Out of bounds'}
 _SC_MARKERS = {'racket': 'D', 'arm': 'X', 'table': 's', 'floor': 'v', 'oob': '^'}
 
 # ── Landing ───────────────────────────────────────────────────────────────────
 _LND_MARKERS = {'opp_table': 'o', 'oob': '^', 'floor': 'v', 'own_table': 's', '': 'o'}
-_LND_LABELS  = {'opp_table': 'Tavolo avversario', 'oob': 'Fuori campo',
-                'floor': 'Pavimento', 'own_table': 'Tavolo proprio', '': '?'}
+_LND_LABELS  = {'opp_table': 'Opponent table', 'oob': 'Out of bounds',
+                'floor': 'Floor', 'own_table': 'Own table', '': '?'}
 
 
 
@@ -283,10 +283,10 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
                 zorder=4)
 
     _setup_ax(ax1, _FULL_XLIM, _FULL_YLIM,
-              '① Spawn  ×  +  freccia = direzione / velocità')
-    ax1.text(-0.68, 0.90, 'Campo avversario', ha='center', fontsize=7.5,
+              '① Spawn  ×  +  arrow = direction / speed')
+    ax1.text(-0.68, 0.90, 'Opponent side', ha='center', fontsize=7.5,
              color='#2471a3', style='italic')
-    ax1.text( 0.68, 0.90, 'Campo robot',      ha='center', fontsize=7.5,
+    ax1.text( 0.68, 0.90, 'Robot side',    ha='center', fontsize=7.5,
              color='#1e8449', style='italic')
     ax1.legend(handles=[
         Line2D([0],[0], marker='x', color=OUTCOME_COLORS[k], markersize=7,
@@ -330,8 +330,8 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
         ax2.scatter(pb_xs, pb_ys, marker='*', s=90, c=pb_cs, alpha=0.90,
                     edgecolors='white', linewidths=0.4, zorder=6)
 
-    _setup_ax(ax2, _OWN_XLIM, _OWN_YLIM, '② Primo rimbalzo — campo robot')
-    ax2.text(0.05, TABLE_Y[1] - 0.05, 'Campo robot', ha='left', fontsize=7.5,
+    _setup_ax(ax2, _OWN_XLIM, _OWN_YLIM, '② First bounce — robot side')
+    ax2.text(0.05, TABLE_Y[1] - 0.05, 'Robot side', ha='left', fontsize=7.5,
              color='#1e8449', style='italic')
     legend_handles_ax2 = [
         Line2D([0],[0], marker='o', color='w', markerfacecolor=OUTCOME_COLORS[k],
@@ -341,7 +341,7 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
     if pre_bounce:
         legend_handles_ax2.append(
             Line2D([0],[0], marker='*', color='#555', markersize=8,
-                   linestyle='None', label=f"Contatto ante-rimbalzo ({len(pre_bounce)})")
+                   linestyle='None', label=f"Pre-bounce contact ({len(pre_bounce)})")
         )
     ax2.legend(handles=legend_handles_ax2,
                loc='upper left', bbox_to_anchor=(0, -0.12),
@@ -385,7 +385,7 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
                     edgecolors='white', linewidths=0.5, zorder=5)
 
     _setup_ax(ax3, _OWN_XLIM, _OWN_YLIM,
-              '③ Secondo contatto  (◆=racchetta  ×=braccio  ■=2°rim.)')
+              '③ Second contact  (◆=racket  ×=arm  ■=2nd bounce)')
 
     count_sc3: dict[str, int] = {}
     for eps in sc_by_ctype.values():
@@ -433,10 +433,10 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
                     edgecolors='white', linewidths=0.5, zorder=5)
 
     _setup_ax(ax4, _LAND_XLIM, _LAND_YLIM,
-              '④ Landing dopo colpo  (○=opp.tavolo  △=OOB  ▽=pav.  ■=prop.tavolo)')
-    ax4.text(-0.68, 1.42, 'Campo avversario', ha='center', fontsize=7.5,
+              '④ Landing after hit  (○=opp.table  △=OOB  ▽=floor  ■=own.table)')
+    ax4.text(-0.68, 1.42, 'Opponent side', ha='center', fontsize=7.5,
              color='#2471a3', style='italic')
-    ax4.text( 0.68, 1.42, 'Campo robot',      ha='center', fontsize=7.5,
+    ax4.text( 0.68, 1.42, 'Robot side',    ha='center', fontsize=7.5,
              color='#1e8449', style='italic')
     # OOB boundary lines
     ax4.axvline(-3.0, color='#e74c3c', linewidth=0.8, linestyle=':', alpha=0.6)
@@ -464,7 +464,7 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
         if k not in skip and any(e['outcome']==k and e['landing'] is None for e in results)
     ]
     if missing_lines:
-        ax4.text(0.98, 0.02, "Senza landing:\n" + "\n".join(missing_lines),
+        ax4.text(0.98, 0.02, "No landing:\n" + "\n".join(missing_lines),
                  transform=ax4.transAxes, fontsize=6.5, va='bottom', ha='right',
                  bbox=dict(boxstyle='round,pad=0.3', facecolor='#fdebd0', alpha=0.85))
 
@@ -479,8 +479,8 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
     bars = axb.barh(y_pos, counts, color=colors, edgecolor='white', linewidth=0.6)
     axb.set_yticks(y_pos)
     axb.set_yticklabels(labels, fontsize=8)
-    axb.set_xlabel('Episodi', fontsize=9)
-    axb.set_title(f'Esiti  (N = {n_total})', fontsize=10)
+    axb.set_xlabel('Episodes', fontsize=9)
+    axb.set_title(f'Outcomes  (N = {n_total})', fontsize=10)
     axb.invert_yaxis()
     axb.grid(axis='x', alpha=0.3, linewidth=0.5)
     for bar, count in zip(bars, counts):
@@ -521,12 +521,12 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
 
         mean_rate = 100.0 * is_good.mean()
         axf.axhline(mean_rate, color='#333', linestyle='--', linewidth=1.2, alpha=0.7,
-                    label=f'media {mean_rate:.0f}%')
+                    label=f'mean {mean_rate:.0f}%')
         axf.set_xlim(edges[0] - bwidth * 0.3, edges[-1] + bwidth * 0.3)
         axf.set_ylim(0, 115)
-        axf.set_xlabel('Tempo di volo (s)\n← veloce    lento →', fontsize=8.5)
-        axf.set_ylabel('Rete superata (%)', fontsize=8.5)
-        axf.set_title('% Rete superata\nper tempo di volo', fontsize=10)
+        axf.set_xlabel('Flight time (s)\n← fast    slow →', fontsize=8.5)
+        axf.set_ylabel('Net crossed (%)', fontsize=8.5)
+        axf.set_title('% Net crossed\nby flight time', fontsize=10)
         axf.legend(fontsize=8, framealpha=0.85)
         axf.grid(axis='y', alpha=0.3, linewidth=0.5)
 
@@ -569,7 +569,7 @@ def plot_trajectory_analysis(results: list[dict],
     _HIST_GROUPS  = ['foul', 'touched', 'net_crossed']
     _HIST_COLORS  = {'foul': '#e74c3c', 'touched': OUTCOME_COLORS['touched'],
                      'net_crossed': OUTCOME_COLORS['net_crossed']}
-    _HIST_LABELS  = {'foul': 'Mancate / fallo braccio / bordo',
+    _HIST_LABELS  = {'foul': 'Missed / arm foul / edge',
                      'touched': OUTCOME_LABELS['touched'],
                      'net_crossed': OUTCOME_LABELS['net_crossed']}
     _MERGE_TO     = {'not_touched': 'foul', 'arm_foul': 'foul', 'edge_hit': 'foul',
@@ -600,7 +600,7 @@ def plot_trajectory_analysis(results: list[dict],
             ax.axvline(np.mean(merged[g]), color=_HIST_COLORS[g],
                        linestyle='--', linewidth=1.2, alpha=0.9)
         ax.set_xlabel(xlabel, fontsize=9)
-        ax.set_ylabel('Episodi', fontsize=9)
+        ax.set_ylabel('Episodes', fontsize=9)
         ax.set_title(title, fontsize=10, fontweight='bold')
         ax.legend(fontsize=7.5)
         ax.grid(alpha=0.3, linewidth=0.5)
@@ -640,41 +640,41 @@ def plot_trajectory_analysis(results: list[dict],
 
     # ① Flight time
     _hist(axes[0, 0], _vals(lambda ep: ep['ball_flight_time']),
-          'Tempo di volo (s)\n← veloce         lento →', '① Tempo di volo')
+          'Flight time (s)\n← fast         slow →', '① Flight time')
 
     # ② vx
     _hist(axes[0, 1], _vals(_vx),
-          'vx spawn→rimbalzo (m/s)', '② Velocità orizzontale palla (vx)')
+          'vx spawn→bounce (m/s)', '② Horizontal ball speed (vx)')
 
     # ③ |vy|
     _hist(axes[0, 2], _vals(_vy_abs),
-          '|vy| spawn→rimbalzo (m/s)', '③ Componente laterale palla (|vy|)')
+          '|vy| spawn→bounce (m/s)', '③ Lateral ball component (|vy|)')
 
     # ④ Angolo XY
     _hist(axes[0, 3], _vals(_xy_angle),
-          'Angolo XY (°)\n0° = dritto, 90° = parallelo a Y', '④ Angolo traiettoria nel piano XY')
+          'XY angle (°)\n0° = straight, 90° = parallel to Y', '④ Trajectory angle in XY plane')
 
     # ⑤ Spawn X/Y
     _hist(axes[1, 0], _vals(lambda ep: ep['spawn'][0] if ep['spawn'] is not None else None),
-          'Spawn X (m)\n← lontano         vicino →', '⑤ Posizione spawn X')
+          'Spawn X (m)\n← far         near →', '⑤ Spawn X position')
     _hist(axes[2, 0], _vals(lambda ep: ep['spawn'][1] if ep['spawn'] is not None else None),
-          'Spawn Y (m)\n← sx         dx →', '⑤b Posizione spawn Y')
+          'Spawn Y (m)\n← left         right →', '⑤b Spawn Y position')
 
     # ⑥ Bounce X/Y
     _hist(axes[1, 1], _vals(lambda ep: ep['bounce'][0] if ep['bounce'] is not None else None),
-          'Bounce X (m)\n← rete         fondo →', '⑥ Bounce X sul campo robot')
+          'Bounce X (m)\n← net         back →', '⑥ Bounce X on robot side')
     _hist(axes[2, 1], _vals(lambda ep: ep['bounce'][1] if ep['bounce'] is not None else None),
-          'Bounce Y (m)\n← sx         dx →', '⑥b Bounce Y sul campo robot')
+          'Bounce Y (m)\n← left         right →', '⑥b Bounce Y on robot side')
 
     # ⑦ Contact X/Y
     _hist(axes[1, 2], _vals(lambda ep: ep['second_contact'][0] if ep['second_contact'] is not None else None),
-          'Contact X (m)\n← rete         fondo →', '⑦ Posizione X contatto racchetta')
+          'Contact X (m)\n← net         back →', '⑦ Racket contact X position')
     _hist(axes[2, 2], _vals(lambda ep: ep['second_contact'][1] if ep['second_contact'] is not None else None),
-          'Contact Y (m)\n← sx         dx →', '⑦b Posizione Y contatto racchetta')
+          'Contact Y (m)\n← left         right →', '⑦b Racket contact Y position')
 
-    # ⑧ Spin palla
+    # ⑧ Ball spin
     _hist(axes[1, 3], _vals(lambda ep: ep['spawn_spin']),
-          'Spin palla |ω| (rad/s)', '⑧ Spin palla al lancio')
+          'Ball spin |ω| (rad/s)', '⑧ Ball spin at launch')
 
     if save_path:
         out = save_path.parent / f"{save_path.stem}_trajectory_analysis.png"
@@ -786,11 +786,15 @@ def main() -> None:
 
     by_outcome = {k: [ep for ep in results if ep['outcome'] == k]
                   for k in OUTCOME_ORDER}
+    ep_returns = [ep['ep_return'] for ep in results]
+    mean_reward = float(np.mean(ep_returns)) if ep_returns else 0.0
+    std_reward  = float(np.std(ep_returns))  if ep_returns else 0.0
     print('\n── Riepilogo ─────────────────────────────────────────')
     for k in reversed(OUTCOME_ORDER):
         n   = len(by_outcome[k])
         pct = 100.0 * n / len(results) if results else 0.0
         print(f'  {OUTCOME_LABELS[k]:<30s} {n:4d}  ({pct:.1f}%)')
+    print(f'  Mean return : {mean_reward:.2f} ± {std_reward:.2f}')
     print('─────────────────────────────────────────────────────')
 
     model_name = run_dir.name  # e.g. "sac_cartesian5"
