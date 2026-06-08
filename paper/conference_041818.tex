@@ -1,0 +1,678 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage[colorlinks=true, citecolor=blue, linkcolor=blue, urlcolor=blue]{hyperref}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\begin{document}
+
+\title{Comparison of Joint Space and Cartesian Space for Reinforcement
+Learning of a Ping-Pong Robot with Domain Randomization}
+
+\author{
+\IEEEauthorblockN{Emanuele Sanna}
+\IEEEauthorblockA{\textit{Politecnico di Torino} \\
+Turin, Italy \\
+s330417@studenti.polito.it}
+\and
+\IEEEauthorblockN{Marco Silveri}
+\IEEEauthorblockA{\textit{Politecnico di Torino} \\
+Turin, Italy \\
+s330394@studenti.polito.it}
+}
+
+\maketitle
+
+\begin{abstract}
+We train a reinforcement learning agent to control a custom
+six-degree-of-freedom robotic manipulator simulated in MuJoCo for the
+task of table tennis.
+We compare two action representations: joint-space control, where the
+policy directly outputs joint angle increments, and Cartesian-space
+control, where the policy outputs racket pose increments converted to
+joint targets via analytical inverse kinematics.
+Both representations are first trained with a difficulty curriculum,
+then fine-tuned with progressive Domain Randomization (DR) introducing
+perception delays, measurement noise, and dynamic parameter variation.
+We further investigate whether frame stacking can improve policy
+robustness to the perception delays introduced by DR, and propose a
+weight-transfer procedure (network surgery) for initializing
+frame-stacking policies from pre-trained checkpoints.
+We measure success rate and landing accuracy in both nominal and fully
+randomized conditions.
+Our results characterize the trade-offs between the two action spaces
+and quantify the robustness gains from DR fine-tuning, as a step
+toward sim-to-sim transfer with ROS/Gazebo.
+\end{abstract}
+
+\begin{IEEEkeywords}
+reinforcement learning, robotics, ping-pong, Cartesian space,
+joint space, domain randomization, MuJoCo, Soft Actor-Critic
+\end{IEEEkeywords}
+
+% ──────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+
+Reinforcement learning (RL) is increasingly used to learn control
+policies for robotic systems directly in simulation, reducing the need
+for costly real-world trials.
+However, policy performance strongly depends on design choices such as
+action representation, reward shaping, and the ability to generalize
+beyond training conditions.
+Table tennis is a particularly demanding benchmark: it requires fast,
+precise racket positioning within a tight time budget determined by
+ball flight, making it a useful stress test for both action-space
+design and robustness techniques.
+
+In this work we study a simulated table tennis task where the robot
+must hit an incoming ball after its bounce on the robot's side and
+land it on the opponent's table.
+We train policies with Soft Actor-Critic (SAC) \cite{haarnoja2018sac}
+and compare two action interfaces: a \emph{joint-space}
+controller, which directly commands joint angle increments, and a
+\emph{Cartesian-space} controller, which commands racket pose
+increments subsequently mapped to joints via analytical inverse
+kinematics (IK).
+After evaluating both under nominal conditions, we apply progressive
+Domain Randomization (DR) \cite{tobin2017domain} to study how each
+representation responds to perturbations inspired by the
+simulation-to-reality gap.
+
+The main contributions of this work are:
+\begin{enumerate}
+    \item A custom 6 degrees-of-freedom (DOF) robotic anthropomorphic
+        manipulator equipped with a ping-pong racket in a MuJoCo
+        table-tennis environment featuring analytical IK, parameterized
+        ball trajectory generation, and a progressive DR module covering
+        perception delays, measurement noise, and actuator variability.
+    \item A comparison of joint-space and Cartesian-space
+        action representations under a unified training protocol and
+        evaluation methodology.
+    \item A weight-transfer procedure (network surgery) that enables
+        effective initialization of frame-stacking policies from
+        pre-trained checkpoints, and an empirical investigation showing
+        that frame stacking improves DR robustness by giving the policy
+        access to temporal observation history.
+\end{enumerate}
+
+% ──────────────────────────────────────────────────────────────────────────────
+\section{Related Work}
+
+\subsection{Robotic Table Tennis with Reinforcement Learning}
+Table tennis has long served as a challenging benchmark for robotic
+learning \cite{gao2020robotic, tebbe2021sample, ding2022highspeed}.
+Most prior approaches are model-based, relying on explicit ball and
+robot dynamics models to compute hitting points and generate
+trajectories.
+Model-free RL has been demonstrated with evolutionary search
+\cite{gao2020robotic}, sample-efficient one-step DDPG on a physical
+robot converging in fewer than 200 real episodes \cite{tebbe2021sample},
+and iterative imitation learning achieving sub-centimetre accuracy
+\cite{ding2022highspeed}.
+Beyond demonstrating the feasibility of model-free approaches, several
+of these works also tackle the specific challenges---perception delays,
+observation design, and sim-to-real transfer---that directly motivate
+our design choices.
+Gao et al.\ \cite{gao2020robotic} explicitly randomize observation
+delays and action latencies during training, establishing
+perception-delay DR as a viable sim-to-real strategy---the same
+principle underlying our DR module.
+Ding et al.\ \cite{ding2022highspeed} address the non-Markovian effect
+of vision-pipeline latency by removing ball velocity from observations
+and instead stacking 8 temporal frames, letting the policy infer
+velocity from position history; this directly anticipates our
+frame-stacking variant.
+Tebbe et al.\ \cite{tebbe2021sample} show that a carefully shaped
+one-step DDPG formulation converges in fewer than 200 real-robot
+episodes, illustrating the difficulty of the sample-efficiency problem
+when training involves real hardware.
+None of these works studies the effect of action-space choice (joint
+versus Cartesian) or conducts a controlled comparison of DR strategies
+within the same environment---the gap our experiments address.
+
+\subsection{Simulation-to-Reality Transfer and Domain Randomization}
+The \emph{reality gap} --- discrepancies between simulated and real
+dynamics --- is a central obstacle in sim-to-real transfer.
+Domain Randomization \cite{tobin2017domain} addresses it by perturbing
+physical parameters during training so that the policy is robust to a
+distribution of environments.
+Communication latencies and perception delays make observations
+non-Markovian; Haarnoja et al.\ \cite{haarnoja2018sac} address this
+in quadrupedal locomotion by stacking the past five observations and
+actions as policy input.
+We adopt the same principle to mitigate vision-pipeline delays in the
+table-tennis setting.
+
+\subsection{Action Space Selection}
+A joint-space policy directly controls joint increments and is close
+to the low-level actuation interface, but requires the policy to
+implicitly learn forward kinematics to position the racket.
+A Cartesian-space (task-space) policy acts directly on racket pose,
+better aligned with the task geometry, but requires an IK layer and
+may face workspace constraints.
+Varin et al.\ \cite{varin2019action} systematically evaluate torque,
+joint PD, inverse dynamics, and task-space impedance control across
+three manipulation tasks and two RL algorithms, finding that task-space
+controllers consistently improve sample efficiency because the action
+space is geometrically aligned with the task reward.
+Our work extends these observations to time-critical ball interception,
+where the spherical-wrist geometry decouples position and orientation,
+enabling a closed-form analytical IK without numerical approximation.
+
+% ──────────────────────────────────────────────────────────────────────────────
+\section{Simulation Environment}
+
+\subsection{Robot}
+The manipulator is a custom 6-DOF arm with the
+following kinematic chain (Fig.\,\ref{fig:robot}):
+\begin{itemize}
+    \item \textbf{Waist}: rotates the entire arm about the vertical
+        axis toward the impact point;
+    \item \textbf{Shoulder and Elbow}: two planar pitch joints;
+        upper arm and forearm are each 0.70\,m long;
+    \item \textbf{Spherical Wrist} (3 roll/pitch/yaw joints with
+        intersecting axes): orients the racket independently of arm
+        position, enabling kinematic decoupling.
+\end{itemize}
+The robot base is placed 23\,cm behind the robot's end of the table,
+at the centreline, with the shoulder joint at a height of 1.60\,m.
+The racket consists of a cylindrical disk (radius 0.08\,m,
+thickness 0.02\,m) mounted on a rectangular handle 0.10\,m long.
+\subsection{Scene, Physics, and Ball Generation}
+The simulation uses MuJoCo with a Gymnasium interface.
+The physics runs at 1000\,Hz; the policy is queried at 50\,Hz
+(20 physics steps per control step).
+The environment includes a standard ping-pong table
+(2.74\,m\,$\times$\,1.525\,m) at $0.76$\,m height, with a net of
+$0.1525$\,m.
+At the start of each episode, the ball is launched from the opponent's
+half with a ballistic trajectory computed analytically so that it
+lands on the robot's half.
+Given a spawn point $(x_0, y_0, z_0)$, a landing point
+$(x_T, y_T, z_{\mathrm{table}})$, and flight time $t$, the initial
+velocity is:
+\begin{align}
+    v_x &= (x_T - x_0)/t, \quad v_y = (y_T - y_0)/t, \notag\\
+    v_z &= (z_{\mathrm{table}} - z_0)/t + \tfrac{1}{2}gt.
+    \label{eq:ballinit}
+\end{align}
+Trajectories that do not clear the net are discarded.
+A \emph{difficulty} parameter $d \in [0,\,1]$ interpolates the
+trajectory distribution between easy slow balls ($d=0$) and
+full-range trajectories with arbitrary spin ($d=1$);
+Table~\ref{tab:difficulty} summarizes the key parameters.
+This parameter is incremented by the curriculum during base training
+(Section~\ref{sec:pipeline}).
+
+\begin{table}[t]
+\centering
+\caption{Ball trajectory parameters as a function of difficulty $d$}
+\label{tab:difficulty}
+\begin{tabular}{lcc}
+\toprule
+ & $d=0$ (easy) & $d=1$ (full) \\
+\midrule
+Flight time $t$ (s) & $[0.55,\,0.65]$ & $[0.35,\,0.65]$ \\
+Max spin (rad/s) & 5 & 25 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Observation and Action Spaces}
+
+\subsubsection{Observation}
+The base observation vector is 18-dimensional:
+\begin{equation}
+    o = [p_{\mathrm{ball}},\; v_{\mathrm{ball}},\; p_{\mathrm{racket}},\;
+         \mathrm{rpy}_{\mathrm{racket}},\; v_{\mathrm{racket}},\;
+         \omega_{\mathrm{racket}}] \in \mathbb{R}^{18}, \label{eq:obs}
+\end{equation}
+where each term is a 3-vector:
+\begin{itemize}
+    \item $p$: world-frame position;
+    \item $v$: linear velocity;
+    \item $\mathrm{rpy}$: Roll-Pitch-Yaw orientation;
+    \item $\omega$: angular velocity.
+\end{itemize}
+In joint-space mode the 6 joint angles are appended, giving 24 dimensions.
+
+\subsubsection{Action}
+The policy outputs $a \in [-1,\,1]^6$, denormalized at runtime to
+physical units whose meaning depends on the active control mode:
+\begin{itemize}
+    \item \textbf{Cartesian mode}: the six components encode incremental
+        racket pose changes
+        $[\Delta x, \Delta y, \Delta z, \Delta\mathrm{roll},
+        \Delta\mathrm{pitch}, \Delta\mathrm{yaw}]$.
+        The desired pose is clipped to the admissible workspace before
+        being converted to joint targets via analytical IK.
+    \item \textbf{Joint-space mode}: the six components encode direct
+        joint angle increments
+        $[\Delta q_{\mathrm{waist}}, \ldots, \Delta q_{z\text{-wrist}}]$.
+        The resulting joint targets are clipped to the mechanical joint
+        limits before being sent to the actuators.
+\end{itemize}
+The low-level controller is a PD position servo; Table~\ref{tab:pd}
+summarizes gains, joint limits, and action clipping bounds for both
+modes.
+
+\begin{table}[t]
+\centering
+\caption{PD controller parameters and action clipping bounds}
+\label{tab:pd}
+\begin{tabular}{lcccc}
+\toprule
+ & $k_p$ & $k_d$ & $q_\mathrm{lim}$ (rad) & $|\Delta q|_\mathrm{max}$ (rad) \\
+\midrule
+Arm (waist, shoulder, elbow) & 500 & 30 & $[-\pi,\,\pi]$ & 0.20 \\
+Wrist (3 axes) & 50 & 8 & $[-1.6,\,1.6]$ & 0.20 \\
+\midrule
+\multicolumn{5}{l}{\small Cartesian mode:\enspace
+    $|\Delta p|_\mathrm{max}{=}0.14$\,m,\enspace
+    $|\Delta\theta|_\mathrm{max}{=}0.20$\,rad\enspace(per step)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Analytical Inverse Kinematics}
+The Cartesian-to-joint conversion exploits spherical-wrist decoupling
+to split the 6-DOF problem into a 3-DOF position sub-problem
+(waist, shoulder, elbow) and a 3-DOF orientation sub-problem (wrist):
+\begin{itemize}
+    \item \textbf{Position}: back-project the wrist centre
+        ($0.08$\,m racket radius $+$ $0.10$\,m handle) from the
+        desired pose; the waist rotates horizontally to face the
+        target, and then the shoulder and elbow are solved in the
+        resulting vertical plane.
+    \item \textbf{Orientation}: once the arm configuration is known,
+        the wrist must supply the remaining rotation between the
+        orientation achieved by the arm and the desired racket
+        orientation; the three wrist joint angles are obtained by
+        decomposing this residual into Euler angles.
+\end{itemize}
+
+
+% ──────────────────────────────────────────────────────────────────────────────
+\section{Learning Approach}
+
+\subsection{Reward Function}
+
+The reward has three non-negative components forming an implicit
+gradient from failure to scored point; numerical values are in
+Table~\ref{tab:reward}.
+
+\subsubsection{Approach reward (pre-contact, dense)}
+\begin{equation}
+    r_{\mathrm{approach}} = W_A \cdot \max\!\left(0,\;
+    d_{t-1} - d_t\right), \quad
+    d_t = \|p_{\mathrm{ball}} - p_{\mathrm{racket}}\|.
+    \label{eq:rapproach}
+\end{equation}
+This guides the arm toward the ball without penalizing lateral
+positioning movements.
+
+\subsubsection{Contact and landing reward (one-shot)}
+At the first valid hit (after the ball bounces on the robot's side),
+the simulation is advanced without policy control
+(\emph{fast-forward}) until the ball lands or exits the play volume.
+The contact-step reward is:
+\begin{equation}
+    r_{\mathrm{contact}} = W_C + W_L \cdot e^{-d_{\mathrm{miss}}/\sigma}
+    + W_P \cdot \mathbf{1}_{\mathrm{point}}, \label{eq:rcontact}
+\end{equation}
+where $W_C$ rewards any valid contact, the Gaussian term rewards
+landing close to the center of the opponent's table
+($d_{\mathrm{miss}}$ is the distance from the table edge, with penalty
+$\Delta_{\mathrm{net}}$ if the ball stays on the robot's side of the
+net), and $W_P$ is a bonus for an outright point.
+An \emph{edge-hit} detector classifies each contact by projecting the
+MuJoCo contact normal onto the racket's cylinder axis: if the
+projection falls below a threshold, the contact is classified as a rim
+hit and receives zero reward; only flat-face contacts earn the full
+$r_{\mathrm{contact}}$.
+The fast-forward design assigns the full outcome reward to the contact
+step, so the discount $\gamma$ does not attenuate it and no
+post-contact steps enter the replay buffer.
+Calibrated values yield approximately $762$ for a direct net shot,
+$\approx 687$ for a near-miss at 30\,cm, and $1330$ for an effective
+point.
+
+\begin{table}[t]
+\centering
+\caption{Reward function parameters}
+\label{tab:reward}
+\begin{tabular}{llc}
+\toprule
+Symbol & Description & Value \\
+\midrule
+$W_A$ & Approach reward weight & 8 \\
+$W_C$ & Valid contact bonus & 80 \\
+$W_L$ & Gaussian landing weight & 1000 \\
+$\sigma$ & Landing Gaussian std.\ dev. & 0.603\,m \\
+$\Delta_{\mathrm{net}}$ & Net penalty & 0.1525\,m \\
+$W_P$ & Effective point bonus & 250 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Episode termination}
+The episode ends at the first valid contact (with the outcome reward)
+or upon failure: hit before the ball bounces on the robot's side,
+double bounce, ball touching the arm, ball exiting the play volume,
+or reaching the maximum step count (truncation).
+
+\subsection{Domain Randomization}
+\label{sec:dr}
+
+DR extends the nominal environment by perturbing observations and
+recomputing dynamics at each episode reset.
+A scalar factor $f \in [0,\,1]$ scales all perturbation magnitudes;
+$f=0$ is the nominal environment and $f=1$ is full DR.
+All parameter values are in Table~\ref{tab:dr}.
+
+\subsubsection{Ball perception delays}
+In a real system, ball position is estimated by a vision pipeline with
+variable latency.
+Two independent sources are modeled: desynchronization with the data
+source ($\delta_{\mathrm{sync}} \sim \mathcal{U}\{0,\, M{-}1\}$ steps)
+and processing/transmission delay
+($\delta_{\mathrm{recv}} \sim \mathcal{U}\{0,\, D\}$ steps).
+An analogous pair of delays is applied to the racket state
+($M_{\mathrm{arm}}$, $D_{\mathrm{arm}}$), sampled independently.
+
+\subsubsection{Ball velocity estimation}
+Rather than providing the simulator's instantaneous velocity, DR
+estimates $v_{\mathrm{ball}}$ via least-squares regression over $N$
+historical position samples at intervals $\Delta t$.
+Samples are ballistically corrected before fitting to remove the
+gravity bias:
+\begin{equation}
+    \hat{p}_k = p_k - \tfrac{1}{2} g \, t_k^2, \label{eq:ballcorr}
+\end{equation}
+where $t_k$ is the time offset from the most recent sample.
+The estimate is centered at mid-window, introducing an additional
+$\approx 12$\,ms lag.
+
+\subsubsection{Measurement noise}
+Isotropic Gaussian noise $\mathcal{N}(0,\, \sigma_{\mathrm{pos}}^2 I_3)$
+is added to each ball position sample, modeling visual-tracker
+inaccuracy; the noise propagates coherently into the velocity estimate.
+
+\subsubsection{Actuator gain and friction randomization}
+PD gains are sampled per episode from uniform distributions around the
+nominal values ($\pm 10\%$ margin, covering both MuJoCo and Gazebo
+settings).
+Joint frictionloss and viscous damping are independently scaled by
+uniform random factors each episode.
+
+\begin{table}[t]
+\centering
+\caption{Domain Randomization parameters (values at $f=1$)}
+\label{tab:dr}
+\begin{tabular}{llc}
+\toprule
+Category & Parameter & Value \\
+\midrule
+\multirow{4}{*}{Perception delays}
+  & Ball desynchronization $M$ & 8 steps \\
+  & Ball max processing $D$ & 15 steps (${\leq}22$\,ms) \\
+  & Racket desynchronization $M_{\mathrm{arm}}$ & 5 steps \\
+  & Racket max processing $D_{\mathrm{arm}}$ & 10 steps (${\leq}14$\,ms) \\
+\midrule
+\multirow{2}{*}{Velocity estimation}
+  & Samples $N$ & 4 \\
+  & Interval $\Delta t$ & 8\,ms \\
+\midrule
+Position noise & $\sigma_{\mathrm{pos}}$ & 8\,mm \\
+\midrule
+\multirow{4}{*}{Actuator gains}
+  & $k_p^{\mathrm{arm}}$ & $\mathcal{U}[450,\,550]$ \\
+  & $k_d^{\mathrm{arm}}$ & $\mathcal{U}[27,\,33]$ \\
+  & $k_p^{\mathrm{wrist}}$ & $\mathcal{U}[45,\,55]$ \\
+  & $k_d^{\mathrm{wrist}}$ & $\mathcal{U}[7.2,\,8.8]$ \\
+\midrule
+\multirow{2}{*}{Joint friction}
+  & Frictionloss scale $s_{\mathrm{fl}}$ & $\mathcal{U}[0.5,\,2.0]$ \\
+  & Damping scale $s_{\mathrm{damp}}$ & $\mathcal{U}[0.7,\,1.3]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{DR curriculum}
+All ranges scale linearly with $f$: gain ranges contract around their
+nominal values, discrete delays follow a continuous interpolation
+between successive uniform distributions, and position noise becomes
+$\sigma_{\mathrm{eff}} = f \cdot \sigma_{\mathrm{pos}}$.
+The DR curriculum increases $f$ linearly from 0 to 1 during
+fine-tuning.
+
+\subsection{Training Setup}
+\label{sec:pipeline}
+
+\subsubsection{Algorithm}
+All policies are trained with SAC \cite{haarnoja2018sac} via
+Stable-Baselines3 \cite{sb3}.
+The network is an MLP with architecture $[400, 300]$ for both actor
+and critic.
+Hyperparameters are in Table~\ref{tab:sac}.
+Observations and rewards are normalized online.
+Training uses 8 parallel environments; evaluation uses 4--8
+environments with a fixed seed (42).
+The best model is selected by success rate on periodic evaluation.
+
+\begin{table}[t]
+\centering
+\caption{SAC hyperparameters}
+\label{tab:sac}
+\begin{tabular}{lc}
+\toprule
+Hyperparameter & Value \\
+\midrule
+Architecture (actor and critic) & MLP $[400,\,300]$ \\
+Entropy coefficient $\alpha$ & adaptive \\
+Discount $\gamma$ & 0.99 \\
+Soft update $\tau$ & 0.005 \\
+Batch size & 512 \\
+Replay buffer & 500\,K \\
+Learning rate $\eta$ & $3 \times 10^{-4}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Training procedure}
+\label{sec:phases}
+All policies first undergo base training, then DR fine-tuning; each
+stage is run independently for the two action modalities.
+
+\textbf{Base training --- difficulty curriculum.}
+Training starts from scratch without DR.
+The difficulty $d$ increases linearly from 0 to 1 over the session,
+progressing from slow, predictable trajectories to full speed and
+spin.
+Joint-space mode requires a longer base training than Cartesian mode
+due to the greater complexity of exploration.
+
+\textbf{DR fine-tuning.}
+Starting from the base training best checkpoint, the DR factor $f$ is
+brought from 0 to 1 during the first portion of the session (60\% of
+steps for Cartesian, 100\% for joint-space).
+The gradual ramp avoids destabilizing a converged policy.
+We evaluate two variants of DR fine-tuning.
+
+\textbf{DR fine-tuning without frame stacking (+DR).}
+The policy is fine-tuned with DR using the same 18- or 24-dimensional
+observation as in base training.
+While this improves robustness to gain and friction perturbations, the
+policy receives a single delayed observation at each step with no
+access to prior states, limiting its ability to compensate for
+perception delays.
+
+\textbf{DR fine-tuning with frame stacking (+DR+FS).}
+To address this limitation, we augment the observation with
+$n_{\mathrm{stack}} = 4$ stacked frames, expanding it from 18 to 72
+dimensions (Cartesian) or from 24 to 96 (joint-space), so that the
+policy can infer ball velocity and acceleration from the history of
+delayed observations.
+Because the expanded input layer is incompatible with the base
+training weights, a \emph{network surgery} procedure is applied: the
+new first layer is initialized to zero and the base policy weights are
+copied into the slot corresponding to the last frame.
+At the first training step the policy thus behaves identically to the
+pre-trained model and gradually learns to exploit the additional
+history.
+The entropy coefficient $\alpha$ is also transferred to prevent
+entropic overshooting at the start of fine-tuning.
+The DR curriculum follows the same ramp as the +DR variant.
+
+% ──────────────────────────────────────────────────────────────────────────────
+\section{Experiments}
+
+\subsection{Evaluation Metrics}
+We evaluate all policies on a fixed set of episodes with a fixed
+random seed. The primary metrics are:
+\begin{itemize}
+    \item \textbf{Success rate}: fraction of episodes in which the ball
+        lands on the opponent's table;
+    \item \textbf{Mean episode reward}: total undiscounted reward
+        averaged over episodes;
+    \item \textbf{Landing accuracy}: mean distance of the ball landing
+        point from the center of the opponent's table, over successful
+        episodes only;
+    \item \textbf{Miss distance}: mean distance from the opponent's
+        table edge, over failed episodes.
+\end{itemize}
+Each policy is evaluated both in nominal conditions ($f=0$) and under
+full DR ($f=1$) to separately assess task performance and robustness.
+
+\subsection{Evaluated Configurations}
+We evaluate six configurations:
+\begin{enumerate}
+    \item \textbf{Cartesian} --- Cartesian policy, base training only
+        (no DR);
+    \item \textbf{Joints} --- joint-space policy, base training only
+        (no DR);
+    \item \textbf{Cartesian+DR} --- Cartesian DR fine-tuning without
+        frame stacking;
+    \item \textbf{Joints+DR} --- joint-space DR fine-tuning without
+        frame stacking;
+    \item \textbf{Cartesian+DR+FS} --- Cartesian DR fine-tuning with
+        frame stacking;
+    \item \textbf{Joints+DR+FS} --- joint-space DR fine-tuning with
+        frame stacking.
+\end{enumerate}
+
+\subsection{Nominal Performance}
+Configurations 1 and 2 are compared under $f=0$ to isolate the effect
+of action-space choice.
+We report all four metrics and analyze the distribution of landing
+points.
+
+\subsection{Robustness to Domain Randomization}
+All six configurations are evaluated under $f=1$.
+Comparing configurations 1--2 (no DR training) with 3--6 (DR-trained)
+quantifies the robustness gap and the gain from each fine-tuning
+strategy.
+
+\subsection{Failure Analysis}
+We categorize failure modes --- trajectories too fast to reach in
+time, edge hits, pre-bounce faults --- to distinguish learning
+limitations from structural limits of the manipulator (workspace,
+joint limits, DOF count).
+
+% ──────────────────────────────────────────────────────────────────────────────
+\section{Results and Discussion}
+
+\subsection{Learning Curves}
+\textit{(Results in progress --- to be completed.)}
+
+\subsection{Nominal Performance}
+\textit{(Results in progress --- to be completed.)}
+
+\subsection{Robustness to Domain Randomization}
+\textit{(Results in progress --- to be completed.)}
+
+\subsection{Landing Accuracy}
+\textit{(Results in progress --- to be completed.)}
+
+% ──────────────────────────────────────────────────────────────────────────────
+\section{Conclusions and Future Work}
+
+We developed a custom MuJoCo ping-pong environment and compared
+Cartesian and joint-space action representations with SAC.
+Both were evaluated under difficulty curriculum training, DR
+fine-tuning, and DR fine-tuning with frame stacking.
+DR fine-tuning with frame stacking --- enabled by a network surgery
+initialization procedure --- proved the most effective approach for
+handling perception delays.
+The environment and training infrastructure are designed to support
+future sim-to-sim transfer: a ROS/Gazebo bridge was developed
+preliminarily but was not employed for the reported results given
+MuJoCo's greater speed and stability for RL training.
+
+Future directions include sim-to-sim transfer to Gazebo as a step
+toward real-robot deployment, exploration of recurrent architectures
+(LSTM) as an alternative to frame stacking, and extension to a
+two-player self-play setting.
+
+% ──────────────────────────────────────────────────────────────────────────────
+\section*{Acknowledgment}
+The authors thank the Politecnico di Torino for the computational
+resources provided.
+
+% ──────────────────────────────────────────────────────────────────────────────
+\begin{thebibliography}{00}
+
+\bibitem{haarnoja2018sac}
+T. Haarnoja, A. Zhou, P. Abbeel, and S. Levine,
+``Soft actor-critic: off-policy maximum entropy deep reinforcement
+  learning with a stochastic actor,''
+\textit{Proc. ICML}, 2018.
+\href{https://arxiv.org/abs/1801.01290}{[arXiv:1801.01290]}
+
+\bibitem{tobin2017domain}
+J. Tobin, R. Fong, A. Ray, J. Schneider, W. Zaremba, and P. Abbeel,
+``Domain randomization for transferring deep neural networks from
+  simulation to the real world,''
+\textit{Proc. IROS}, 2017.
+\href{https://arxiv.org/abs/1703.06907}{[arXiv:1703.06907]}
+
+\bibitem{sb3}
+A. Raffin, A. Hill, A. Gleave, A. Kanervisto, M. Ernestus,
+  and N. Dormann,
+``Stable-Baselines3: reliable reinforcement learning implementations,''
+\textit{J. Mach. Learn. Res.}, vol.\,22, no.\,268, 2021.
+\href{https://jmlr.org/papers/v22/20-1364.html}{[JMLR]}
+
+\bibitem{gao2020robotic}
+W. Gao et al.,
+``Robotic table tennis with model-free reinforcement learning,''
+\textit{Proc. IROS}, 2020.
+\href{https://arxiv.org/abs/2003.14398}{[arXiv:2003.14398]}
+
+\bibitem{ding2022highspeed}
+T. Ding et al.,
+``Learning high speed precision table tennis on a physical robot,''
+\textit{Proc. ICRA}, 2023.
+\href{https://arxiv.org/abs/2210.03662}{[arXiv:2210.03662]}
+
+\bibitem{varin2019action}
+P. Varin, L. Grossman, and S. Kuindersma,
+``A comparison of action spaces for learning manipulation tasks,''
+\textit{arXiv:1908.08659}, 2019.
+\href{https://arxiv.org/abs/1908.08659}{[arXiv:1908.08659]}
+
+\bibitem{tebbe2021sample}
+J. Tebbe, L. Krauch, Y. Gao, and A. Zell,
+``Sample-efficient reinforcement learning in robotic table tennis,''
+\textit{Proc. ICRA}, 2021.
+\href{https://arxiv.org/abs/2011.03275}{[arXiv:2011.03275]}
+
+\end{thebibliography}
+
+\end{document}

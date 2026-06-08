@@ -1,0 +1,83 @@
+\relax 
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\citation{haarnoja2018sac}
+\citation{tobin2017domain}
+\citation{gao2020robotic,tebbe2021sample,ding2022highspeed}
+\citation{gao2020robotic}
+\citation{tebbe2021sample}
+\citation{ding2022highspeed}
+\citation{gao2020robotic}
+\citation{ding2022highspeed}
+\citation{tebbe2021sample}
+\@writefile{toc}{\contentsline {section}{\numberline {I}Introduction}{1}{section.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {II}Related Work}{1}{section.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {II-A}}Robotic Table Tennis with Reinforcement Learning}{1}{subsection.2.1}\protected@file@percent }
+\citation{tobin2017domain}
+\citation{haarnoja2018sac}
+\citation{varin2019action}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {II-B}}Simulation-to-Reality Transfer and Domain Randomization}{2}{subsection.2.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {II-C}}Action Space Selection}{2}{subsection.2.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {III}Simulation Environment}{2}{section.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-A}}Robot}{2}{subsection.3.1}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {I}{\ignorespaces Ball trajectory parameters as a function of difficulty $d$}}{2}{table.1}\protected@file@percent }
+\newlabel{tab:difficulty}{{I}{2}{Ball trajectory parameters as a function of difficulty $d$}{table.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-B}}Scene, Physics, and Ball Generation}{2}{subsection.3.2}\protected@file@percent }
+\newlabel{eq:ballinit}{{1}{2}{Scene, Physics, and Ball Generation}{equation.3.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-C}}Observation and Action Spaces}{2}{subsection.3.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {III-C}1}Observation}{2}{subsubsection.3.3.1}\protected@file@percent }
+\newlabel{eq:obs}{{2}{2}{Observation}{equation.3.2}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {III-C}2}Action}{2}{subsubsection.3.3.2}\protected@file@percent }
+\citation{haarnoja2018sac}
+\citation{sb3}
+\@writefile{lot}{\contentsline {table}{\numberline {II}{\ignorespaces PD controller parameters and action clipping bounds}}{3}{table.2}\protected@file@percent }
+\newlabel{tab:pd}{{II}{3}{PD controller parameters and action clipping bounds}{table.2}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {III-C}3}Analytical Inverse Kinematics}{3}{subsubsection.3.3.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {IV}Learning Approach}{3}{section.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-A}}Reward Function}{3}{subsection.4.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {IV-A}1}Approach reward (pre-contact, dense)}{3}{subsubsection.4.1.1}\protected@file@percent }
+\newlabel{eq:rapproach}{{3}{3}{Approach reward (pre-contact, dense)}{equation.4.3}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {IV-A}2}Contact and landing reward (one-shot)}{3}{subsubsection.4.1.2}\protected@file@percent }
+\newlabel{eq:rcontact}{{4}{3}{Contact and landing reward (one-shot)}{equation.4.4}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {III}{\ignorespaces Reward function parameters}}{3}{table.3}\protected@file@percent }
+\newlabel{tab:reward}{{III}{3}{Reward function parameters}{table.3}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {IV-A}3}Episode termination}{3}{subsubsection.4.1.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-B}}Domain Randomization}{3}{subsection.4.2}\protected@file@percent }
+\newlabel{sec:dr}{{\mbox  {IV-B}}{3}{Domain Randomization}{subsection.4.2}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {IV-B}1}Ball perception delays}{3}{subsubsection.4.2.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {IV-B}2}Ball velocity estimation}{3}{subsubsection.4.2.2}\protected@file@percent }
+\newlabel{eq:ballcorr}{{5}{3}{Ball velocity estimation}{equation.4.5}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {IV-B}3}Measurement noise}{3}{subsubsection.4.2.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {IV-B}4}Actuator gain and friction randomization}{3}{subsubsection.4.2.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {IV-B}5}DR curriculum}{3}{subsubsection.4.2.5}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {IV}{\ignorespaces Domain Randomization parameters (values at $f=1$)}}{4}{table.4}\protected@file@percent }
+\newlabel{tab:dr}{{IV}{4}{Domain Randomization parameters (values at $f=1$)}{table.4}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {V}{\ignorespaces SAC hyperparameters}}{4}{table.5}\protected@file@percent }
+\newlabel{tab:sac}{{V}{4}{SAC hyperparameters}{table.5}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-C}}Training Setup}{4}{subsection.4.3}\protected@file@percent }
+\newlabel{sec:pipeline}{{\mbox  {IV-C}}{4}{Training Setup}{subsection.4.3}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {IV-C}1}Algorithm}{4}{subsubsection.4.3.1}\protected@file@percent }
+\newlabel{sec:phases}{{\mbox  {IV-C}2}{4}{Training procedure}{subsubsection.4.3.2}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {\mbox  {IV-C}2}Training procedure}{4}{subsubsection.4.3.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {V}Experiments}{4}{section.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-A}}Evaluation Metrics}{4}{subsection.5.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-B}}Evaluated Configurations}{4}{subsection.5.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-C}}Nominal Performance}{4}{subsection.5.3}\protected@file@percent }
+\bibcite{haarnoja2018sac}{1}
+\bibcite{tobin2017domain}{2}
+\bibcite{sb3}{3}
+\bibcite{gao2020robotic}{4}
+\bibcite{ding2022highspeed}{5}
+\bibcite{varin2019action}{6}
+\bibcite{tebbe2021sample}{7}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-D}}Robustness to Domain Randomization}{5}{subsection.5.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-E}}Failure Analysis}{5}{subsection.5.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {VI}Results and Discussion}{5}{section.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-A}}Learning Curves}{5}{subsection.6.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-B}}Nominal Performance}{5}{subsection.6.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-C}}Robustness to Domain Randomization}{5}{subsection.6.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-D}}Landing Accuracy}{5}{subsection.6.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {VII}Conclusions and Future Work}{5}{section.7}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{References}{5}{section*.2}\protected@file@percent }
+\gdef \@abspage@last{5}

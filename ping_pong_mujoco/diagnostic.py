@@ -87,7 +87,7 @@ def _new_ep_buf() -> dict:
         landing=None, landing_type='',
         had_contact=False, arm_hit=False, edge_hit=False,
         net_crossed=False, success=False,
-        ep_return=0.0, ball_flight_time=None,
+        ep_return=0.0, ball_flight_time=None, spawn_spin=None,
     )
 
 
@@ -99,6 +99,8 @@ def _update_buf(buf: dict, info: dict, reward: float) -> None:
         buf['bounce'] = np.array(info['bounce_pos'], dtype=float)
     if buf['ball_flight_time'] is None and info.get('ball_flight_time') is not None:
         buf['ball_flight_time'] = float(info['ball_flight_time'])
+    if buf['spawn_spin'] is None and info.get('spawn_spin') is not None:
+        buf['spawn_spin'] = float(info['spawn_spin'])
     if buf['second_contact'] is None and info.get('second_contact_pos') is not None:
         buf['second_contact']      = np.array(info['second_contact_pos'], dtype=float)
         buf['second_contact_type'] = info.get('second_contact_type', '')
@@ -562,20 +564,42 @@ def plot_trajectory_analysis(results: list[dict],
         print("Nessun episodio — analisi traiettorie saltata.")
         return
 
-    def _hist(ax, vals_by_outcome, xlabel, title, bins=16):
-        all_vals = [v for vs in vals_by_outcome.values() for v in vs]
-        edges = np.histogram_bin_edges(all_vals, bins=bins) if all_vals else bins
-        for outcome in OUTCOME_ORDER:
-            vals = vals_by_outcome.get(outcome, [])
-            if not vals:
-                continue
-            color = OUTCOME_COLORS[outcome]
-            label = f'{OUTCOME_LABELS[outcome]}  (N={len(vals)})'
-            ax.hist(vals, bins=edges, histtype='step', color=color, linewidth=1.6,
-                    label=label, density=True)
-            ax.axvline(np.mean(vals), color=color, linestyle='--', linewidth=1.2, alpha=0.8)
+    # Gruppi per gli istogrammi: not_touched/arm_foul/edge_hit → unico gruppo nero; point omesso
+    _HIST_GROUPS  = ['foul', 'touched', 'net_crossed']
+    _HIST_COLORS  = {'foul': '#e74c3c', 'touched': OUTCOME_COLORS['touched'],
+                     'net_crossed': OUTCOME_COLORS['net_crossed']}
+    _HIST_LABELS  = {'foul': 'Mancate / fallo braccio / bordo',
+                     'touched': OUTCOME_LABELS['touched'],
+                     'net_crossed': OUTCOME_LABELS['net_crossed']}
+    _MERGE_TO     = {'not_touched': 'foul', 'arm_foul': 'foul', 'edge_hit': 'foul',
+                     'touched': 'touched', 'net_crossed': 'net_crossed'}
+
+    def _merge(vals_by_outcome: dict) -> dict:
+        merged: dict[str, list] = {g: [] for g in _HIST_GROUPS}
+        for outcome, vals in vals_by_outcome.items():
+            group = _MERGE_TO.get(outcome)
+            if group:
+                merged[group].extend(vals)
+        return merged
+
+    def _hist(ax, vals_by_outcome, xlabel, title, bins=10):
+        merged = _merge(vals_by_outcome)
+        active = [g for g in _HIST_GROUPS if merged[g]]
+        all_vals = [v for g in active for v in merged[g]]
+        if not all_vals:
+            return
+        edges = np.histogram_bin_edges(all_vals, bins=bins)
+        vals_list   = [merged[g] for g in active]
+        colors_list = [_HIST_COLORS[g] for g in active]
+        labels_list = [f'{_HIST_LABELS[g]}  (N={len(merged[g])})' for g in active]
+        ax.hist(vals_list, bins=edges, histtype='barstacked',
+                color=colors_list, edgecolor=colors_list,
+                linewidth=1.5, label=labels_list)
+        for g in active:
+            ax.axvline(np.mean(merged[g]), color=_HIST_COLORS[g],
+                       linestyle='--', linewidth=1.2, alpha=0.9)
         ax.set_xlabel(xlabel, fontsize=9)
-        ax.set_ylabel('Densità', fontsize=9)
+        ax.set_ylabel('Episodi', fontsize=9)
         ax.set_title(title, fontsize=10, fontweight='bold')
         ax.legend(fontsize=7.5)
         ax.grid(alpha=0.3, linewidth=0.5)
@@ -606,7 +630,6 @@ def plot_trajectory_analysis(results: list[dict],
     n_total = len(results)
     counts  = {k: len(v) for k, v in by_outcome.items()}
     fig, axes = plt.subplots(3, 4, figsize=(24, 14), layout='constrained')
-    axes[1, 3].set_visible(False)
     axes[2, 3].set_visible(False)
     fig.suptitle(
         '  '.join(f'{OUTCOME_LABELS[k]}: {counts[k]} ({100*counts[k]/n_total:.1f}%)'
@@ -647,6 +670,10 @@ def plot_trajectory_analysis(results: list[dict],
           'Contact X (m)\n← rete         fondo →', '⑦ Posizione X contatto racchetta')
     _hist(axes[2, 2], _vals(lambda ep: ep['second_contact'][1] if ep['second_contact'] is not None else None),
           'Contact Y (m)\n← sx         dx →', '⑦b Posizione Y contatto racchetta')
+
+    # ⑧ Spin palla
+    _hist(axes[1, 3], _vals(lambda ep: ep['spawn_spin']),
+          'Spin palla |ω| (rad/s)', '⑧ Spin palla al lancio')
 
     if save_path:
         out = save_path.parent / f"{save_path.stem}_trajectory_analysis.png"
