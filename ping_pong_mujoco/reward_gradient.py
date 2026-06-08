@@ -26,7 +26,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from ping_pong_mujoco.ping_pong_env import TABLE_OWN_X, TABLE_OPP_X, TABLE_Y
 from ping_pong_mujoco.ping_pong_env_v2 import (
-    W_LANDING_V2, W_CONTACT_V2, NET_EXTRA_DIST, LANDING_SIGMA,
+    W_LANDING_V2, W_CONTACT_V2, W_POINT_V2, NET_EXTRA_DIST, LANDING_SIGMA,
 )
 
 # ── Griglia ───────────────────────────────────────────────────────────────────
@@ -36,13 +36,22 @@ _NX   = 600
 _NY   = 400
 
 
+_R_MAX = W_LANDING_V2 + W_POINT_V2   # reward massima: punto sul tavolo avversario
+
+
 def _reward_grid(X: np.ndarray, Y: np.ndarray) -> np.ndarray:
-    """Calcola r_landing vettorialmente su una griglia (X, Y)."""
+    """Calcola r_landing + r_point vettorialmente su una griglia (X, Y)."""
     x_cl = np.clip(X, TABLE_OPP_X[0], TABLE_OPP_X[1])
     y_cl = np.clip(Y, TABLE_Y[0], TABLE_Y[1])
     dist = np.hypot(X - x_cl, Y - y_cl)
     dist = np.where(X > 0.0, dist + NET_EXTRA_DIST, dist)
-    return W_LANDING_V2 * np.exp(-dist / LANDING_SIGMA)
+    r_landing = W_LANDING_V2 * np.exp(-dist / LANDING_SIGMA)
+    on_opp_table = (
+        (X >= TABLE_OPP_X[0]) & (X <= TABLE_OPP_X[1]) &
+        (Y >= TABLE_Y[0])     & (Y <= TABLE_Y[1])
+    )
+    r_point = np.where(on_opp_table, W_POINT_V2, 0.0)
+    return r_landing + r_point
 
 
 def _draw_field(ax) -> None:
@@ -99,47 +108,30 @@ def main() -> None:
         aspect='equal',
         cmap='plasma',
         vmin=0,
-        vmax=W_LANDING_V2,
+        vmax=_R_MAX,
         zorder=1,
     )
 
     # ── Isolinee principali ───────────────────────────────────────────────────
-    levels_white = [200, 400, 600, 800]
+    levels_white = [int(W_CONTACT_V2), 200, 400, 600, 800, 1000]
     cs = ax.contour(X, Y, Z, levels=levels_white,
                     colors='white', linewidths=0.8, alpha=0.55, zorder=2)
     ax.clabel(cs, fmt={v: f'{v:.0f}' for v in levels_white},
               fontsize=7.5, colors='white', inline=True)
 
-    # Isolinea W_CONTACT — confine critico: sotto questo valore il landing
-    # vale meno del semplice contatto con la palla
-    cs_c = ax.contour(X, Y, Z, levels=[W_CONTACT_V2],
-                      colors=['#ff6b6b'], linewidths=2.2, zorder=2)
-    ax.clabel(cs_c,
-              fmt={W_CONTACT_V2: f'r = W_CONTACT ({W_CONTACT_V2:.0f})'},
-              fontsize=8.5, colors='#ff6b6b', inline=True)
-
     # ── Campo e torso ─────────────────────────────────────────────────────────
     _draw_field(ax)
 
     # ── Etichette zone ────────────────────────────────────────────────────────
-    ax.text(-0.685, 1.18, 'Campo avversario', ha='center', fontsize=9,
+    ax.text(-0.685, 1.18, "Opponent's side", ha='center', fontsize=9,
             color='#aed6f1', fontweight='bold', zorder=8)
-    ax.text( 0.685, 1.18, 'Campo robot', ha='center', fontsize=9,
+    ax.text( 0.685, 1.18, "Robot's side", ha='center', fontsize=9,
             color='#a9dfbf', fontweight='bold', zorder=8)
-    ax.text(0.0, TABLE_Y[0] - 0.08, 'rete', ha='center', fontsize=7,
-            color='#ccc', style='italic', zorder=8)
-    ax.text(TABLE_OWN_X[1] + 0.06, 0, 'baseline\nrobot', ha='left',
-            fontsize=6.5, color='#a9dfbf', va='center', zorder=8)
-
-    # Linea verticale alla baseline del robot (confine W_CONTACT)
-    ax.axvline(TABLE_OWN_X[1], color='#ff6b6b', linewidth=1.0,
-               linestyle=':', alpha=0.6, zorder=2)
-
     # ── Assi e layout ─────────────────────────────────────────────────────────
     ax.set_xlim(*_XLIM)
     ax.set_ylim(*_YLIM)
     ax.set_aspect('equal')
-    ax.set_xlabel('X (m)   ← campo avversario  |  campo robot →',
+    ax.set_xlabel("X (m)   ← opponent's side  |  robot's side →",
                   fontsize=10, color='#ddd')
     ax.set_ylabel('Y (m)', fontsize=10, color='#ddd')
     ax.tick_params(colors='#bbb', labelsize=8)
@@ -149,37 +141,30 @@ def main() -> None:
 
     # ── Colorbar ──────────────────────────────────────────────────────────────
     cbar = fig.colorbar(img, ax=ax, shrink=0.88, pad=0.02)
-    cbar.set_label('r_landing', fontsize=10, color='#ddd')
+    cbar.set_label('Reward', fontsize=10, color='#ddd')
     cbar.ax.yaxis.set_tick_params(color='#bbb')
     plt.setp(cbar.ax.yaxis.get_ticklabels(), color='#bbb', fontsize=8)
 
-    # Segna W_CONTACT sulla colorbar
-    cbar.ax.axhline(y=W_CONTACT_V2 / W_LANDING_V2,
-                    color='#ff6b6b', linewidth=1.8, linestyle='--')
-    cbar.ax.text(1.08, W_CONTACT_V2 / W_LANDING_V2,
-                 f'W_CONTACT\n({W_CONTACT_V2:.0f})',
-                 transform=cbar.ax.transAxes, fontsize=7, color='#ff6b6b',
-                 va='center')
+
 
     # ── Titolo ────────────────────────────────────────────────────────────────
-    fig.suptitle(
-        f'Gradiente r_landing = W_LANDING × exp(−miss_dist / σ)\n'
-        f'W_LANDING = {W_LANDING_V2:.0f}    '
-        f'σ = {LANDING_SIGMA:.3f} m    '
-        f'NET_EXTRA_DIST = {NET_EXTRA_DIST:.4f} m    '
-        f'W_CONTACT = {W_CONTACT_V2:.0f}',
-        fontsize=10.5, fontweight='bold', color='#eee', y=1.01,
-    )
-
     fig.tight_layout()
+
+    fig.suptitle(
+        'Reward by ball landing position',
+        fontsize=13, fontweight='bold', color='#eee',
+    )
 
     if args.save:
         out = Path(args.save)
-        fig.savefig(out, dpi=150, bbox_inches='tight',
-                    facecolor=fig.get_facecolor())
-        print(f'Salvato in: {out}')
     else:
-        plt.show()
+        diag_dir = Path(__file__).parent / 'diagnostics'
+        diag_dir.mkdir(exist_ok=True)
+        out = diag_dir / 'reward_gradient.png'
+
+    fig.savefig(out, dpi=150, bbox_inches='tight', facecolor=fig.get_facecolor())
+    print(f'Salvato in: {out}')
+    plt.show()
 
 
 if __name__ == '__main__':
