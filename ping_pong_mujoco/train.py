@@ -237,7 +237,7 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "reset_replay_buffer": False,
     },
     "finetune_sac_joints_dr_v2": {
-        "timesteps": 1_000_000,
+        "timesteps": 2_500_000,
         "device": "cuda",
         "n_envs": 8,
         "n_eval_envs": 4,

@@ -36,7 +36,7 @@ class SimLogger:
 
         self._f_obs = open(os.path.join(log_dir, 'obs_comparison.log'), 'w', buffering=1)
         self._f_obs.write(
-            '# Obs comparison: env (get_state) vs ros_interface snapshot (post step_sim)\n'
+            '# Obs comparison: env (get_state) vs ros_interface snapshot (real-time tick)\n'
             '# format: [ep=N step=M] | ball: env=[x,y,z] ros=[x,y,z] dist=Dm'
             ' | rack_pos: env=[x,y,z] ros=[x,y,z] dist=Dm'
             ' | rack_rpy: env=[r,p,y] ros=[r,p,y] dist=Drad\n\n'

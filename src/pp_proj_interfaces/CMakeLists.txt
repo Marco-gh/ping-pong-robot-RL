@@ -8,6 +8,7 @@ find_package(geometry_msgs REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/StepInfo.msg"
   "srv/SetBallState.srv"
+  "srv/StepSim.srv"
   DEPENDENCIES geometry_msgs
 )
 

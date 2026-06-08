@@ -4,10 +4,9 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Float64, Bool
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, TwistStamped
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
-from ros_gz_interfaces.srv import ControlWorld
 from tf2_msgs.msg import TFMessage
 from pp_proj_interfaces.msg import StepInfo
 from scipy.spatial.transform import Rotation
@@ -22,16 +21,66 @@ RESET_EPISODE_WAIT_POLLING_TIME = 0.001
 # entro questo tempo qualcosa e' andato storto (simulation bloccata, reset in corso, ecc.)
 STEP_INFO_TIMEOUT = 1.0
 
-# Home compatibile con la distribuzione MuJoCo della policy SAC cartesian:
-# FK ~= [x=1.14, y=0.0, z=1.15, roll=0.0, pitch=-0.815, yaw=-0.15].
-HOME_QPOS = np.array(
-    [0.0545, -0.4763, 2.4643, 0.3768, -1.1574, -2.9352],
+def _wrap_pi_array(q: np.ndarray) -> np.ndarray:
+    q = np.asarray(q, dtype=np.float64)
+    return (q + np.pi) % (2.0 * np.pi) - np.pi
+
+
+def _mujoco_to_gazebo_joints(q_mujoco: np.ndarray) -> np.ndarray:
+    q = np.asarray(q_mujoco, dtype=np.float64).reshape(6)
+    q_gazebo = np.array([
+        q[0],
+        -q[1],
+        -q[2],
+        -q[3],
+        -q[4],
+        q[5] - np.pi,
+    ], dtype=np.float64)
+    q_gazebo[:5] = _wrap_pi_array(q_gazebo[:5])
+    return q_gazebo
+
+
+def _gazebo_to_mujoco_joints(q_gazebo: np.ndarray) -> np.ndarray:
+    q = np.asarray(q_gazebo, dtype=np.float64).reshape(6)
+    q_mujoco = np.array([
+        q[0],
+        -q[1],
+        -q[2],
+        -q[3],
+        -q[4],
+        q[5] + np.pi,
+    ], dtype=np.float64)
+    q_mujoco[:5] = _wrap_pi_array(q_mujoco[:5])
+    return q_mujoco
+
+
+# Home del reset MuJoCo in ping_pong_env_v2.py. Questa è la coordinata che
+# vede la policy in observation e ctrl.
+MUJOCO_HOME_QPOS = np.array(
+    [0.0, 0.5, -1.8, 0.0, 0.0, 0.0],
     dtype=np.float64,
 )
+
+# Target equivalente da pubblicare ai controller Gazebo/SDF.
+GAZEBO_HOME_QPOS = _mujoco_to_gazebo_joints(MUJOCO_HOME_QPOS)
+
+# Limiti usati dal training MuJoCo joint mode per clip dei target ctrl.
+# z_wrist in Gazebo usa il ramo continuo q_gz = q_mj - pi per evitare
+# salti di comando attorno a ±pi.
+MUJOCO_JOINT_LOW = np.array([-3.14, -3.14, -3.14, -1.6, -1.6, -1.6], dtype=np.float64)
+MUJOCO_JOINT_HIGH = np.array([3.14, 3.14, 3.14, 1.6, 1.6, 1.6], dtype=np.float64)
+GAZEBO_JOINT_LOW = np.array([JOINT_LIMITS[name][0] for name in JOINT_NAMES], dtype=np.float64)
+GAZEBO_JOINT_HIGH = np.array([JOINT_LIMITS[name][1] for name in JOINT_NAMES], dtype=np.float64)
 
 # Dopo episode_ready aspettiamo almeno un JointState fresco: serve per riallineare
 # _cmd_joints allo stato fisico reale DOPO il settle a HOME.
 POST_READY_JOINT_WAIT_TIMEOUT = 0.5
+POST_READY_INITIAL_VEL_WAIT_TIMEOUT = 0.5
+POST_READY_BALL_POSE_WAIT_TIMEOUT = 0.5
+RESET_HOME_TOL = np.array(
+    [0.10, 0.10, 0.10, 0.20, 0.20, 0.20],
+    dtype=np.float64,
+)
 
 # Per allineamento con MuJoCo cartesian:
 # in ping_pong_env.py, dopo il primo contatto racchetta-palla, _apply_action()
@@ -103,6 +152,19 @@ class RosInterface(Node):
         )
 
         self.create_subscription(
+            TwistStamped,
+            '/simulation_manager/initial_ball_twist',
+            self._initial_ball_twist_cb,
+            qos_reliable,
+        )
+        self.create_subscription(
+            PoseStamped,
+            '/simulation_manager/initial_ball_pose',
+            self._initial_ball_pose_cb,
+            qos_reliable,
+        )
+
+        self.create_subscription(
             JointState,
             '/arm/joint_state',
             self._joint_state_cb,
@@ -116,11 +178,10 @@ class RosInterface(Node):
             Trigger,
             '/simulation_manager/reset_episode',
         )
-        self._control_world_client = self.create_client(
-            ControlWorld,
-            '/world/ping_pong_world/control',
+        self._start_episode_client = self.create_client(
+            Trigger,
+            '/simulation_manager/start_episode',
         )
-
         # ============================================================
         # Internal variables
         # ============================================================
@@ -134,21 +195,28 @@ class RosInterface(Node):
 
         self._ball_prev_pos: np.ndarray | None = None
         self._ball_prev_time: float | None = None
+        self._initial_ball_pos = np.zeros(3, dtype=np.float32)
+        self._initial_ball_pos_seq = 0
+        self._initial_ball_vel = np.zeros(3, dtype=np.float32)
+        self._initial_ball_vel_seq = 0
+        self._ball_pose_seq = 0
         self._racket_prev_pos: np.ndarray | None = None
         self._racket_prev_rpy: np.ndarray | None = None
         self._racket_prev_time: float | None = None
         self._sim_time: float | None = None
 
         # Posizioni joint reali da Gazebo (/arm/joint_state)
-        self._actual_joints = HOME_QPOS.astype(np.float32).copy()
+        self._actual_joints = GAZEBO_HOME_QPOS.astype(np.float32).copy()
         self._actual_joints_received = False
         self._joint_state_seq = 0
 
-        # Ultimo comando joint inviato; riallineato a HOME dopo ogni reset.
-        self._cmd_joints = HOME_QPOS.copy()
-        self._last_sent_joints = HOME_QPOS.astype(np.float32).copy()
+        # Ultimo comando joint in coordinate MuJoCo/policy; viene convertito
+        # in coordinate Gazebo solo al momento della pubblicazione.
+        self._cmd_joints = MUJOCO_HOME_QPOS.copy()
+        self._last_sent_joints = MUJOCO_HOME_QPOS.astype(np.float32).copy()
 
         self._episode_ready = False
+        self._episode_started = False
         self._racket_hit = False
         self._freeze_log_printed = False
 
@@ -187,6 +255,7 @@ class RosInterface(Node):
             self._ball_pos = ball_pos.astype(np.float32)
             self._ball_prev_pos = ball_pos.copy()
             self._ball_prev_time = now
+            self._ball_pose_seq += 1
             if stamp_time is not None:
                 self._sim_time = stamp_time
 
@@ -279,6 +348,36 @@ class RosInterface(Node):
             self._last_termination_reason = msg.message if msg.episode_done else ''
         self._step_info_event.set()
 
+    def _initial_ball_twist_cb(self, msg: TwistStamped):
+        vel = np.array(
+            [msg.twist.linear.x, msg.twist.linear.y, msg.twist.linear.z],
+            dtype=np.float32,
+        )
+        if not np.all(np.isfinite(vel)):
+            return
+
+        with self._lock:
+            self._initial_ball_vel = vel
+            self._initial_ball_vel_seq += 1
+
+    def _initial_ball_pose_cb(self, msg: PoseStamped):
+        pos = np.array(
+            [msg.pose.position.x, msg.pose.position.y, msg.pose.position.z],
+            dtype=np.float32,
+        )
+        if not np.all(np.isfinite(pos)):
+            return
+
+        stamp_time = self._stamp_to_sec(msg.header.stamp)
+        with self._lock:
+            self._initial_ball_pos = pos
+            self._initial_ball_pos_seq += 1
+            self._ball_pos = pos.copy()
+            self._ball_prev_pos = pos.astype(np.float64)
+            self._ball_prev_time = stamp_time
+            if stamp_time is not None:
+                self._sim_time = stamp_time
+
     def _joint_state_cb(self, msg: JointState):
         """
         Legge i joint reali da Gazebo nell'ordine JOINT_NAMES.
@@ -310,7 +409,7 @@ class RosInterface(Node):
             if not seen:
                 return
 
-            joints = self._clip_joints(joints).astype(np.float32)
+            joints = self._clip_gazebo_joints(joints).astype(np.float32)
             self._actual_joints = joints
             self._joint_state_seq += 1
 
@@ -323,24 +422,31 @@ class RosInterface(Node):
     # API exposed to inference loop
     # ============================================================
 
-    def get_full_state(self) -> np.ndarray:
+    def get_full_state(self, *, include_joints: bool = False) -> np.ndarray:
         """
-        Returns 18-D observation matching MuJoCo training format (raw units):
+        Returns observation matching MuJoCo training format (raw units):
             [ball_pos(3), ball_vel(3), racket_pos(3), racket_rpy(3), racket_vel(3), racket_angvel(3)]
+            + [joint_pos(6)] when include_joints=True.
         """
         with self._lock:
-            return np.concatenate([
+            parts = [
                 self._ball_pos.copy(),
                 self._ball_vel.copy(),
                 self._racket_pos.copy(),
                 self._racket_rpy.copy(),
                 self._racket_vel.copy(),
                 self._racket_angvel.copy(),
-            ]).astype(np.float32)
+            ]
+            if include_joints:
+                parts.append(self._last_sent_joints.astype(np.float32))
+            return np.concatenate(parts).astype(np.float32)
 
     def get_actual_joints(self) -> tuple[np.ndarray, bool]:
         with self._lock:
-            return self._actual_joints.copy(), self._actual_joints_received
+            return (
+                _gazebo_to_mujoco_joints(self._actual_joints).astype(np.float32),
+                self._actual_joints_received,
+            )
 
     def get_last_sent_joints(self) -> np.ndarray:
         with self._lock:
@@ -374,6 +480,7 @@ class RosInterface(Node):
         with self._lock:
             freeze_now = FREEZE_AFTER_RACKET_HIT and self._racket_hit
             last_cmd = self._last_sent_joints.astype(np.float64).copy()
+            last_cmd_gazebo = _mujoco_to_gazebo_joints(last_cmd)
             if freeze_now and not self._freeze_log_printed:
                 self._freeze_log_printed = True
                 should_log_freeze = True
@@ -383,7 +490,7 @@ class RosInterface(Node):
         if freeze_now:
             if should_log_freeze:
                 self.get_logger().info('send_command: freeze post-hit attivo, mantengo ultimo comando.')
-            self._publish_joint_command(last_cmd)
+            self._publish_joint_command(last_cmd_gazebo)
             return
 
         target_pose = np.asarray(target_pose, dtype=np.float64).reshape(6)
@@ -409,13 +516,53 @@ class RosInterface(Node):
             return
 
         with self._lock:
-            ref = self._cmd_joints.astype(np.float64).copy()
+            ref = _mujoco_to_gazebo_joints(self._cmd_joints.astype(np.float64).copy())
             ik_joints = self._closest_equivalent_joints(ik_joints, ref)
-            q_cmd = self._clip_joints(ik_joints).astype(np.float64)
+            q_cmd_gazebo = self._clip_gazebo_joints(ik_joints).astype(np.float64)
+            q_cmd_mujoco = self._clip_mujoco_joints(_gazebo_to_mujoco_joints(q_cmd_gazebo))
+            self._cmd_joints = q_cmd_mujoco.copy()
+            self._last_sent_joints = q_cmd_mujoco.astype(np.float32)
+
+        self._publish_joint_command(q_cmd_gazebo)
+        return q_cmd_mujoco.astype(np.float32)
+
+    def apply_joint_delta(self, action: np.ndarray, *, delta_bound: float = 0.2) -> np.ndarray:
+        """
+        Applica action_mode="joints" come MuJoCo:
+            ctrl = clip(ctrl + action * JOINTS_DELTA_BOUND, JOINT_LOW, JOINT_HIGH)
+        """
+        with self._lock:
+            freeze_now = FREEZE_AFTER_RACKET_HIT and self._racket_hit
+            q_ref = self._cmd_joints.astype(np.float64).copy()
+            last_cmd = self._last_sent_joints.astype(np.float64).copy()
+            last_cmd_gazebo = _mujoco_to_gazebo_joints(last_cmd)
+            if freeze_now and not self._freeze_log_printed:
+                self._freeze_log_printed = True
+                should_log_freeze = True
+            else:
+                should_log_freeze = False
+
+        if freeze_now:
+            if should_log_freeze:
+                self.get_logger().info('apply_joint_delta: freeze post-hit attivo, mantengo ultimo comando.')
+            self._publish_joint_command(last_cmd_gazebo)
+            return last_cmd.astype(np.float32)
+
+        action = np.asarray(action, dtype=np.float64).reshape(len(JOINT_NAMES))
+        if not np.all(np.isfinite(action)):
+            self.get_logger().warning(f'Joint action invalid: {action}. Command ignored.')
+            return last_cmd.astype(np.float32)
+
+        delta = np.clip(action, -1.0, 1.0) * float(delta_bound)
+        q_cmd = self._clip_mujoco_joints(q_ref + delta).astype(np.float64)
+        q_cmd_gazebo = self._clip_gazebo_joints(_mujoco_to_gazebo_joints(q_cmd))
+
+        with self._lock:
             self._cmd_joints = q_cmd.copy()
             self._last_sent_joints = q_cmd.astype(np.float32)
 
-        self._publish_joint_command(q_cmd)
+        self._publish_joint_command(q_cmd_gazebo)
+        return q_cmd.astype(np.float32)
 
     def reset_episode(self):
         """
@@ -430,6 +577,9 @@ class RosInterface(Node):
             self._last_episode_done = False
             self._last_termination_reason = ''
             start_joint_seq = self._joint_state_seq
+            start_initial_ball_pos_seq = self._initial_ball_pos_seq
+            start_initial_ball_vel_seq = self._initial_ball_vel_seq
+            self._episode_started = False
             self._reset_velocity_estimators_locked()
 
         self._step_info_event.clear()
@@ -442,6 +592,24 @@ class RosInterface(Node):
 
         self._wait_for_episode_ready(timeout=RESET_EPISODE_WAIT_DEADLINE)
 
+        initial_pos, initial_pos_ok = self._wait_for_initial_ball_pose(
+            min_seq=start_initial_ball_pos_seq,
+            timeout=POST_READY_INITIAL_VEL_WAIT_TIMEOUT,
+        )
+        initial_vel, initial_vel_ok = self._wait_for_initial_ball_velocity(
+            min_seq=start_initial_ball_vel_seq,
+            timeout=POST_READY_INITIAL_VEL_WAIT_TIMEOUT,
+        )
+        if not initial_pos_ok:
+            ball_pos_ok = self._wait_for_fresh_ball_pose(
+                min_seq=0,
+                timeout=POST_READY_BALL_POSE_WAIT_TIMEOUT,
+            )
+            self.get_logger().warning(
+                'reset_episode: posa iniziale pallina non ricevuta dal manager; '
+                f'fallback su ultimo campione Gazebo (fresh={ball_pos_ok}).'
+            )
+
         # Dopo episode_ready il braccio dovrebbe essere a HOME. Aspettiamo un
         # JointState fresco, cosi' _cmd_joints parte dallo stato reale e non da
         # quello di fine episodio precedente.
@@ -453,43 +621,69 @@ class RosInterface(Node):
         if not ok:
             q_actual, ok = self.get_actual_joints()
 
-        if ok:
-            q0 = q_actual.astype(np.float64)
-        else:
-            q0 = HOME_QPOS.copy()
-            self.get_logger().warning(
-                'reset_episode: nessun JointState valido; riallineo _cmd_joints a HOME_QPOS.'
+        if not ok:
+            raise RuntimeError('reset_episode: nessun JointState valido dopo episode_ready.')
+
+        q_actual = q_actual.astype(np.float64)
+        home_err = _wrap_pi_array(q_actual - MUJOCO_HOME_QPOS)
+        arm_err = float(np.max(np.abs(home_err[:3])))
+        wrist_err = float(np.max(np.abs(home_err[3:])))
+        if not np.all(np.abs(home_err) <= RESET_HOME_TOL):
+            raise RuntimeError(
+                'reset_episode: robot non allineato a HOME MuJoCo '
+                f'(actual={np.round(q_actual, 4).tolist()}, '
+                f'err={np.round(home_err, 4).tolist()}, '
+                f'arm_err={arm_err:.4f}, wrist_err={wrist_err:.4f}, '
+                f'tol={np.round(RESET_HOME_TOL, 3).tolist()}).'
             )
 
+        q0 = q_actual.copy()
+
         with self._lock:
-            q0 = self._clip_joints(q0).astype(np.float64)
+            ball_pos0 = (
+                initial_pos.astype(np.float64).copy()
+                if initial_pos_ok
+                else self._ball_pos.astype(np.float64).copy()
+            )
+            ball_time0 = self._sim_time
+            q0 = self._clip_mujoco_joints(q0).astype(np.float64)
             self._cmd_joints = q0.copy()
             self._last_sent_joints = q0.astype(np.float32)
             self._reset_velocity_estimators_locked()
+            if np.all(np.isfinite(ball_pos0)) and ball_time0 is not None:
+                self._ball_prev_pos = ball_pos0
+                self._ball_prev_time = float(ball_time0)
+                self._sim_time = float(ball_time0)
+            if initial_vel_ok:
+                self._ball_vel = initial_vel.astype(np.float32)
+            self._episode_started = False
 
         self.get_logger().info(
-            'reset_episode: aligned cmd_joints to actual_joints='
-            f'{np.round(q0, 4).tolist()}'
+            'reset_episode: cmd_joints_mujoco aligned to actual '
+            f'actual_joints_mujoco={np.round(q_actual, 4).tolist()} '
+            f'home_err={np.round(home_err, 4).tolist()} '
+            f'initial_ball_pos={np.round(ball_pos0, 4).tolist() if initial_pos_ok else "fallback"} '
+            f'initial_ball_vel={np.round(initial_vel, 4).tolist() if initial_vel_ok else "missing"}'
         )
 
     def step_simulation(self, dt: float):
         """
-        Real-time mode: si blocca finche' SimulationManager pubblica il prossimo StepInfo.
+        Real-time mode: la simulazione resta libera come un robot reale.
+        Qui aspettiamo solo il prossimo tick reward/done del SimulationManager.
         """
         self._step_info_event.clear()
-        self._unpause_world()
-
+        self._start_episode_if_needed()
         timeout = max(dt * 5.0, STEP_INFO_TIMEOUT)
         if not self._step_info_event.wait(timeout=timeout):
             self.get_logger().warning(
-                f'step_simulation: nessun StepInfo ricevuto entro {timeout:.2f}s.'
+                f'step_simulation: nessun StepInfo real-time ricevuto entro {timeout:.2f}s.'
             )
-            self._unpause_world()
-            self._step_info_event.wait(timeout=0.5)
 
     def wait_for_simulation_manager(self, timeout: float = 60.0):
         if not self._reset_episode_client.wait_for_service(timeout_sec=timeout):
             raise RuntimeError(f'Service reset_episode not available after {timeout}s')
+        if not self._start_episode_client.wait_for_service(timeout_sec=timeout):
+            raise RuntimeError(f'Service start_episode not available after {timeout}s')
         return True
 
     # ============================================================
@@ -515,11 +709,50 @@ class RosInterface(Node):
         while time.time() <= deadline:
             with self._lock:
                 if self._actual_joints_received and self._joint_state_seq > min_seq:
-                    return self._actual_joints.copy(), True
+                    return (
+                        _gazebo_to_mujoco_joints(self._actual_joints).astype(np.float32),
+                        True,
+                    )
             time.sleep(RESET_EPISODE_WAIT_POLLING_TIME)
 
         with self._lock:
-            return self._actual_joints.copy(), self._actual_joints_received
+            return (
+                _gazebo_to_mujoco_joints(self._actual_joints).astype(np.float32),
+                self._actual_joints_received,
+            )
+
+    def _wait_for_initial_ball_velocity(self, min_seq: int, timeout: float) -> tuple[np.ndarray, bool]:
+        deadline = time.time() + timeout
+        while time.time() <= deadline:
+            with self._lock:
+                if self._initial_ball_vel_seq > min_seq:
+                    return self._initial_ball_vel.copy(), True
+            time.sleep(RESET_EPISODE_WAIT_POLLING_TIME)
+
+        with self._lock:
+            return self._initial_ball_vel.copy(), self._initial_ball_vel_seq > min_seq
+
+    def _wait_for_initial_ball_pose(self, min_seq: int, timeout: float) -> tuple[np.ndarray, bool]:
+        deadline = time.time() + timeout
+        while time.time() <= deadline:
+            with self._lock:
+                if self._initial_ball_pos_seq > min_seq:
+                    return self._initial_ball_pos.copy(), True
+            time.sleep(RESET_EPISODE_WAIT_POLLING_TIME)
+
+        with self._lock:
+            return self._initial_ball_pos.copy(), self._initial_ball_pos_seq > min_seq
+
+    def _wait_for_fresh_ball_pose(self, min_seq: int, timeout: float) -> bool:
+        deadline = time.time() + timeout
+        while time.time() <= deadline:
+            with self._lock:
+                if self._ball_pose_seq > min_seq:
+                    return True
+            time.sleep(RESET_EPISODE_WAIT_POLLING_TIME)
+
+        with self._lock:
+            return self._ball_pose_seq > min_seq
 
     def _reset_velocity_estimators_locked(self):
         self._ball_prev_pos = None
@@ -554,28 +787,19 @@ class RosInterface(Node):
 
         return result
 
-    def _unpause_world(self):
-        """Try to keep Gazebo running; harmless if already unpaused."""
-        if not self._control_world_client.wait_for_service(timeout_sec=0.2):
-            return
+    def _start_episode_if_needed(self):
+        with self._lock:
+            if self._episode_started:
+                return
 
-        req = ControlWorld.Request()
-        req.world_control.pause = False
-        future = self._control_world_client.call_async(req)
-        future.add_done_callback(self._consume_control_world_future)
-        deadline = time.time() + 0.5
-        while not future.done() and time.time() < deadline:
-            time.sleep(0.01)
+        self._call_trigger_service(
+            self._start_episode_client,
+            'start_episode',
+            timeout=2.0,
+        )
 
-        if future.done():
-            self._consume_control_world_future(future)
-
-    def _consume_control_world_future(self, future):
-        """Consume async service results so rclpy does not report teardown exceptions."""
-        try:
-            future.result()
-        except Exception:
-            pass
+        with self._lock:
+            self._episode_started = True
 
     def _publish_joint_command(self, q_cmd: np.ndarray):
         q_cmd = np.asarray(q_cmd, dtype=np.float64).reshape(len(JOINT_NAMES))
@@ -584,10 +808,11 @@ class RosInterface(Node):
             msg.data = float(q_cmd[i])
             pub.publish(msg)
 
-    def _clip_joints(self, q: np.ndarray) -> np.ndarray:
-        q_min = np.array([JOINT_LIMITS[name][0] for name in JOINT_NAMES], dtype=np.float64)
-        q_max = np.array([JOINT_LIMITS[name][1] for name in JOINT_NAMES], dtype=np.float64)
-        return np.clip(q, q_min, q_max).astype(np.float32)
+    def _clip_mujoco_joints(self, q: np.ndarray) -> np.ndarray:
+        return np.clip(q, MUJOCO_JOINT_LOW, MUJOCO_JOINT_HIGH).astype(np.float32)
+
+    def _clip_gazebo_joints(self, q: np.ndarray) -> np.ndarray:
+        return np.clip(q, GAZEBO_JOINT_LOW, GAZEBO_JOINT_HIGH).astype(np.float32)
 
     def _closest_equivalent_joints(self, q: np.ndarray, ref: np.ndarray) -> np.ndarray:
         """
@@ -598,8 +823,8 @@ class RosInterface(Node):
         q = np.asarray(q, dtype=np.float64).copy()
         ref = np.asarray(ref, dtype=np.float64).copy()
 
-        q_min = np.array([JOINT_LIMITS[name][0] for name in JOINT_NAMES], dtype=np.float64)
-        q_max = np.array([JOINT_LIMITS[name][1] for name in JOINT_NAMES], dtype=np.float64)
+        q_min = GAZEBO_JOINT_LOW
+        q_max = GAZEBO_JOINT_HIGH
 
         for i in range(len(JOINT_NAMES)):
             if q_max[i] - q_min[i] < (2.0 * np.pi - 0.05):

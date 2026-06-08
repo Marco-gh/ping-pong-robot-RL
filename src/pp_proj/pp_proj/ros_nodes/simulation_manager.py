@@ -10,7 +10,7 @@ from rclpy.executors import MultiThreadedExecutor
 
 from std_msgs.msg import Bool, Float64
 from sensor_msgs.msg import JointState
-from geometry_msgs.msg import Pose, Twist, PoseStamped
+from geometry_msgs.msg import Pose, Twist, PoseStamped, TwistStamped
 from tf2_msgs.msg import TFMessage
 from ros_gz_interfaces.msg import Contacts
 from ros_gz_interfaces.srv import ControlWorld
@@ -30,45 +30,46 @@ from pp_proj.launch.config import *
 class SimulationPhase(Enum):
     IDLE = 1
     HOMING = 2
-    STARTING = 3
-    ACTIVE = 4
-    DONE = 5
+    READY = 3
+    STARTING = 4
+    ACTIVE = 5
+    DONE = 6
 
 
 # Deve coincidere con il control_dt della policy: 50 Hz -> 0.02 s.
 CONTROL_FREQ_HZ = 50.0
 CONTROL_DT = 1.0 / CONTROL_FREQ_HZ
 
-# Posa di riposo nominale del robot.
-# Home compatibile con la distribuzione MuJoCo della policy SAC cartesian:
-# FK ~= [x=1.14, y=0.0, z=1.15, roll=0.0, pitch=-0.815, yaw=-0.15].
+# Posa di riposo nominale del robot in coordinate Gazebo/SDF.
+# Equivale alla HOME MuJoCo [0, 0.5, -1.8, 0, 0, 0] dopo la mappatura:
+#   [waist, shoulder, elbow, xw, yw, zw]_gz =
+#   [waist, -shoulder, -elbow, -xw, -yw, zw - pi]_mj
 HOME_QPOS = np.array(
-    [0.0545, -0.4763, 2.4643, 0.3768, -1.1574, -2.9352],
+    [0.0, -0.5, 1.8, 0.0, 0.0, -3.14],
     dtype=np.float64,
 )
+JOINT_LOW = np.array([JOINT_LIMITS[name][0] for name in JOINT_NAMES], dtype=np.float64)
+JOINT_HIGH = np.array([JOINT_LIMITS[name][1] for name in JOINT_NAMES], dtype=np.float64)
 
 # Reset real-time:
 # non imponiamo un reset "istantaneo tipo MuJoCo"; il robot rientra con traiettoria morbida.
 HOMING_TRAJECTORY_SECONDS = 2.0
 HOME_HOLD_SECONDS = 1.6
-POST_RESET_SETTLE_STEPS = 8
 
-# Criteri di stabilità realistici.
-# I primi 3 joint sono importanti per la posa grossolana del braccio.
-ARM_HOME_TOL = 0.06
-
-# I wrist possono avere un piccolo errore residuo in Gazebo; non blocchiamo l'episodio.
-# Se vuoi essere più severo dopo aver sistemato i controller, abbassa questo valore.
-WRIST_HOME_TOL = 0.35
+# Tolleranze HOME in coordinate Gazebo.
+HOME_TOL = np.array(
+    [0.08, 0.08, 0.08, 0.15, 0.15, 0.15],
+    dtype=np.float64,
+)
 
 # Nota:
 # non usiamo JointState.velocity come criterio di stabilità.
 # Nel bridge Gazebo -> ROS questo campo risulta spesso non affidabile
 # e produceva vel_err=4.0 anche quando la posa era già buona.
 
-# Se True, il reset fallisce quando il robot non è stabile.
-# Per uso real-time conviene False: logga il problema ma non blocca l'intera valutazione.
-STRICT_HOMING = False
+# Se True, il reset fallisce quando il robot non è stabile: meglio fermarsi
+# che far partire la policy da una posa fuori distribuzione.
+STRICT_HOMING = True
 
 
 class SimulationManager(Node):
@@ -144,6 +145,16 @@ class SimulationManager(Node):
             '/simulation_manager/step_info',
             qos_reliable,
         )
+        self._initial_ball_twist_pub = self.create_publisher(
+            TwistStamped,
+            '/simulation_manager/initial_ball_twist',
+            qos_reliable,
+        )
+        self._initial_ball_pose_pub = self.create_publisher(
+            PoseStamped,
+            '/simulation_manager/initial_ball_pose',
+            qos_reliable,
+        )
         self._joint_cmd_pubs = [
             self.create_publisher(Float64, f'/ros_interface/cmd/{name}', qos_reliable)
             for name in JOINT_NAMES
@@ -197,12 +208,23 @@ class SimulationManager(Node):
             '/world/ping_pong_world/control',
             callback_group=self._cb_group_srv,
         )
+        self.reset_robot_home_client = self.create_client(
+            Trigger,
+            '/manipulator/reset_home',
+            callback_group=self._cb_group_srv,
+        )
 
         # Reset service
         self.reset_episode_srv = self.create_service(
             Trigger,
             '/simulation_manager/reset_episode',
             self._reset_episode_handler,
+            callback_group=self._cb_group_srv,
+        )
+        self.start_episode_srv = self.create_service(
+            Trigger,
+            '/simulation_manager/start_episode',
+            self._start_episode_handler,
             callback_group=self._cb_group_srv,
         )
 
@@ -473,6 +495,7 @@ class SimulationManager(Node):
 
         # 2) Robot rientra naturalmente verso HOME.
         await self._unpause_sim()
+        await self._reset_robot_home()
         homing_ok = self._move_arm_home_realtime()
 
         if not homing_ok and STRICT_HOMING:
@@ -481,33 +504,50 @@ class SimulationManager(Node):
             response.message = 'reset_episode fallito: robot non stabile in HOME.'
             return response
 
-        # 3) Nuova traiettoria palla.
+        # 3) Nuova traiettoria palla. La prepariamo a simulazione pausata:
+        # la policy potra' leggere l'osservazione iniziale e mandare il primo
+        # comando prima che la pallina inizi davvero a muoversi.
         p0, p_target, _, v0 = bg.sample_trajectory()
         self._prepare_new_shot(p0, p_target, v0)
 
+        await self._pause_sim()
         if not await self._set_ball_initial_state(p0, v0):
             self.phase = SimulationPhase.IDLE
             response.success = False
             response.message = 'reset_episode fallito: stato iniziale pallina non applicato.'
             return response
 
-        # 4) Pochi step per applicare lo stato palla, poi real-time.
-        await self._step_sim_async(POST_RESET_SETTLE_STEPS)
-        await self._unpause_sim()
-
-        self._clear_transient_state_after_reset()
-
-        self.phase = SimulationPhase.STARTING
+        # 4) Stato iniziale pronto, ma Gazebo resta pausato fino al primo
+        # comando della policy (/simulation_manager/start_episode).
+        self.phase = SimulationPhase.READY
         self._shot_count += 1
         self._ep_step_count = 0
         self._first_contact_logged = False
         self._terminal_published = False
         self._contact_terminal_reward = 0.0
 
+        self._publish_initial_ball_state(p0, v0)
         self._publish_episode_ready(True)
 
         response.success = True
-        response.message = 'Episodio avviato.'
+        response.message = 'Episodio pronto.'
+        return response
+
+    async def _start_episode_handler(self, _request, response):
+        if self.phase == SimulationPhase.READY:
+            self.phase = SimulationPhase.STARTING
+            await self._unpause_sim()
+            response.success = True
+            response.message = 'Episodio avviato.'
+            return response
+
+        if self.phase in (SimulationPhase.STARTING, SimulationPhase.ACTIVE):
+            response.success = True
+            response.message = 'Episodio gia avviato.'
+            return response
+
+        response.success = False
+        response.message = f'Episodio non pronto: phase={self.phase.name}.'
         return response
 
     # ================================================================
@@ -593,9 +633,9 @@ class SimulationManager(Node):
                 f'q={np.round(details["q"], 4).tolist()} | '
                 f'err={np.round(details["err"], 4).tolist()} | '
                 f'arm_err={details["arm_err"]:.4f} '
-                f'(tol={ARM_HOME_TOL:.3f}) | '
+                f'(tol={float(np.max(HOME_TOL[:3])):.3f}) | '
                 f'wrist_err={details["wrist_err"]:.4f} '
-                f'(tol={WRIST_HOME_TOL:.3f})'
+                f'(tol_xyz={np.round(HOME_TOL[3:], 3).tolist()})'
             )
 
         return stable
@@ -634,14 +674,11 @@ class SimulationManager(Node):
             }
             return False, details
 
-        err = q - HOME_QPOS
+        err = (q - HOME_QPOS + np.pi) % (2.0 * np.pi) - np.pi
         arm_err = float(np.max(np.abs(err[:3])))
         wrist_err = float(np.max(np.abs(err[3:])))
 
-        stable = (
-            arm_err <= ARM_HOME_TOL
-            and wrist_err <= WRIST_HOME_TOL
-        )
+        stable = bool(np.all(np.abs(err) <= HOME_TOL))
 
         details = {
             'q': q,
@@ -666,6 +703,24 @@ class SimulationManager(Node):
         self._referee.expected_p_target = p_target.copy()
         self._referee.shot_count = self._shot_count + 1
 
+    def _publish_initial_ball_state(self, p0: np.ndarray, v0: np.ndarray):
+        stamp = self.get_clock().now().to_msg()
+
+        pose_msg = PoseStamped()
+        pose_msg.header.stamp = stamp
+        pose_msg.pose.position.x = float(p0[0])
+        pose_msg.pose.position.y = float(p0[1])
+        pose_msg.pose.position.z = float(p0[2])
+        pose_msg.pose.orientation.w = 1.0
+        self._initial_ball_pose_pub.publish(pose_msg)
+
+        twist_msg = TwistStamped()
+        twist_msg.header.stamp = stamp
+        twist_msg.twist.linear.x = float(v0[0])
+        twist_msg.twist.linear.y = float(v0[1])
+        twist_msg.twist.linear.z = float(v0[2])
+        self._initial_ball_twist_pub.publish(twist_msg)
+
     async def _set_ball_initial_state(self, p0: np.ndarray, v0: np.ndarray) -> bool:
         req = SetBallState.Request()
 
@@ -687,26 +742,9 @@ class SimulationManager(Node):
             return False
         return True
 
-    def _clear_transient_state_after_reset(self):
-        with self._lock:
-            self._ball_pos = None
-            self._ball_vel = np.zeros(3, dtype=np.float64)
-            self._ball_time = None
-            self._racket_vel = np.zeros(3, dtype=np.float64)
-            self._prev_racket_pos = None
-            self._prev_racket_time = None
-
     # ================================================================
     # Gazebo / publishers helpers
     # ================================================================
-
-    async def _step_sim_async(self, steps: int = 1):
-        req = ControlWorld.Request()
-        req.world_control.pause = True
-        req.world_control.multi_step = int(steps)
-        resp = await self.control_world_client.call_async(req)
-        if resp is None:
-            self.get_logger().warning('_step_sim_async: nessuna risposta da ControlWorld.')
 
     async def _unpause_sim(self):
         req = ControlWorld.Request()
@@ -715,11 +753,40 @@ class SimulationManager(Node):
         if resp is None:
             self.get_logger().warning('_unpause_sim: nessuna risposta da ControlWorld.')
 
+    async def _pause_sim(self):
+        req = ControlWorld.Request()
+        req.world_control.pause = True
+        resp = await self.control_world_client.call_async(req)
+        if resp is None:
+            self.get_logger().warning('_pause_sim: nessuna risposta da ControlWorld.')
+
+    async def _reset_robot_home(self):
+        if not self.reset_robot_home_client.wait_for_service(timeout_sec=2.0):
+            self.get_logger().warning(
+                '_reset_robot_home: servizio /manipulator/reset_home non disponibile; '
+                'procedo con solo PID homing.'
+            )
+            return
+
+        self._publish_joint_targets(HOME_QPOS)
+        resp = await self.reset_robot_home_client.call_async(Trigger.Request())
+        if resp is None or not resp.success:
+            msg = resp.message if resp is not None else 'risposta nulla'
+            self.get_logger().warning(f'_reset_robot_home fallito: {msg}')
+            return
+
+        # Lascia almeno qualche tick a Gazebo per applicare Joint::ResetPosition
+        # e pubblicare un JointState coerente prima del settle.
+        for _ in range(10):
+            self._publish_joint_targets(HOME_QPOS)
+            time.sleep(CONTROL_DT)
+
     def _publish_home_pose(self):
         self._publish_joint_targets(HOME_QPOS)
 
     def _publish_joint_targets(self, q_ref: np.ndarray):
         q_ref = np.asarray(q_ref, dtype=np.float64).reshape(6)
+        q_ref = np.clip(q_ref, JOINT_LOW, JOINT_HIGH)
 
         for pub, target in zip(self._joint_cmd_pubs, q_ref):
             msg = Float64()
@@ -754,6 +821,7 @@ class SimulationManager(Node):
         services = [
             (self.set_ball_state_client, '/ball/set_state'),
             (self.control_world_client, '/world/ping_pong_world/control'),
+            (self.reset_robot_home_client, '/manipulator/reset_home'),
         ]
         for client, name in services:
             while not client.wait_for_service(timeout_sec=1.0):

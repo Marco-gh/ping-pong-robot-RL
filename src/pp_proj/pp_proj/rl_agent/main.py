@@ -8,8 +8,10 @@ Punto importante:
 
 Modalità:
     - default: hold test, action=zeros;
-    - --use-policy: usa il modello RL applicando i delta alla posa corrente,
-      come nel training MuJoCo.
+    - --use-policy --action-mode cartesian: applica i delta alla posa corrente,
+      poi usa IK, come nel training MuJoCo cartesian;
+    - --use-policy --action-mode joints: applica i delta direttamente ai target
+      joint correnti, come nel training MuJoCo joints.
 
 Comandi consigliati:
     ./run_sim.sh --episodes 3
@@ -36,8 +38,10 @@ from pp_proj.launch.config import (
 )
 
 
-OBS_DIM = 18
+OBS_DIM_BASE = 18
+OBS_DIM_JOINTS = 24
 ACTION_DIM = 6
+JOINTS_DELTA_BOUND = 0.2
 
 GIT_LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
 
@@ -139,6 +143,14 @@ def _apply_delta_to_target(
     return np.clip(next_target, POSE_LOW, POSE_HIGH).astype(np.float32)
 
 
+def _obs_dim_for_action_mode(action_mode: str) -> int:
+    if action_mode == "joints":
+        return OBS_DIM_JOINTS
+    if action_mode == "cartesian":
+        return OBS_DIM_BASE
+    raise ValueError(f"action_mode non valida: {action_mode!r}")
+
+
 def _model_zip_path(model_path: str) -> Path:
     path = Path(model_path)
     return path if path.suffix == ".zip" else path.with_suffix(".zip")
@@ -209,6 +221,7 @@ def _load_normalizer(
     model_path: str,
     *,
     allow_raw_obs: bool,
+    obs_dim: int,
 ) -> tuple[Callable[[np.ndarray], np.ndarray], str]:
     run_dir = _model_run_dir(model_path)
 
@@ -221,7 +234,7 @@ def _load_normalizer(
 
     if vec_norm_path is None:
         if allow_raw_obs:
-            return lambda obs: np.asarray(obs, dtype=np.float32).reshape(OBS_DIM), "raw_obs"
+            return lambda obs: np.asarray(obs, dtype=np.float32).reshape(obs_dim), "raw_obs"
 
         raise RuntimeError(
             "vecnormalize.pkl mancante. Usa la run folder del modello, per esempio "
@@ -239,26 +252,26 @@ def _load_normalizer(
     obs_var = np.asarray(vec_norm.obs_rms.var, dtype=np.float32)
     clip_obs = float(getattr(vec_norm, "clip_obs", 10.0))
 
-    if obs_mean.shape[0] != OBS_DIM:
+    if obs_mean.shape[0] != obs_dim:
         raise RuntimeError(
-            f"VecNormalize incompatibile: obs_dim={obs_mean.shape[0]}, atteso {OBS_DIM}."
+            f"VecNormalize incompatibile: obs_dim={obs_mean.shape[0]}, atteso {obs_dim}."
         )
 
     def normalize(obs: np.ndarray) -> np.ndarray:
-        obs = np.asarray(obs, dtype=np.float32).reshape(OBS_DIM)
+        obs = np.asarray(obs, dtype=np.float32).reshape(obs_dim)
         obs_norm = (obs - obs_mean) / np.sqrt(obs_var + 1e-8)
         return np.clip(obs_norm, -clip_obs, clip_obs).astype(np.float32)
 
     return normalize, str(vec_norm_path)
 
 
-def _check_model(model) -> None:
+def _check_model(model, *, obs_dim: int, action_mode: str) -> None:
     obs_shape = tuple(model.observation_space.shape)
     act_shape = tuple(model.action_space.shape)
 
-    if obs_shape != (OBS_DIM,):
+    if obs_shape != (obs_dim,):
         raise RuntimeError(
-            f"Modello non cartesian: observation_space={obs_shape}, atteso {(OBS_DIM,)}."
+            f"Modello non {action_mode}: observation_space={obs_shape}, atteso {(obs_dim,)}."
         )
 
     if act_shape != (ACTION_DIM,):
@@ -272,21 +285,25 @@ def _prepare_policy_before_ros(
     use_policy: bool,
     model_path: str,
     allow_raw_obs: bool,
+    action_mode: str,
 ):
     """
     Tutta la roba che può importare torch viene fatta qui,
     prima di creare RosManager e prima che parta il thread ROS.
     """
+    obs_dim = _obs_dim_for_action_mode(action_mode)
+
     if not use_policy:
-        normalize = lambda obs: np.asarray(obs, dtype=np.float32).reshape(OBS_DIM)
+        normalize = lambda obs: np.asarray(obs, dtype=np.float32).reshape(obs_dim)
         return None, normalize, "policy_disabled"
 
     model = _load_model(model_path)
-    _check_model(model)
+    _check_model(model, obs_dim=obs_dim, action_mode=action_mode)
 
     normalize, norm_source = _load_normalizer(
         model_path,
         allow_raw_obs=allow_raw_obs,
+        obs_dim=obs_dim,
     )
 
     return model, normalize, norm_source
@@ -306,8 +323,11 @@ def run_eval(
     track_pos_tol: float,
     track_rot_tol: float,
     freeze_after_hit: bool,
+    action_mode: str,
 ):
     log = ros.get_logger()
+    obs_dim = _obs_dim_for_action_mode(action_mode)
+    joints_mode = action_mode == "joints"
 
     log.info("Attendo SimulationManager...")
     ros.wait_for_simulation_manager(timeout=30.0)
@@ -315,12 +335,16 @@ def run_eval(
 
     if use_policy:
         log.info(f"Project root: {PROJECT_ROOT}")
-        log.info(f"Modello cartesian richiesto: {model_path}")
+        log.info(f"Action mode: {action_mode}")
+        log.info(f"Modello richiesto: {model_path}")
         log.info(f"Modello SB3 reale: {_resolve_model_load_path(model_path)}")
         log.info(f"Normalizer: {normalizer_source}")
-        log.warning("MODALITÀ POLICY: delta applicati alla posa corrente + send_command attivo.")
+        if joints_mode:
+            log.warning("MODALITÀ POLICY JOINTS: delta applicati direttamente ai target joint.")
+        else:
+            log.warning("MODALITÀ POLICY CARTESIAN: delta applicati alla posa corrente + IK.")
     else:
-        log.warning("MODALITÀ HOLD TEST: action=zeros, send_command attivo.")
+        log.warning(f"MODALITÀ HOLD TEST {action_mode}: action=zeros, send_command attivo.")
 
     log.info(
         f"episodes={n_episodes} | control_dt={control_dt:.3f}s | max_steps={max_steps} | "
@@ -330,8 +354,9 @@ def run_eval(
 
     if use_policy:
         log.info(
-            "Contratto MuJoCo policy rispettato: delta originali, nessun filtro "
-            "sulle action, orientamento sempre abilitato."
+            "Contratto osservazione/action MuJoCo rispettato: delta originali, "
+            "nessun filtro sulle action, orientamento sempre abilitato. "
+            "Gazebo resta in real-time, senza stepping lockstep."
         )
 
     log_dir = PROJECT_ROOT / "logs"
@@ -342,31 +367,35 @@ def run_eval(
 
     with open(diag_path, "w", buffering=1) as diag:
         diag.write(
-            "# main.py: delta applicato alla posa corrente, come nel training MuJoCo.\n"
+            f"# main.py: action_mode={action_mode}, obs_dim={obs_dim}.\n"
+            "# Gazebo real-time: nessun multi_step/lockstep comandato dalla policy; "
+            "start_episode sblocca il lancio dopo il primo comando.\n"
+            "# cartesian: delta su posa corrente + IK; joints: delta su target joint corrente.\n"
             "# tracking_ok e' diagnostico: non blocca l'aggiornamento del target.\n"
             "# [ep step] | hit freeze target_updated tracking_ok "
-            "| sim_time t_ep track_pos_err track_rot_err "
-            "| ball vel current_pose pose_err "
+            "| sim_time dt_step t_ep track_pos_err track_rot_err "
+            "| ball vel current_pose pose_err obs_joints "
             "| action_raw action_cmd target_cmd "
             "| sent_j act_j err_after_sent reward done\n\n"
         )
 
         for ep in range(n_episodes):
             ros.reset_episode()
-            ros.step_simulation(control_dt)
 
-            raw_state = ros.get_full_state()
-            if raw_state.shape[0] != OBS_DIM:
+            raw_state = ros.get_full_state(include_joints=joints_mode)
+            if raw_state.shape[0] != obs_dim:
                 raise RuntimeError(
-                    f"get_full_state() ha dimensione {raw_state.shape[0]}, attesa {OBS_DIM}."
+                    f"get_full_state() ha dimensione {raw_state.shape[0]}, attesa {obs_dim}."
                 )
             ep_start_sim_time = ros.get_sim_time() if hasattr(ros, "get_sim_time") else float("nan")
+            prev_sim_time = ep_start_sim_time
 
             obs = normalize(raw_state)
 
             target_pose_cmd = raw_state[6:12].astype(np.float32).copy()
             target_pose_cmd[3:6] = _wrap_pi(target_pose_cmd[3:6])
             target_pose_cmd = np.clip(target_pose_cmd, POSE_LOW, POSE_HIGH).astype(np.float32)
+            target_joints_cmd = ros.get_last_sent_joints()
 
             # Svuota eventuale StepInfo terminale rimasto dal reset precedente.
             _, _ = ros.get_reward_and_done()
@@ -374,11 +403,16 @@ def run_eval(
             ep_reward = 0.0
             reason = ""
 
-            log.info(f"[EP {ep + 1}] target iniziale = {np.round(target_pose_cmd, 4).tolist()}")
+            if joints_mode:
+                log.info(f"[EP {ep + 1}] target joint iniziale = {np.round(target_joints_cmd, 4).tolist()}")
+            else:
+                log.info(f"[EP {ep + 1}] target posa iniziale = {np.round(target_pose_cmd, 4).tolist()}")
 
             for step in range(max_steps):
                 current_pose = raw_state[6:12].astype(np.float32).copy()
                 current_pose[3:6] = _wrap_pi(current_pose[3:6])
+                if joints_mode:
+                    target_pose_cmd = current_pose.copy()
 
                 track_pos_err, track_rot_err, pose_err = _tracking_error(
                     current_pose,
@@ -406,23 +440,45 @@ def run_eval(
                         action_raw = np.zeros(ACTION_DIM, dtype=np.float32)
 
                     action_cmd = action_raw
-                    target_pose_cmd = _apply_delta_to_target(
-                        current_pose,
-                        action_cmd,
-                    )
+                    if joints_mode:
+                        target_joints_cmd = ros.apply_joint_delta(
+                            action_cmd,
+                            delta_bound=JOINTS_DELTA_BOUND,
+                        )
+                    else:
+                        target_pose_cmd = _apply_delta_to_target(
+                            current_pose,
+                            action_cmd,
+                        )
                     target_updated = True
 
-                ros.send_command(target_pose_cmd)
+                if freeze_now:
+                    if joints_mode:
+                        target_joints_cmd = ros.apply_joint_delta(
+                            action_cmd,
+                            delta_bound=JOINTS_DELTA_BOUND,
+                        )
+                    else:
+                        ros.send_command(target_pose_cmd)
+                elif not joints_mode:
+                    ros.send_command(target_pose_cmd)
                 sent_joints = ros.get_last_sent_joints()
+                if joints_mode:
+                    target_joints_cmd = sent_joints.copy()
 
                 ros.step_simulation(control_dt)
 
-                raw_state = ros.get_full_state()
+                raw_state = ros.get_full_state(include_joints=joints_mode)
                 sim_time = ros.get_sim_time() if hasattr(ros, "get_sim_time") else float("nan")
                 if np.isfinite(sim_time) and np.isfinite(ep_start_sim_time):
                     ep_sim_time = sim_time - ep_start_sim_time
                 else:
                     ep_sim_time = float("nan")
+                if np.isfinite(sim_time) and np.isfinite(prev_sim_time):
+                    dt_step = sim_time - prev_sim_time
+                else:
+                    dt_step = float("nan")
+                prev_sim_time = sim_time
                 obs = normalize(raw_state)
 
                 reward, done = ros.get_reward_and_done()
@@ -431,6 +487,7 @@ def run_eval(
                 actual_joints, joints_ok = ros.get_actual_joints()
                 if not joints_ok:
                     actual_joints = np.full(6, np.nan, dtype=np.float32)
+                obs_joints = raw_state[18:24] if joints_mode else np.full(6, np.nan, dtype=np.float32)
 
                 if np.all(np.isfinite(actual_joints)) and np.all(np.isfinite(sent_joints)):
                     err_after_sent = _wrap_pi(actual_joints - sent_joints).astype(np.float32)
@@ -441,14 +498,15 @@ def run_eval(
                     f"[ep={ep + 1:03d} step={step + 1:03d}]"
                     f" | hit={int(racket_hit)} freeze={int(freeze_now)}"
                     f" target_updated={int(target_updated)} tracking_ok={int(tracking_ok)}"
-                    f" | sim_time={sim_time:.5f} t_ep={ep_sim_time:.5f}"
+                    f" | sim_time={sim_time:.5f} dt_step={dt_step:.5f} t_ep={ep_sim_time:.5f}"
                     f" | track_pos_err={track_pos_err:.5f} track_rot_err={track_rot_err:.5f}"
                     f" | ball={_fmt(raw_state[0:3])} vel={_fmt(raw_state[3:6])}"
                     f" | current_pose={_fmt(current_pose)}"
                     f" | pose_err={_fmt(pose_err)}"
+                    f" | obs_joints={_fmt(obs_joints)}"
                     f" | action_raw={_fmt(action_raw)}"
                     f" | action_cmd={_fmt(action_cmd)}"
-                    f" | target_cmd={_fmt(target_pose_cmd)}"
+                    f" | target_cmd={_fmt(target_joints_cmd if joints_mode else target_pose_cmd)}"
                     f" | sent_j={_fmt(sent_joints)}"
                     f" | act_j={_fmt(actual_joints)}"
                     f" | err_after_sent={_fmt(err_after_sent)}"
@@ -461,7 +519,9 @@ def run_eval(
                         f"upd={int(target_updated)} "
                         f"pos_err={track_pos_err:.4f} rot_err={track_rot_err:.4f} "
                         f"action_raw={np.round(action_raw, 3).tolist()} "
-                        f"action_cmd={np.round(action_cmd, 3).tolist()}"
+                        f"action_cmd={np.round(action_cmd, 3).tolist()} "
+                        f"target={'joints' if joints_mode else 'pose'}="
+                        f"{np.round(target_joints_cmd if joints_mode else target_pose_cmd, 3).tolist()}"
                     )
 
                 if done:
@@ -490,8 +550,8 @@ def main():
 
     parser.add_argument(
         "--model",
-        default=str(PROJECT_ROOT / "models_mujoco" / "sac_cartesian5" / "best_model"),
-        help="Percorso del modello cartesian, con o senza .zip.",
+        default=str(PROJECT_ROOT / "models_mujoco" / "sac_joints2" / "latest_model"),
+        help="Percorso del modello, con o senza .zip.",
     )
 
     parser.add_argument("--episodes", type=int, default=3)
@@ -499,6 +559,12 @@ def main():
     parser.add_argument("--max-steps", type=int, default=80)
 
     parser.add_argument("--use-policy", action="store_true")
+    parser.add_argument(
+        "--action-mode",
+        choices=["cartesian", "joints"],
+        default="joints",
+        help="Contratto della policy MuJoCo da replicare in Gazebo.",
+    )
 
     parser.add_argument("--track-pos-tol", type=float, default=0.030)
     parser.add_argument("--track-rot-tol", type=float, default=0.080)
@@ -514,6 +580,7 @@ def main():
         use_policy=args.use_policy,
         model_path=args.model,
         allow_raw_obs=args.allow_raw_obs,
+        action_mode=args.action_mode,
     )
 
     # Import e creazione RosManager DOPO il caricamento policy.
@@ -537,6 +604,7 @@ def main():
             track_pos_tol=args.track_pos_tol,
             track_rot_tol=args.track_rot_tol,
             freeze_after_hit=not args.no_freeze_after_hit,
+            action_mode=args.action_mode,
         )
     except KeyboardInterrupt:
         ros.get_logger().info("Interrotto.")

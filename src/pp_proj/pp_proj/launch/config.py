@@ -134,14 +134,15 @@ JOINT_NAMES = [
 # Nel modello corretto:
 #   x_wrist_joint: [-1.6, 1.6]
 #   y_wrist_joint: [-3.14, 3.14]
-#   z_wrist_joint: [-3.14, 3.14]
+#   z_wrist_joint: [-4.75, -1.54] per rappresentare in modo continuo
+#                  q_z_mujoco in [-1.6, 1.6] tramite q_gz = q_mj - pi.
 JOINT_LIMITS = {
     "waist_joint":    (-3.14, 3.14),
     "shoulder_joint": (-3.14, 3.14),
     "elbow_joint":    (-3.14, 3.14),
     "x_wrist_joint":  (-1.6,  1.6),
     "y_wrist_joint":  (-3.14, 3.14),
-    "z_wrist_joint":  (-3.14, 3.14),
+    "z_wrist_joint":  (-4.75, -1.54),
 }
 
 
