@@ -1,21 +1,14 @@
 """
-main.py - ROS/Gazebo real-time runner
+main.py - ROS/Gazebo real-time runner for MuJoCo-trained policies.
 
-Punto importante:
-    RosManager avvia RosInterface e il suo executor in un thread separato.
-    Per evitare race condition tra callback ROS/SciPy e import di torch,
-    questo file carica Stable-Baselines3 / Torch PRIMA di creare RosManager.
+This runner stays deliberately small:
+  - loads SB3 and VecNormalize before starting the ROS executor;
+  - reads the observation from RosInterface;
+  - asks the policy for one action;
+  - sends the action using the same action-mode used in MuJoCo;
+  - lets RosInterface handle Gazebo-specific smoothing/rate limiting.
 
-Modalità:
-    - default: hold test, action=zeros;
-    - --use-policy: usa il modello RL applicando i delta alla posa corrente,
-      come nel training MuJoCo.
-
-Comandi consigliati:
-    ./run_sim.sh --episodes 3
-
-Il runner rispetta il contratto MuJoCo della policy: tutte le 6 action vengono
-applicate senza scaling/smoothing extra e l'orientamento e' sempre abilitato.
+Do not add filtering here. The sim-to-sim adapter belongs in ros_interface.py.
 """
 
 from __future__ import annotations
@@ -36,34 +29,14 @@ from pp_proj.launch.config import (
 )
 
 
-OBS_DIM = 18
 ACTION_DIM = 6
+OBS_DIM = {"cartesian": 18, "joints": 24}
+JOINTS_DELTA_BOUND = 0.2
 
-GIT_LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
-
-
-def _find_project_root(start: Path) -> Path:
-    """
-    Trova la root del repo senza dipendere dalla profondità del package.
-    In debug questo file può arrivare da src/, build/ o install/.
-    """
-    start = start.resolve()
-    for candidate in [start, *start.parents]:
-        if (
-            (candidate / "models_mujoco").is_dir()
-            and (candidate / "ping_pong_mujoco").is_dir()
-        ):
-            return candidate
-
-    # Fallback conservativo per il layout sorgente corrente.
-    return Path(__file__).resolve().parents[4]
-
-
-PROJECT_ROOT = _find_project_root(Path(__file__).resolve())
-
-# Stessi delta del training cartesian MuJoCo.
 CART_DELTA_POS = 0.14
 CART_DELTA_ROT = 0.20
+
+GIT_LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
 
 POSE_LOW = np.array(
     [
@@ -82,9 +55,15 @@ POSE_HIGH = np.array(
 )
 
 
-def _fmt(arr, precision: int = 4) -> str:
-    arr = np.asarray(arr, dtype=np.float64).reshape(-1)
-    return "[" + ", ".join(f"{x:+.{precision}f}" for x in arr) + "]"
+def _find_project_root(start: Path) -> Path:
+    start = start.resolve()
+    for candidate in [start, *start.parents]:
+        if (candidate / "models_mujoco").is_dir() and (candidate / "ping_pong_mujoco").is_dir():
+            return candidate
+    return Path(__file__).resolve().parents[4]
+
+
+PROJECT_ROOT = _find_project_root(Path(__file__).resolve())
 
 
 def _wrap_pi(x: np.ndarray) -> np.ndarray:
@@ -92,25 +71,29 @@ def _wrap_pi(x: np.ndarray) -> np.ndarray:
     return (x + np.pi) % (2.0 * np.pi) - np.pi
 
 
-def _pose_error(current_pose: np.ndarray, target_pose: np.ndarray) -> np.ndarray:
-    current_pose = np.asarray(current_pose, dtype=np.float32).reshape(6)
-    target_pose = np.asarray(target_pose, dtype=np.float32).reshape(6)
-
-    err = current_pose - target_pose
-    err[3:6] = _wrap_pi(err[3:6])
-    return err.astype(np.float32)
+def _as_vector(value, size: int, name: str) -> np.ndarray:
+    arr = np.asarray(value, dtype=np.float32).reshape(size)
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} contains non-finite values: {arr}")
+    return arr
 
 
-def _tracking_error(current_pose: np.ndarray, target_pose: np.ndarray) -> tuple[float, float, np.ndarray]:
-    err = _pose_error(current_pose, target_pose)
-    pos_err = float(np.linalg.norm(err[:3]))
-    rot_err = float(np.linalg.norm(err[3:6]))
-    return pos_err, rot_err, err
+def _state_from_ros(ros, action_mode: str) -> np.ndarray:
+    obs_dim = OBS_DIM[action_mode]
+    state = ros.get_full_state(include_joints=(action_mode == "joints"))
+    state = _as_vector(state, obs_dim, "observation")
+    return state
 
 
-def _action_to_delta(action: np.ndarray) -> np.ndarray:
-    action = np.asarray(action, dtype=np.float32).reshape(ACTION_DIM)
-    action = np.clip(action, -1.0, 1.0)
+def _action_from_policy(model, normalize: Callable[[np.ndarray], np.ndarray], state: np.ndarray) -> np.ndarray:
+    obs = normalize(state)
+    action, _ = model.predict(obs, deterministic=True)
+    return np.clip(_as_vector(action, ACTION_DIM, "policy action"), -1.0, 1.0)
+
+
+def _cartesian_target(current_pose: np.ndarray, action: np.ndarray) -> np.ndarray:
+    current_pose = _as_vector(current_pose, 6, "current racket pose")
+    action = np.clip(_as_vector(action, ACTION_DIM, "cartesian action"), -1.0, 1.0)
 
     delta = np.array(
         [
@@ -124,19 +107,9 @@ def _action_to_delta(action: np.ndarray) -> np.ndarray:
         dtype=np.float32,
     )
 
-    return delta
-
-
-def _apply_delta_to_target(
-    target_pose: np.ndarray,
-    action: np.ndarray,
-) -> np.ndarray:
-    target_pose = np.asarray(target_pose, dtype=np.float32).reshape(6)
-
-    next_target = target_pose + _action_to_delta(action)
-    next_target[3:6] = _wrap_pi(next_target[3:6])
-
-    return np.clip(next_target, POSE_LOW, POSE_HIGH).astype(np.float32)
+    target = current_pose + delta
+    target[3:6] = _wrap_pi(target[3:6])
+    return np.clip(target, POSE_LOW, POSE_HIGH).astype(np.float32)
 
 
 def _model_zip_path(model_path: str) -> Path:
@@ -146,150 +119,123 @@ def _model_zip_path(model_path: str) -> Path:
 
 def _model_run_dir(model_path: str) -> Path:
     path = Path(model_path)
-
     if path.suffix == ".zip":
         return path.parent
-
     if path.name in ("best_model", "latest_model"):
         return path.parent
-
     if path.is_dir():
         return path
-
     return path.parent
 
 
 def _is_lfs_pointer(path: Path) -> bool:
-    if not path.exists() or not path.is_file():
+    if not path.is_file():
         return False
-
     with open(path, "rb") as f:
         return f.read(len(GIT_LFS_POINTER_PREFIX)) == GIT_LFS_POINTER_PREFIX
 
 
-def _assert_real_artifact(path: Path, description: str) -> None:
+def _assert_artifact(path: Path, description: str) -> None:
     if not path.exists():
         raise FileNotFoundError(f"{description} non trovato: {path}")
-
     if _is_lfs_pointer(path):
         raise RuntimeError(
             f"{description} è un pointer Git LFS, non il file reale: {path}\n"
-            "Installa Git LFS e scarica gli artefatti, per esempio:\n"
-            "  sudo apt install git-lfs\n"
-            "  git lfs install\n"
-            "  git lfs pull\n"
-            "Poi verifica che `head -n 1 <file>` non inizi con "
-            "`version https://git-lfs.github.com/spec/v1`."
+            "Scarica gli artefatti con Git LFS e riprova."
         )
 
 
-def _resolve_model_load_path(model_path: str) -> Path:
+def _resolve_model_path(model_path: str) -> Path:
     zip_path = _model_zip_path(model_path)
     path = zip_path if zip_path.exists() else Path(model_path)
-    _assert_real_artifact(path, "Modello SB3")
+    _assert_artifact(path, "Modello SB3")
     return path
 
 
 def _load_model(model_path: str):
-    """
-    Carica SB3/Torch. Questa funzione deve essere chiamata PRIMA di creare RosManager,
-    perché RosManager avvia un thread ROS che usa callback con SciPy.
-    """
+    # Import Torch/SB3 before RosManager starts the ROS executor thread.
     from stable_baselines3 import DDPG, SAC
 
-    load_target = str(_resolve_model_load_path(model_path))
+    load_path = str(_resolve_model_path(model_path))
+    errors = []
+    for cls in (SAC, DDPG):
+        try:
+            return cls.load(load_path)
+        except Exception as exc:  # try next algorithm, then report both if needed
+            errors.append(f"{cls.__name__}: {exc}")
 
-    try:
-        return DDPG.load(load_target)
-    except Exception:
-        return SAC.load(load_target)
+    raise RuntimeError("Impossibile caricare il modello:\n" + "\n".join(errors))
 
 
-def _load_normalizer(
-    model_path: str,
-    *,
-    allow_raw_obs: bool,
-) -> tuple[Callable[[np.ndarray], np.ndarray], str]:
-    run_dir = _model_run_dir(model_path)
-
+def _load_normalizer(model_path: str, *, obs_dim: int, allow_raw_obs: bool):
     candidates = [
-        run_dir / "vecnormalize.pkl",
-        run_dir.parent / "vecnormalize.pkl",
+        _model_run_dir(model_path) / "vecnormalize.pkl",
+        _model_run_dir(model_path).parent / "vecnormalize.pkl",
     ]
+    path = next((p for p in candidates if p.exists()), None)
 
-    vec_norm_path = next((p for p in candidates if p.exists()), None)
-
-    if vec_norm_path is None:
+    if path is None:
         if allow_raw_obs:
-            return lambda obs: np.asarray(obs, dtype=np.float32).reshape(OBS_DIM), "raw_obs"
+            return lambda obs: _as_vector(obs, obs_dim, "raw observation"), "raw_obs"
+        raise FileNotFoundError("vecnormalize.pkl non trovato nella cartella del modello.")
 
-        raise RuntimeError(
-            "vecnormalize.pkl mancante. Usa la run folder del modello, per esempio "
-            "models_mujoco/cartesian5/best_model con vecnormalize.pkl nella stessa cartella."
-        )
-
-    _assert_real_artifact(vec_norm_path, "VecNormalize")
+    _assert_artifact(path, "VecNormalize")
 
     import cloudpickle
 
-    with open(vec_norm_path, "rb") as f:
+    with open(path, "rb") as f:
         vec_norm = cloudpickle.load(f)
 
-    obs_mean = np.asarray(vec_norm.obs_rms.mean, dtype=np.float32)
-    obs_var = np.asarray(vec_norm.obs_rms.var, dtype=np.float32)
-    clip_obs = float(getattr(vec_norm, "clip_obs", 10.0))
+    mean = np.asarray(vec_norm.obs_rms.mean, dtype=np.float32)
+    var = np.asarray(vec_norm.obs_rms.var, dtype=np.float32)
+    clip = float(getattr(vec_norm, "clip_obs", 10.0))
 
-    if obs_mean.shape[0] != OBS_DIM:
-        raise RuntimeError(
-            f"VecNormalize incompatibile: obs_dim={obs_mean.shape[0]}, atteso {OBS_DIM}."
-        )
+    if mean.shape != (obs_dim,):
+        raise RuntimeError(f"VecNormalize incompatibile: {mean.shape}, atteso {(obs_dim,)}")
 
     def normalize(obs: np.ndarray) -> np.ndarray:
-        obs = np.asarray(obs, dtype=np.float32).reshape(OBS_DIM)
-        obs_norm = (obs - obs_mean) / np.sqrt(obs_var + 1e-8)
-        return np.clip(obs_norm, -clip_obs, clip_obs).astype(np.float32)
+        obs = _as_vector(obs, obs_dim, "observation")
+        return np.clip((obs - mean) / np.sqrt(var + 1e-8), -clip, clip).astype(np.float32)
 
-    return normalize, str(vec_norm_path)
+    return normalize, str(path)
 
 
-def _check_model(model) -> None:
-    obs_shape = tuple(model.observation_space.shape)
-    act_shape = tuple(model.action_space.shape)
-
-    if obs_shape != (OBS_DIM,):
+def _check_model(model, *, action_mode: str) -> None:
+    expected_obs = (OBS_DIM[action_mode],)
+    expected_act = (ACTION_DIM,)
+    if tuple(model.observation_space.shape) != expected_obs:
         raise RuntimeError(
-            f"Modello non cartesian: observation_space={obs_shape}, atteso {(OBS_DIM,)}."
+            f"Observation space incompatibile: {model.observation_space.shape}, atteso {expected_obs}"
         )
-
-    if act_shape != (ACTION_DIM,):
+    if tuple(model.action_space.shape) != expected_act:
         raise RuntimeError(
-            f"Action space incompatibile: action_space={act_shape}, atteso {(ACTION_DIM,)}."
+            f"Action space incompatibile: {model.action_space.shape}, atteso {expected_act}"
         )
 
 
-def _prepare_policy_before_ros(
-    *,
-    use_policy: bool,
-    model_path: str,
-    allow_raw_obs: bool,
-):
-    """
-    Tutta la roba che può importare torch viene fatta qui,
-    prima di creare RosManager e prima che parta il thread ROS.
-    """
+def _prepare_policy(*, use_policy: bool, model_path: str, action_mode: str, allow_raw_obs: bool):
+    obs_dim = OBS_DIM[action_mode]
     if not use_policy:
-        normalize = lambda obs: np.asarray(obs, dtype=np.float32).reshape(OBS_DIM)
-        return None, normalize, "policy_disabled"
+        return None, lambda obs: _as_vector(obs, obs_dim, "observation"), "policy_disabled"
 
     model = _load_model(model_path)
-    _check_model(model)
-
-    normalize, norm_source = _load_normalizer(
+    _check_model(model, action_mode=action_mode)
+    normalize, normalizer_source = _load_normalizer(
         model_path,
+        obs_dim=obs_dim,
         allow_raw_obs=allow_raw_obs,
     )
+    return model, normalize, normalizer_source
 
-    return model, normalize, norm_source
+
+def _send_action(ros, action_mode: str, state: np.ndarray, action: np.ndarray) -> None:
+    if action_mode == "joints":
+        ros.apply_joint_delta(action, delta_bound=JOINTS_DELTA_BOUND)
+        return
+
+    current_pose = state[6:12].copy()
+    current_pose[3:6] = _wrap_pi(current_pose[3:6])
+    ros.send_command(_cartesian_target(current_pose, action))
 
 
 def run_eval(
@@ -303,221 +249,98 @@ def run_eval(
     control_dt: float,
     max_steps: int,
     use_policy: bool,
-    track_pos_tol: float,
-    track_rot_tol: float,
-    freeze_after_hit: bool,
-):
+    action_mode: str,
+    log_first_steps: int,
+) -> None:
     log = ros.get_logger()
+    zero_action = np.zeros(ACTION_DIM, dtype=np.float32)
+    rewards = []
 
-    log.info("Attendo SimulationManager...")
     ros.wait_for_simulation_manager(timeout=30.0)
-    log.info("SimulationManager pronto.")
-
-    if use_policy:
-        log.info(f"Project root: {PROJECT_ROOT}")
-        log.info(f"Modello cartesian richiesto: {model_path}")
-        log.info(f"Modello SB3 reale: {_resolve_model_load_path(model_path)}")
-        log.info(f"Normalizer: {normalizer_source}")
-        log.warning("MODALITÀ POLICY: delta applicati alla posa corrente + send_command attivo.")
-    else:
-        log.warning("MODALITÀ HOLD TEST: action=zeros, send_command attivo.")
-
     log.info(
-        f"episodes={n_episodes} | control_dt={control_dt:.3f}s | max_steps={max_steps} | "
-        f"track_pos_tol={track_pos_tol:.3f} | track_rot_tol={track_rot_tol:.3f} | "
-        f"freeze_after_hit={freeze_after_hit}"
+        f"mode={action_mode} | policy={use_policy} | episodes={n_episodes} | "
+        f"control_dt={control_dt:.3f}s | max_steps={max_steps}"
     )
-
     if use_policy:
-        log.info(
-            "Contratto MuJoCo policy rispettato: delta originali, nessun filtro "
-            "sulle action, orientamento sempre abilitato."
-        )
+        log.info(f"model={_resolve_model_path(model_path)}")
+        log.info(f"normalizer={normalizer_source}")
 
-    log_dir = PROJECT_ROOT / "logs"
-    log_dir.mkdir(exist_ok=True)
-    diag_path = log_dir / "diag_obs_actions.log"
+    for ep in range(1, n_episodes + 1):
+        ros.reset_episode()
+        state = _state_from_ros(ros, action_mode)
+        ep_reward = 0.0
+        done = False
 
-    rewards: list[float] = []
+        for step in range(1, max_steps + 1):
+            hit = bool(ros.get_racket_hit())
+            action = zero_action if (hit or not use_policy) else _action_from_policy(model, normalize, state)
 
-    with open(diag_path, "w", buffering=1) as diag:
-        diag.write(
-            "# main.py: delta applicato alla posa corrente, come nel training MuJoCo.\n"
-            "# tracking_ok e' diagnostico: non blocca l'aggiornamento del target.\n"
-            "# [ep step] | hit freeze target_updated tracking_ok "
-            "| sim_time t_ep track_pos_err track_rot_err "
-            "| ball vel current_pose pose_err "
-            "| action_raw action_cmd target_cmd "
-            "| sent_j act_j err_after_sent reward done\n\n"
-        )
-
-        for ep in range(n_episodes):
-            ros.reset_episode()
+            _send_action(ros, action_mode, state, action)
             ros.step_simulation(control_dt)
 
-            raw_state = ros.get_full_state()
-            if raw_state.shape[0] != OBS_DIM:
-                raise RuntimeError(
-                    f"get_full_state() ha dimensione {raw_state.shape[0]}, attesa {OBS_DIM}."
-                )
-            ep_start_sim_time = ros.get_sim_time() if hasattr(ros, "get_sim_time") else float("nan")
+            reward, done = ros.get_reward_and_done()
+            ep_reward += float(reward)
+            state = _state_from_ros(ros, action_mode)
 
-            obs = normalize(raw_state)
-
-            target_pose_cmd = raw_state[6:12].astype(np.float32).copy()
-            target_pose_cmd[3:6] = _wrap_pi(target_pose_cmd[3:6])
-            target_pose_cmd = np.clip(target_pose_cmd, POSE_LOW, POSE_HIGH).astype(np.float32)
-
-            # Svuota eventuale StepInfo terminale rimasto dal reset precedente.
-            _, _ = ros.get_reward_and_done()
-
-            ep_reward = 0.0
-            reason = ""
-
-            log.info(f"[EP {ep + 1}] target iniziale = {np.round(target_pose_cmd, 4).tolist()}")
-
-            for step in range(max_steps):
-                current_pose = raw_state[6:12].astype(np.float32).copy()
-                current_pose[3:6] = _wrap_pi(current_pose[3:6])
-
-                track_pos_err, track_rot_err, pose_err = _tracking_error(
-                    current_pose,
-                    target_pose_cmd,
+            if step <= log_first_steps:
+                log.info(
+                    f"[ep={ep} step={step}] hit={int(hit)} "
+                    f"reward={float(reward):+.3f} action={np.round(action, 3).tolist()}"
                 )
 
-                tracking_ok = (
-                    track_pos_err <= track_pos_tol
-                    and track_rot_err <= track_rot_tol
-                )
+            if done:
+                break
 
-                racket_hit = bool(ros.get_racket_hit()) if hasattr(ros, "get_racket_hit") else False
-                freeze_now = freeze_after_hit and racket_hit
+        rewards.append(ep_reward)
+        reason = ros.get_termination_reason() if done and hasattr(ros, "get_termination_reason") else "TIMEOUT"
+        log.info(
+            f"[EP {ep:3d}/{n_episodes}] reward={ep_reward:+8.2f} | "
+            f"steps={step:3d} | {reason[:80]}"
+        )
 
-                if freeze_now:
-                    action_raw = np.zeros(ACTION_DIM, dtype=np.float32)
-                    action_cmd = np.zeros(ACTION_DIM, dtype=np.float32)
-                    target_updated = False
-                else:
-                    if use_policy:
-                        action_raw, _ = model.predict(obs, deterministic=True)
-                        action_raw = np.asarray(action_raw, dtype=np.float32).reshape(ACTION_DIM)
-                        action_raw = np.clip(action_raw, -1.0, 1.0)
-                    else:
-                        action_raw = np.zeros(ACTION_DIM, dtype=np.float32)
+    log.info(
+        f"Reward media={np.mean(rewards):+.2f} std={np.std(rewards):.2f} "
+        f"min={np.min(rewards):+.2f} max={np.max(rewards):+.2f}"
+    )
 
-                    action_cmd = action_raw
-                    target_pose_cmd = _apply_delta_to_target(
-                        current_pose,
-                        action_cmd,
-                    )
-                    target_updated = True
 
-                ros.send_command(target_pose_cmd)
-                sent_joints = ros.get_last_sent_joints()
+def _parse_args():
+    parser = argparse.ArgumentParser(description="ROS/Gazebo real-time runner")
+    parser.add_argument(
+        "--model",
+        default=str(PROJECT_ROOT / "models_mujoco" / "sac_joints2" / "best_model"),
+        help="Percorso modello SB3, con o senza .zip.",
+    )
+    parser.add_argument("--episodes", type=int, default=3)
+    parser.add_argument("--control-dt", type=float, default=0.02)
+    parser.add_argument("--max-steps", type=int, default=120)
+    parser.add_argument("--use-policy", action="store_true")
+    parser.add_argument("--action-mode", choices=["joints", "cartesian"], default="joints")
+    parser.add_argument("--allow-raw-obs", action="store_true")
+    parser.add_argument("--log-first-steps", type=int, default=0)
 
-                ros.step_simulation(control_dt)
-
-                raw_state = ros.get_full_state()
-                sim_time = ros.get_sim_time() if hasattr(ros, "get_sim_time") else float("nan")
-                if np.isfinite(sim_time) and np.isfinite(ep_start_sim_time):
-                    ep_sim_time = sim_time - ep_start_sim_time
-                else:
-                    ep_sim_time = float("nan")
-                obs = normalize(raw_state)
-
-                reward, done = ros.get_reward_and_done()
-                ep_reward += float(reward)
-
-                actual_joints, joints_ok = ros.get_actual_joints()
-                if not joints_ok:
-                    actual_joints = np.full(6, np.nan, dtype=np.float32)
-
-                if np.all(np.isfinite(actual_joints)) and np.all(np.isfinite(sent_joints)):
-                    err_after_sent = _wrap_pi(actual_joints - sent_joints).astype(np.float32)
-                else:
-                    err_after_sent = np.full(6, np.nan, dtype=np.float32)
-
-                diag.write(
-                    f"[ep={ep + 1:03d} step={step + 1:03d}]"
-                    f" | hit={int(racket_hit)} freeze={int(freeze_now)}"
-                    f" target_updated={int(target_updated)} tracking_ok={int(tracking_ok)}"
-                    f" | sim_time={sim_time:.5f} t_ep={ep_sim_time:.5f}"
-                    f" | track_pos_err={track_pos_err:.5f} track_rot_err={track_rot_err:.5f}"
-                    f" | ball={_fmt(raw_state[0:3])} vel={_fmt(raw_state[3:6])}"
-                    f" | current_pose={_fmt(current_pose)}"
-                    f" | pose_err={_fmt(pose_err)}"
-                    f" | action_raw={_fmt(action_raw)}"
-                    f" | action_cmd={_fmt(action_cmd)}"
-                    f" | target_cmd={_fmt(target_pose_cmd)}"
-                    f" | sent_j={_fmt(sent_joints)}"
-                    f" | act_j={_fmt(actual_joints)}"
-                    f" | err_after_sent={_fmt(err_after_sent)}"
-                    f" | reward={float(reward):+.4f} done={int(done)}\n"
-                )
-
-                if step < 5:
-                    log.info(
-                        f"[ep={ep + 1} step={step + 1}] "
-                        f"upd={int(target_updated)} "
-                        f"pos_err={track_pos_err:.4f} rot_err={track_rot_err:.4f} "
-                        f"action_raw={np.round(action_raw, 3).tolist()} "
-                        f"action_cmd={np.round(action_cmd, 3).tolist()}"
-                    )
-
-                if done:
-                    reason = getattr(ros, "_last_termination_reason", "")
-                    break
-
-            rewards.append(ep_reward)
-
-            log.info(
-                f"[EP {ep + 1:3d}/{n_episodes}] "
-                f"reward={ep_reward:+8.2f} | steps={step + 1:3d} | "
-                f"{'✗ ' + (reason[:48] if reason else 'TIMEOUT')}"
-            )
-
-    log.info("=" * 72)
-
-    if rewards:
-        log.info(f"Reward media:   {np.mean(rewards):+.2f} ± {np.std(rewards):.2f}")
-        log.info(f"Reward min/max: {np.min(rewards):+.2f} / {np.max(rewards):+.2f}")
-
-    log.info(f"Log diagnostico salvato in: {diag_path}")
+    # Legacy arguments kept for old run_sim.sh compatibility.
+    # Tracking/freezing are handled inside RosInterface and SimulationManager.
+    parser.add_argument("--track-pos-tol", type=float, default=None)
+    parser.add_argument("--track-rot-tol", type=float, default=None)
+    parser.add_argument("--no-freeze-after-hit", action="store_true")
+    return parser.parse_args()
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ROS/Gazebo real-time policy runner")
+    args = _parse_args()
 
-    parser.add_argument(
-        "--model",
-        default=str(PROJECT_ROOT / "models_mujoco" / "sac_cartesian5" / "best_model"),
-        help="Percorso del modello cartesian, con o senza .zip.",
-    )
+    if args.episodes <= 0 or args.max_steps <= 0 or args.control_dt <= 0.0:
+        raise ValueError("episodes, max-steps e control-dt devono essere positivi")
 
-    parser.add_argument("--episodes", type=int, default=3)
-    parser.add_argument("--control-dt", type=float, default=0.02)
-    parser.add_argument("--max-steps", type=int, default=80)
-
-    parser.add_argument("--use-policy", action="store_true")
-
-    parser.add_argument("--track-pos-tol", type=float, default=0.030)
-    parser.add_argument("--track-rot-tol", type=float, default=0.080)
-
-    parser.add_argument("--allow-raw-obs", action="store_true")
-    parser.add_argument("--no-freeze-after-hit", action="store_true")
-
-    args = parser.parse_args()
-
-    # IMPORTANTISSIMO:
-    # carichiamo modello e VecNormalize PRIMA di creare RosManager.
-    model, normalize, normalizer_source = _prepare_policy_before_ros(
+    model, normalize, normalizer_source = _prepare_policy(
         use_policy=args.use_policy,
         model_path=args.model,
+        action_mode=args.action_mode,
         allow_raw_obs=args.allow_raw_obs,
     )
 
-    # Import e creazione RosManager DOPO il caricamento policy.
-    # RosManager avvia un thread rclpy executor; così evitiamo race con torch import.
+    # Import after SB3/Torch load: RosManager starts a ROS executor thread.
     from pp_proj.rl_agent.ros_manager import RosManager
 
     ros_manager = RosManager()
@@ -534,15 +357,9 @@ def main():
             control_dt=args.control_dt,
             max_steps=args.max_steps,
             use_policy=args.use_policy,
-            track_pos_tol=args.track_pos_tol,
-            track_rot_tol=args.track_rot_tol,
-            freeze_after_hit=not args.no_freeze_after_hit,
+            action_mode=args.action_mode,
+            log_first_steps=args.log_first_steps,
         )
-    except KeyboardInterrupt:
-        ros.get_logger().info("Interrotto.")
-    except Exception as exc:
-        ros.get_logger().error(f"Errore: {exc}")
-        raise
     finally:
         ros_manager.close()
 

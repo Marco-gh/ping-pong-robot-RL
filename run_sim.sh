@@ -135,10 +135,10 @@ echo "=========================================="
 # python3 src/pp_proj/pp_proj/rl_agent/main.py
 PYTHONPATH="$PWD/src/pp_proj:$PYTHONPATH" \
 python3 -m pp_proj.rl_agent.main \
-  --model "$PROJECT_ROOT/models_mujoco/sac_cartesian5/best_model" \
-  --episodes 10 \
+  --model "$PROJECT_ROOT/models_mujoco/sac_joints2/best_model" \
+  --action-mode joints \
+  --episodes 20 \
   --use-policy \
-  --track-pos-tol 0.20 \
   "$@"
 
 echo ""
