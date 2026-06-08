@@ -25,7 +25,7 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.lines import Line2D
 from stable_baselines3 import SAC, DDPG
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecFrameStack, VecNormalize
 
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -544,7 +544,8 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
     subtitle = ('  |  ' + '  |  '.join(subtitle_parts)) if subtitle_parts else ''
     title_color = '#8e44ad' if meta.get('dr') else '#1e8449'
     dr_tag = f"  [DR f={meta.get('dr_factor', 1.0):.2f}]" if meta.get('dr') else ''
-    fig.suptitle(f'Diagnostic{dr_tag}  —  Success rate: {success_rate:.1f}%{subtitle}',
+    fs_tag = f"  [FS n={meta.get('n_stack', 1)}]" if meta.get('n_stack', 1) > 1 else ''
+    fig.suptitle(f'Diagnostic{dr_tag}{fs_tag}  —  Success rate: {success_rate:.1f}%{subtitle}',
                  fontsize=12, fontweight='bold', color=title_color)
 
     if save_path:
@@ -713,6 +714,8 @@ def main() -> None:
                         help='Usa PingPongEnvDR (osservazioni ritardate) invece di PingPongEnv')
     parser.add_argument('--dr-factor', type=float, default=1.0,
                         help='Fattore curriculum DR [0,1]: 0=MuJoCo nominale, 1=DR completa (solo con --dr)')
+    parser.add_argument('--n-stack', type=int, default=1,
+                        help='Frame stacking: numero di osservazioni impilate (deve corrispondere al training)')
     args = parser.parse_args()
 
     model_path = Path(args.model).resolve()
@@ -761,6 +764,10 @@ def main() -> None:
         vec_env = DummyVecEnv(env_fns)
         print('DummyVecEnv (1 env)')
 
+    if args.n_stack > 1:
+        vec_env = VecFrameStack(vec_env, n_stack=args.n_stack)
+        print(f'VecFrameStack: n_stack={args.n_stack}, obs_dim={vec_env.observation_space.shape[0]}')
+
     if vec_normalize_path.exists():
         vec_env = VecNormalize.load(str(vec_normalize_path), vec_env)
         vec_env.training    = False
@@ -788,7 +795,7 @@ def main() -> None:
 
     model_name = run_dir.name  # e.g. "sac_cartesian5"
     meta = {'model': model_name, 'episodes': args.episodes, 'seed': args.seed,
-            'dr': args.dr, 'dr_factor': args.dr_factor}
+            'dr': args.dr, 'dr_factor': args.dr_factor, 'n_stack': args.n_stack}
 
     if args.save:
         save_path = Path(args.save)
@@ -797,7 +804,8 @@ def main() -> None:
         diag_dir.mkdir(exist_ok=True)
         safe_name = model_name.replace(' ', '_')
         dr_suffix = f'_dr{int(round(args.dr_factor * 100))}' if args.dr else ''
-        save_path = diag_dir / f"diag_{safe_name}_ep{args.episodes}_seed{args.seed}{dr_suffix}.png"
+        fs_suffix = f'_fs{args.n_stack}' if args.n_stack > 1 else ''
+        save_path = diag_dir / f"diag_{safe_name}_ep{args.episodes}_seed{args.seed}{dr_suffix}{fs_suffix}.png"
 
     plot_results(results, save_path, hide_points=not args.show_points, meta=meta)
     plot_trajectory_analysis(results, save_path)
