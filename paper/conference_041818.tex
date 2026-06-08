@@ -303,69 +303,50 @@ to split the 6-DOF problem into a 3-DOF position sub-problem
 
 \subsection{Reward Function}
 
-The reward has three non-negative components forming an implicit
-gradient from failure to scored point; numerical values are in
-Table~\ref{tab:reward}.
+The MuJoCo reward is designed as a short sequence of non-negative
+milestones, so that each qualitative improvement in the rally is worth
+substantially more than the previous one.
 
-\subsubsection{Approach reward (pre-contact, dense)}
-\begin{equation}
-    r_{\mathrm{approach}} = W_A \cdot \max\!\left(0,\;
-    d_{t-1} - d_t\right), \quad
-    d_t = \|p_{\mathrm{ball}} - p_{\mathrm{racket}}\|.
-    \label{eq:rapproach}
-\end{equation}
-This guides the arm toward the ball without penalizing lateral
-positioning movements.
+\subsubsection{Approach reward}
+Before contact, the agent receives a small dense reward for reducing
+the ball--racket distance between two consecutive control steps,
+scaled by a factor. The term is one-sided: moving closer is rewarded,
+while moving away simply gives no shaping reward.  This provides a
+useful interception gradient without dominating the outcome-based
+signal.
 
-\subsubsection{Contact and landing reward (one-shot)}
-At the first valid hit (after the ball bounces on the robot's side),
-the simulation is advanced without policy control
-(\emph{fast-forward}) until the ball lands or exits the play volume.
-The contact-step reward is:
-\begin{equation}
-    r_{\mathrm{contact}} = W_C + W_L \cdot e^{-d_{\mathrm{miss}}/\sigma}
-    + W_P \cdot \mathbf{1}_{\mathrm{point}}, \label{eq:rcontact}
-\end{equation}
-where $W_C$ rewards any valid contact, the Gaussian term rewards
-landing close to the center of the opponent's table
-($d_{\mathrm{miss}}$ is the distance from the table edge, with penalty
-$\Delta_{\mathrm{net}}$ if the ball stays on the robot's side of the
-net), and $W_P$ is a bonus for an outright point.
-An \emph{edge-hit} detector classifies each contact by projecting the
-MuJoCo contact normal onto the racket's cylinder axis: if the
-projection falls below a threshold, the contact is classified as a rim
-hit and receives zero reward; only flat-face contacts earn the full
-$r_{\mathrm{contact}}$.
-The fast-forward design assigns the full outcome reward to the contact
-step, so the discount $\gamma$ does not attenuate it and no
-post-contact steps enter the replay buffer.
-Calibrated values yield approximately $762$ for a direct net shot,
-$\approx 687$ for a near-miss at 30\,cm, and $1330$ for an effective
-point.
+\subsubsection{Contact reward}
+The next milestone is the first legal racket contact, allowed only
+after the ball has bounced on the robot side.  Contacts before this
+bounce terminate the episode as fouls.  The contact normal is then
+projected onto the racket cylinder axis to reject rim hits. If the the
+hit is invalid and receives zero reward. A valid flat-face hit receives
+the contact bonus.
 
-\begin{table}[t]
-\centering
-\caption{Reward function parameters}
-\label{tab:reward}
-\begin{tabular}{llc}
-\toprule
-Symbol & Description & Value \\
-\midrule
-$W_A$ & Approach reward weight & 8 \\
-$W_C$ & Valid contact bonus & 80 \\
-$W_L$ & Gaussian landing weight & 1000 \\
-$\sigma$ & Landing Gaussian std.\ dev. & 0.603\,m \\
-$\Delta_{\mathrm{net}}$ & Net penalty & 0.1525\,m \\
-$W_P$ & Effective point bonus & 250 \\
-\bottomrule
-\end{tabular}
-\end{table}
+\subsubsection{Outcome reward}
+After a valid flat-face hit, the simulator is advanced internally
+without querying the policy until the ball lands or leaves the play
+volume.  These fast-forwarded steps are not stored in the replay
+buffer; the resulting outcome reward is assigned directly to the
+contact transition.  This avoids diluting the learning signal over
+uncontrolled post-impact frames and keeps credit assignment focused on
+the pre-contact action.
+
+The landing term is an exponential score based on the miss distance
+from the opponent's table, with maximum value for a predicted in-table
+landing.  Near misses are evaluated at the table-height crossing point,
+so shots passing just outside the table are still distinguished from
+poor returns.  If the ball remains on the robot side, the miss distance
+is increased by the net height above the table.  A
+physical landing on the opponent's table adds the point bonus,
+making the hierarchy: contact, close miss, successful return.
 
 \subsubsection{Episode termination}
-The episode ends at the first valid contact (with the outcome reward)
-or upon failure: hit before the ball bounces on the robot's side,
-double bounce, ball touching the arm, ball exiting the play volume,
-or reaching the maximum step count (truncation).
+The episode terminates at the first legal racket contact after the
+fast-forwarded outcome has been evaluated.  Before contact, it also
+terminates on pre-bounce racket or arm contact, double bounce on the
+robot side, ball contact with the arm, the ball leaving the play
+volume, or the maximum step count being reached (truncation).
 
 \subsection{Domain Randomization}
 \label{sec:dr}
