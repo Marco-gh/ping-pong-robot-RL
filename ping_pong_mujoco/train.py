@@ -41,7 +41,7 @@ from stable_baselines3.common.callbacks import (
 )
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.noise import NormalActionNoise
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecFrameStack, VecNormalize
 
 from ping_pong_mujoco.ping_pong_env import PingPongEnv
 from ping_pong_mujoco.ping_pong_env_v2 import PingPongEnvV2
@@ -102,183 +102,7 @@ SAC_KWARGS = dict(
 )
 
 
-PRESET_CONFIGS: dict[str, dict[str, object]] = {
-    "visual_eval_sac": {
-        "eval": True,
-        "render_eval": True,
-        "realtime_factor": 1,
-        "eval_episodes": 20,
-        "model": "models_mujoco/sac_cartesian7/best_model.zip",
-        "action_mode": "cartesian",
-        "algo": "sac",
-        "env_version": "v2",
-    },
-    "eval_sac": {
-        "eval": True,
-        "render_eval": False,
-        "realtime_factor": 0.0,
-        "n_eval_envs": 10,
-        "eval_episodes": 1000,
-        "model": "models_mujoco/sac_cartesian7/best_model.zip",
-        "action_mode": "cartesian",
-        "algo": "sac",
-        "env_version": "v2",
-        "dr_v2_eval": True,
-        "dr_v2_eval_factor": 1,
-    },
-    "train_sac_cartesian_v2": {
-        "timesteps": 500_000,
-        "device": "cuda",
-        "n_envs": 8,
-        "n_eval_envs": 4,
-        "vec_env": "subproc",
-        "batch_size": 512,
-        "buffer_size": 500_000,
-        "learning_starts": 0,
-        "learning_rate": 3e-4,
-        "end_learning_rate": 3e-4,
-        "lr_schedule": False,
-        "train_freq": 1,
-        "train_unit": "step",
-        "gradient_steps": -1,
-        "normalize": True,
-        "max_episode_steps": 500,
-        "control_freq_hz": 50,
-        "sim_freq_hz": 1000,
-        "checkpoint_freq": 50_000,
-        "eval_freq": 50_000,
-        "eval_episodes": 1000,
-        "realtime_factor": 0.0,
-        "action_mode": "cartesian",
-        "algo": "sac",
-        "env_version": "v2",
-        "model": None,
-        "resume": True,
-        "curriculum": True,
-        "curriculum_start_difficulty": 1.0,
-        "curriculum_end_difficulty": 1.0,
-        "curriculum_end_fraction": 1.0,
-        "best_model_criterion": "success_rate",
-    },
-    "train_sac_joints_v2": {
-        "timesteps": 4_000_000,
-        "device": "cuda",
-        "n_envs": 8,
-        "n_eval_envs": 8,
-        "vec_env": "subproc",
-        "batch_size": 512,
-        "buffer_size": 500_000,
-        "learning_starts": 10_000,
-        "learning_rate": 3e-4,
-        "end_learning_rate": 3e-4,
-        "lr_schedule": False,
-        "train_freq": 1,
-        "train_unit": "step",
-        "gradient_steps": -1,
-        "normalize": True,
-        "max_episode_steps": 500,
-        "control_freq_hz": 50,
-        "sim_freq_hz": 1000,
-        "checkpoint_freq": 50_000,
-        "eval_freq": 50_000,
-        "eval_episodes": 1000,
-        "realtime_factor": 0.0,
-        "action_mode": "joints",
-        "algo": "sac",
-        "env_version": "v2",
-        "model": "models_mujoco/sac_joints1/best_model.zip",
-        "resume": True,
-        "curriculum": True,
-        "curriculum_start_difficulty": 0,
-        "curriculum_end_difficulty": 1.0,
-        "curriculum_end_fraction": 0.40,
-        "best_model_criterion": "success_rate",
-    },
-    "finetune_sac_cartesian_dr_v2": {
-        "timesteps": 1_000_000,
-        "device": "cuda",
-        "n_envs": 8,
-        "n_eval_envs": 4,
-        "vec_env": "subproc",
-        "batch_size": 512,
-        "buffer_size": 500_000,
-        "learning_starts": 0,
-        "learning_rate": 3e-4,
-        "end_learning_rate": 3e-4,
-        "lr_schedule": False,
-        "train_freq": 1,
-        "train_unit": "step",
-        "gradient_steps": -1,
-        "normalize": True,
-        "max_episode_steps": 500,
-        "control_freq_hz": 50,
-        "sim_freq_hz": 1000,
-        "checkpoint_freq": 50_000,
-        "eval_freq": 50_000,
-        "eval_episodes": 1000,
-        "realtime_factor": 0.0,
-        "action_mode": "cartesian",
-        "algo": "sac",
-        "env_version": "v2",
-        "model": "models_mujoco/sac_cartesian7/best_model.zip",
-        "resume": False,
-        "finetune": True,
-        "curriculum": False,
-        "curriculum_start_difficulty": 1.0,
-        "curriculum_end_difficulty": 1.0,
-        "curriculum_end_fraction": 1.0,
-        "dr_v2_train": True,
-        "dr_v2_eval": True,
-        "dr_v2_factor_start": 0.0,
-        "dr_v2_factor_end": 1.0,
-        "dr_v2_end_fraction": 0.7,
-        "dr_v2_eval_factor": 1.0,
-        "best_model_criterion": "success_rate",
-        "reset_replay_buffer": False,
-    },
-    "finetune_sac_joints_dr_v2": {
-        "timesteps": 1_000_000,
-        "device": "cuda",
-        "n_envs": 8,
-        "n_eval_envs": 4,
-        "vec_env": "subproc",
-        "batch_size": 512,
-        "buffer_size": 500_000,
-        "learning_starts": 0,
-        "learning_rate": 3e-4,
-        "end_learning_rate": 3e-4,
-        "lr_schedule": False,
-        "train_freq": 1,
-        "train_unit": "step",
-        "gradient_steps": -1,
-        "normalize": True,
-        "max_episode_steps": 500,
-        "control_freq_hz": 50,
-        "sim_freq_hz": 1000,
-        "checkpoint_freq": 50_000,
-        "eval_freq": 50_000,
-        "eval_episodes": 1000,
-        "realtime_factor": 0.0,
-        "action_mode": "joints",
-        "algo": "sac",
-        "env_version": "v2",
-        "model": "models_mujoco/sac_joints1/best_model.zip",
-        "resume": False,
-        "finetune": True,
-        "curriculum": False,
-        "curriculum_start_difficulty": 1.0,
-        "curriculum_end_difficulty": 1.0,
-        "curriculum_end_fraction": 1.0,
-        "dr_v2_train": True,
-        "dr_v2_eval": True,
-        "dr_v2_factor_start": 0.0,
-        "dr_v2_factor_end": 1.0,
-        "dr_v2_end_fraction": 0.7,
-        "dr_v2_eval_factor": 1.0,
-        "best_model_criterion": "success_rate",
-        "reset_replay_buffer": False,
-    },
-}
+from presets import PRESET_CONFIGS
 
 
 # ── Callbacks personalizzati ───────────────────────────────────────────────
@@ -301,8 +125,10 @@ class LatestModelCallback(BaseCallback):
         if self.n_calls % self._save_freq == 0:
             self.model.save(str(self._run_dir / "latest_model"))
             self.model.save_replay_buffer(str(self._run_dir / "latest_replay_buffer"))
-            if self._normalize and self._train_env is not None:
-                self._train_env.save(str(self._run_dir / "vecnormalize.pkl"))
+            if self._normalize:
+                _vn = self.model.get_vec_normalize_env()
+                if _vn is not None:
+                    _vn.save(str(self._run_dir / "vecnormalize.pkl"))
             if self.verbose >= 1:
                 print(f"  → latest_model aggiornato ({self.num_timesteps:,} steps)")
         return True
@@ -488,6 +314,53 @@ class TqdmProgressCallback(BaseCallback):
 
 # ── Curriculum ────────────────────────────────────────────────────────────
 
+class CriticWarmupCallback(BaseCallback):
+    """
+    Congela i parametri dell'actor per i primi `warmup_steps` timestep in modo
+    che solo il critic venga aggiornato. Necessario quando il critic è stato
+    re-inizializzato casualmente (surgery path): stime Q casuali + termine
+    entropico SAC distruggerebbero la policy pre-addestrata prima che il critic
+    converga. Dopo warmup_steps l'actor viene scongelato e il training SAC
+    procede normalmente.
+    """
+
+    def __init__(self, warmup_steps: int, verbose: int = 1):
+        super().__init__(verbose)
+        self._warmup_steps = warmup_steps
+        self._done = False
+
+    def _on_training_start(self) -> None:
+        for p in self.model.actor.parameters():
+            p.requires_grad_(False)
+        # Congela α impostando lr=0 sull'optimizer (non requires_grad=False, che
+        # romperebbe ent_coef_loss.backward()). Con actor fisso l'entropia osservata
+        # non è quella di equilibrio → α deriverebbe verso valori alti → collasso al thaw.
+        self._saved_ent_lr: float | None = None
+        if hasattr(self.model, "ent_coef_optimizer"):
+            pg = self.model.ent_coef_optimizer.param_groups[0]
+            self._saved_ent_lr = pg["lr"]
+            pg["lr"] = 0.0
+        if self.verbose >= 1:
+            _alpha = float(self.model.log_ent_coef.exp()) if hasattr(self.model, "log_ent_coef") else "?"
+            print(f"[CriticWarmup] Actor + α congelati per i primi {self._warmup_steps:,} step "
+                  f"(α={_alpha:.4f}, critic warmup in corso)")
+
+    def _on_step(self) -> bool:
+        if not self._done and self.num_timesteps >= self._warmup_steps:
+            for p in self.model.actor.parameters():
+                p.requires_grad_(True)
+            # Ripristina lr di α e azzera i momenti Adam accumulati durante warmup
+            # (momenti sul gradiente zero sarebbero stale al primo aggiornamento).
+            if self._saved_ent_lr is not None and hasattr(self.model, "ent_coef_optimizer"):
+                self.model.ent_coef_optimizer.param_groups[0]["lr"] = self._saved_ent_lr
+                self.model.ent_coef_optimizer.state.clear()
+            self._done = True
+            if self.verbose >= 1:
+                print(f"[CriticWarmup] Actor + α scongelati a {self.num_timesteps:,} step — "
+                      f"training SAC completo ripristinato")
+        return True
+
+
 class CurriculumCallback(BaseCallback):
     """
     Aumenta linearmente la difficoltà dell'ambiente da start_difficulty a 1.0
@@ -597,15 +470,16 @@ class CurriculumDRCallback(BaseCallback):
 
 # ── Run naming ─────────────────────────────────────────────────────────────
 
-def _run_prefix(action_mode: str, algo: str = "ddpg") -> str:
+def _run_prefix(action_mode: str, algo: str = "ddpg", n_stack: int = 1) -> str:
     mode = "joints" if action_mode == "joints" else "cartesian"
     # DDPG mantiene il prefisso storico (cartesian1, joints1) per backward compat.
-    return mode if algo == "ddpg" else f"{algo}_{mode}"
+    base = mode if algo == "ddpg" else f"{algo}_{mode}"
+    return f"{base}_fs{n_stack}_" if n_stack > 1 else base
 
 
-def _next_run_name(base: Path, action_mode: str, algo: str = "ddpg") -> str:
-    """Return the next available name: joints1, joints2, cartesian1, sac_cartesian1, ..."""
-    prefix = _run_prefix(action_mode, algo)
+def _next_run_name(base: Path, action_mode: str, algo: str = "ddpg", n_stack: int = 1) -> str:
+    """Return the next available name: joints1, joints2, cartesian1, sac_cartesian1, sac_cartesian_fs41, ..."""
+    prefix = _run_prefix(action_mode, algo, n_stack)
     nums = []
     if base.exists():
         for d in base.iterdir():
@@ -616,9 +490,9 @@ def _next_run_name(base: Path, action_mode: str, algo: str = "ddpg") -> str:
     return f"{prefix}{max(nums, default=0) + 1}"
 
 
-def _latest_run_dir(base: Path, action_mode: str, algo: str = "ddpg") -> Path | None:
+def _latest_run_dir(base: Path, action_mode: str, algo: str = "ddpg", n_stack: int = 1) -> Path | None:
     """Return the most recently modified run dir for the given action mode and algo."""
-    prefix = _run_prefix(action_mode, algo)
+    prefix = _run_prefix(action_mode, algo, n_stack)
     dirs = [
         d for d in base.iterdir()
         if d.is_dir() and d.name.startswith(prefix) and d.name[len(prefix):].isdigit()
@@ -743,6 +617,58 @@ def custom_lr_schedule(start_lr: float, end_lr: float, end_fraction: float = 0.5
     return func
 
 
+# ── Network surgery ───────────────────────────────────────────────────────
+
+def _framestack_surgery(old_model: SAC, new_model: SAC, n_stack: int) -> None:
+    """Copies weights from old_model into new_model, adapting the first input
+    layer for VecFrameStack(n_stack).
+
+    Last-frame-only init: W_new[:, -obs_dim:] = W_old, older slots = 0.
+    At init the policy is identical to the old model; it learns to use history over time.
+    Same scheme for the critic (obs columns in last slot, action columns unchanged).
+    """
+    obs_dim = old_model.observation_space.shape[0]
+    act_dim = old_model.action_space.shape[0]
+
+    old_sd = old_model.policy.state_dict()
+    new_sd = new_model.policy.state_dict()
+
+    adapted: dict = {}
+    with torch.no_grad():
+        for key, new_t in new_sd.items():
+            if key not in old_sd:
+                adapted[key] = new_t.clone()
+                continue
+            old_t = old_sd[key]
+            if old_t.shape == new_t.shape:
+                adapted[key] = old_t.clone()
+            elif old_t.dim() == 2 and new_t.dim() == 2:
+                old_h, old_in = old_t.shape
+                new_h, new_in = new_t.shape
+                if old_h == new_h and old_in == obs_dim and new_in == obs_dim * n_stack:
+                    # Actor first layer: solo l'ultimo slot (frame più recente) = W_old,
+                    # slot precedenti = 0. La policy si comporta come il vecchio modello
+                    # al primo step; apprende gradualmente a usare i frame storici.
+                    new_w = torch.zeros(old_h, new_in, dtype=old_t.dtype)
+                    new_w[:, -obs_dim:] = old_t
+                    adapted[key] = new_w
+                elif (old_h == new_h and old_in == obs_dim + act_dim
+                      and new_in == obs_dim * n_stack + act_dim):
+                    # Critic first layer: [obs_slots | action] — stesso schema per obs
+                    new_w = torch.zeros(old_h, new_in, dtype=old_t.dtype)
+                    new_w[:, -(obs_dim + act_dim):-act_dim] = old_t[:, :obs_dim]
+                    new_w[:, -act_dim:] = old_t[:, obs_dim:]
+                    adapted[key] = new_w
+                else:
+                    adapted[key] = new_t.clone()
+            else:
+                adapted[key] = new_t.clone()
+
+    new_model.policy.load_state_dict(adapted)
+    print(f"[FrameStack surgery] pesi adattati: obs_dim {obs_dim} → {obs_dim * n_stack}, "
+          f"n_stack={n_stack}")
+
+
 # ── Training ───────────────────────────────────────────────────────────────
 
 def train(args: argparse.Namespace) -> None:
@@ -766,7 +692,8 @@ def train(args: argparse.Namespace) -> None:
             if resume_dir.name == "checkpoints":
                 resume_dir = resume_dir.parent
         else:
-            resume_dir = _latest_run_dir(MODEL_DIR, args.action_mode, args.algo)
+            resume_dir = _latest_run_dir(MODEL_DIR, args.action_mode, args.algo,
+                                         n_stack=getattr(args, "n_stack", 1))
 
         if resume_dir:
             vec_normalize_path = resume_dir / "vecnormalize.pkl"
@@ -775,7 +702,8 @@ def train(args: argparse.Namespace) -> None:
         run_name = resume_dir.name
         run_dir  = resume_dir
     else:
-        run_name = _next_run_name(MODEL_DIR, args.action_mode, args.algo)
+        run_name = _next_run_name(MODEL_DIR, args.action_mode, args.algo,
+                                  n_stack=getattr(args, "n_stack", 1))
         run_dir  = MODEL_DIR / run_name
 
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -828,6 +756,17 @@ def train(args: argparse.Namespace) -> None:
     ]
     eval_env = VecEnvCls(eval_env_fns) if args.n_eval_envs > 1 else DummyVecEnv(eval_env_fns)
 
+    # ── VecFrameStack (se n_stack > 1) — deve precedere VecNormalize ─────
+    # Ordine corretto: SubprocVecEnv → VecFrameStack → VecNormalize
+    # SB3 salva nel replay buffer le obs de-normalizzate via get_original_obs(),
+    # che restituisce l'input di VecNormalize. Con questo ordine l'input di
+    # VecNormalize è già a obs_dim*n_stack, quindi il buffer riceve le obs giuste.
+    n_stack = getattr(args, "n_stack", 1)
+    if n_stack > 1:
+        train_env = VecFrameStack(train_env, n_stack=n_stack)
+        eval_env  = VecFrameStack(eval_env,  n_stack=n_stack)
+        print(f"VecFrameStack: n_stack={n_stack}, obs_dim={train_env.observation_space.shape[0]}")
+
     if args.normalize:
         if args.resume and vec_normalize_path and vec_normalize_path.exists():
             train_env = VecNormalize.load(str(vec_normalize_path), train_env)
@@ -846,13 +785,34 @@ def train(args: argparse.Namespace) -> None:
             _ft_dir = Path(args.model).parent if Path(args.model).is_file() else Path(args.model)
             _ft_vn  = _ft_dir / "vecnormalize.pkl"
             if _ft_vn.exists():
-                train_env = VecNormalize.load(str(_ft_vn), train_env)
-                train_env.training    = True
-                train_env.norm_reward = True
-                eval_env  = VecNormalize.load(str(_ft_vn), eval_env)
-                eval_env.training    = False
-                eval_env.norm_reward = False
-                print(f"Fine-tune: VecNormalize caricato da {_ft_vn}")
+                if n_stack > 1:
+                    # Il pkl sorgente ha obs_rms a single-frame dim; serve il tiling
+                    # per adattarlo all'obs space impilato (obs_dim * n_stack).
+                    import pickle
+                    from stable_baselines3.common.running_mean_std import RunningMeanStd
+                    with open(_ft_vn, "rb") as _f:
+                        _old_vn = pickle.load(_f)
+                    train_env = VecNormalize(train_env, norm_obs=True, norm_reward=True, clip_obs=10.0)
+                    eval_env  = VecNormalize(eval_env,  norm_obs=True, norm_reward=False,
+                                             training=False, clip_obs=10.0)
+                    for _vn in (train_env, eval_env):
+                        _vn.obs_rms.mean  = np.tile(_old_vn.obs_rms.mean, n_stack)
+                        _vn.obs_rms.var   = np.tile(_old_vn.obs_rms.var,  n_stack)
+                        _vn.obs_rms.count = _old_vn.obs_rms.count
+                        _vn.ret_rms.mean  = _old_vn.ret_rms.mean
+                        _vn.ret_rms.var   = _old_vn.ret_rms.var
+                        _vn.ret_rms.count = _old_vn.ret_rms.count
+                    _old_dim = _old_vn.obs_rms.mean.shape[0]
+                    print(f"Fine-tune fs: VecNormalize obs_rms tiled "
+                          f"{_old_dim}→{_old_dim * n_stack}-dim da {_ft_vn}")
+                else:
+                    train_env = VecNormalize.load(str(_ft_vn), train_env)
+                    train_env.training    = True
+                    train_env.norm_reward = True
+                    eval_env  = VecNormalize.load(str(_ft_vn), eval_env)
+                    eval_env.training    = False
+                    eval_env.norm_reward = False
+                    print(f"Fine-tune: VecNormalize caricato da {_ft_vn}")
             else:
                 print(f"Fine-tune: vecnormalize.pkl non trovato in {_ft_dir}, partenza da zero.")
                 train_env = VecNormalize(train_env, norm_obs=True, norm_reward=True, clip_obs=10.0)
@@ -959,19 +919,44 @@ def train(args: argparse.Namespace) -> None:
         if getattr(args, "finetune", False) and args.model:
             _ft_path = Path(args.model)
             _ft_dir  = _ft_path.parent if _ft_path.is_file() else _ft_path
-            load_kw  = dict(env=train_env, learning_rate=lr_value, device=args.device)
-            if action_noise is not None:
-                load_kw["action_noise"] = action_noise
-            model = AlgoCls.load(str(_ft_path.with_suffix("")), **load_kw)
 
-            # Replay buffer dalla sorgente
-            _rb_names = ["best_replay_buffer.pkl", "latest_replay_buffer.pkl"]
-            rb_path = next((_ft_dir / n for n in _rb_names if (_ft_dir / n).exists()), None)
-            if rb_path and not getattr(args, "reset_replay_buffer", False):
-                model.load_replay_buffer(str(rb_path))
-                print(f"Fine-tune: replay buffer caricato — {model.replay_buffer.size()} transizioni")
+            if n_stack > 1:
+                # Network surgery: il vecchio modello ha obs_dim diverso da quello nuovo.
+                # Carichiamo i pesi vecchi senza env, creiamo il nuovo modello con il nuovo
+                # obs space (VecFrameStack), copiamo i pesi adattando il primo layer.
+                old_model = AlgoCls.load(str(_ft_path.with_suffix("")), device=args.device)
+                create_kw = dict(policy="MlpPolicy", env=train_env, device=args.device, **algo_kwargs)
+                if action_noise is not None:
+                    create_kw["action_noise"] = action_noise
+                model = AlgoCls(**create_kw)
+                _framestack_surgery(old_model, model, n_stack)
+
+                # Copia log_ent_coef dal vecchio modello: α già all'equilibrio per
+                # questa policy → nessun overshooting entropico all'inizio del training.
+                if hasattr(old_model, "log_ent_coef") and hasattr(model, "log_ent_coef"):
+                    model.log_ent_coef.data.copy_(old_model.log_ent_coef.data)
+                    print(f"[Surgery] log_ent_coef copiato: α={float(old_model.log_ent_coef.exp()):.4f}")
+
+                del old_model
+
+                # Il critic è già adattato dalla surgery (last-frame-only init, come l'actor).
+                # NON viene resettato: Q(s,a) parte calibrato per la policy sana, DR inizia
+                # a 0 e rampa lentamente → il critic si aggiorna online senza instabilità.
+                print("Fine-tune (surgery): actor + critic adattati, α copiato, buffer vuoto.")
             else:
-                print("Fine-tune: buffer non trovato o reset richiesto — buffer vuoto.")
+                load_kw  = dict(env=train_env, learning_rate=lr_value, device=args.device)
+                if action_noise is not None:
+                    load_kw["action_noise"] = action_noise
+                model = AlgoCls.load(str(_ft_path.with_suffix("")), **load_kw)
+
+                # Replay buffer dalla sorgente
+                _rb_names = ["best_replay_buffer.pkl", "latest_replay_buffer.pkl"]
+                rb_path = next((_ft_dir / n for n in _rb_names if (_ft_dir / n).exists()), None)
+                if rb_path and not getattr(args, "reset_replay_buffer", False):
+                    model.load_replay_buffer(str(rb_path))
+                    print(f"Fine-tune: replay buffer caricato — {model.replay_buffer.size()} transizioni")
+                else:
+                    print("Fine-tune: buffer non trovato o reset richiesto — buffer vuoto.")
 
             # Reset episode tracking; pesi e buffer rimangono intatti
             model.num_timesteps = 0
@@ -1045,6 +1030,9 @@ def train(args: argparse.Namespace) -> None:
     #   TqdmProgressCallback   — barra tqdm con ETA e ep reward
     #   CurriculumCallback     — (opzionale) rampa lineare difficulty 0→1
     cb_list = [checkpoint_cb, eval_cb, latest_cb, RollingFPSCallback(window_seconds=60.0), TqdmProgressCallback()]
+    _critic_warmup = getattr(args, "critic_warmup_steps", 0)
+    if _critic_warmup > 0:
+        cb_list.append(CriticWarmupCallback(warmup_steps=_critic_warmup, verbose=1))
     if args.curriculum:
         cb_list.append(CurriculumCallback(
             session_timesteps      = args.timesteps,
@@ -1075,8 +1063,10 @@ def train(args: argparse.Namespace) -> None:
         print("\n[!] Training interrotto dall'utente. Salvataggio di sicurezza in corso...")
     finally:
         if args.normalize:
-            train_env.save(str(run_dir / "vecnormalize.pkl"))
-            print(f"Salvato VecNormalize in {run_dir / 'vecnormalize.pkl'}")
+            _vn_to_save = model.get_vec_normalize_env()
+            if _vn_to_save is not None:
+                _vn_to_save.save(str(run_dir / "vecnormalize.pkl"))
+                print(f"Salvato VecNormalize in {run_dir / 'vecnormalize.pkl'}")
 
         model.save(str(run_dir / "latest_model"))
         model.save_replay_buffer(str(run_dir / "latest_replay_buffer"))
@@ -1334,6 +1324,12 @@ def main() -> None:
                         help="dr_factor fisso per l'eval env [0,1]; default 1.0")
     parser.add_argument("--dr-v2-end-fraction", type=float, default=1.0,
                         help="Frazione di timestep entro cui completare la rampa DR v2")
+    parser.add_argument("--n-stack",              type=int,   default=1,
+                        help="VecFrameStack: numero di frame da impilare (1 = disabilitato). "
+                             "Con n_stack>1 il fine-tuning usa network surgery per adattare i pesi.")
+    parser.add_argument("--critic-warmup-steps", type=int,   default=0,
+                        help="Step iniziali in cui l'actor è congelato (solo critic aggiornato). "
+                             "Utile dopo reset del critic (surgery path con n_stack>1).")
     parser.add_argument("--finetune",            action="store_true", default=False,
                         help="Carica pesi+VecNormalize+buffer da --model in una nuova cartella, "
                              "azzerando il tracciamento degli episodi (num_timesteps, ep_info_buffer)")
