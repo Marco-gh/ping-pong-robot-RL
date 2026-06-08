@@ -10,52 +10,55 @@
              ============================================================ -->
 
         <!-- JointPositionController gains — Gazebo ODE, physics_step=2ms (500Hz).
-             Target: settling < 3-4 control steps (60-80ms, control_dt=20ms).
              Formula: ωn=sqrt(kp/I_eff), ζ=kd/(2·sqrt(kp·I_eff)), target ζ≈0.7.
 
+             Arm joints use intentionally LOW kp so that saturated policy actions (±1.0)
+             cause smooth, gradual motion rather than violent oscillation.
+             Settling ~9-12 control steps (180-240ms) acts as a natural low-pass filter.
+
              Arm effective inertias (parallel-axis from joint to chain tip):
-               waist    I≈1.2 kg·m²  → kp=8000  kd=135  ωn≈82  ζ≈0.74
-               shoulder I≈1.0 kg·m²  → kp=8000  kd=125  ωn≈89  ζ≈0.70
-               elbow    I≈0.20 kg·m² → kp=5000  kd=50   ωn≈158 ζ≈0.71
+               waist    I≈1.2 kg·m²  → kp=700  kd=40  ωn≈24  ζ≈0.69  settle≈12 steps
+               shoulder I≈0.75 kg·m² → kp=700  kd=32  ωn≈31  ζ≈0.70  settle≈9 steps
+               elbow    I≈0.15 kg·m² → kp=700  kd=14  ωn≈68  ζ≈0.68  settle≈4 steps
 
-             Wrist effective inertias (only local ixx/iyy/izz + parallel-axis for racket):
-               x_wrist  I≈5.6e-4 kg·m² (roll: all masses on X axis) → kp=160 kd=0.4 ωn≈534 ζ≈0.73
-               y_wrist  I≈7.1e-3 kg·m² (pitch: racket at 0.18m)     → kp=160 kd=1.5 ωn≈150 ζ≈0.70
-               z_wrist  I≈7.1e-3 kg·m² (yaw:  racket at 0.18m)      → kp=160 kd=1.5 ωn≈150 ζ≈0.70
+             Wrist effective inertias (local + parallel-axis for racket at ~0.15m):
+               x_wrist  I≈0.005 kg·m² → kp=160 kd=1.5 ωn≈179 ζ≈0.84
+               y_wrist  I≈0.005 kg·m² → kp=160 kd=1.5 ωn≈179 ζ≈0.84
+               z_wrist  I≈0.002 kg·m² → kp=160 kd=1.5 ωn≈283 ζ≈1.33 (slight overdamp OK)
 
-             Old wrist kd=16 gave ζ≈7-27 (extremely overdamped, τ≈100ms)
-             causing actual joints to diverge 0.9+ rad from cmd in 7 steps. -->
+             Old wrist kd=16 → ζ≈7-27 (extremely overdamped, τ≈100ms).
+             x_wrist kd=0.4 → ζ≈0.23 (underdamped, caused wrist oscillation). -->
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>waist_joint</joint_name>
             <topic>/ros_interface/cmd/waist_joint</topic>
-            <p_gain>8000.0</p_gain>
+            <p_gain>700.0</p_gain>
             <i_gain>0.0</i_gain>
-            <d_gain>135.0</d_gain>
-            <cmd_max>3000.0</cmd_max>
-            <cmd_min>-3000.0</cmd_min>
+            <d_gain>40.0</d_gain>
+            <cmd_max>400.0</cmd_max>
+            <cmd_min>-400.0</cmd_min>
         </plugin>
 
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>shoulder_joint</joint_name>
             <topic>/ros_interface/cmd/shoulder_joint</topic>
-            <p_gain>8000.0</p_gain>
+            <p_gain>700.0</p_gain>
             <i_gain>0.0</i_gain>
-            <d_gain>125.0</d_gain>
-            <cmd_max>3000.0</cmd_max>
-            <cmd_min>-3000.0</cmd_min>
+            <d_gain>32.0</d_gain>
+            <cmd_max>400.0</cmd_max>
+            <cmd_min>-400.0</cmd_min>
         </plugin>
 
         <plugin filename="gz-sim-joint-position-controller-system"
                 name="gz::sim::systems::JointPositionController">
             <joint_name>elbow_joint</joint_name>
             <topic>/ros_interface/cmd/elbow_joint</topic>
-            <p_gain>5000.0</p_gain>
+            <p_gain>700.0</p_gain>
             <i_gain>0.0</i_gain>
-            <d_gain>50.0</d_gain>
-            <cmd_max>2000.0</cmd_max>
-            <cmd_min>-2000.0</cmd_min>
+            <d_gain>14.0</d_gain>
+            <cmd_max>400.0</cmd_max>
+            <cmd_min>-400.0</cmd_min>
         </plugin>
 
         <plugin filename="gz-sim-joint-position-controller-system"
@@ -64,7 +67,7 @@
             <topic>/ros_interface/cmd/x_wrist_joint</topic>
             <p_gain>160.0</p_gain>
             <i_gain>0.0</i_gain>
-            <d_gain>0.4</d_gain>
+            <d_gain>1.5</d_gain>
             <cmd_max>250.0</cmd_max>
             <cmd_min>-250.0</cmd_min>
         </plugin>
