@@ -106,35 +106,36 @@ from ping_pong_mujoco.ping_pong_env_v2 import PingPongEnvV2
 
 # ── Iperparametri DR ───────────────────────────────────────────────────────────
 
-N_POSITIONS: int = 3
+N_POSITIONS: int = 4
 # Campioni di posizione per la stima di ball_vel (regressione LS uniforme).
 #
 # Età della stima di ball_vel rispetto alla posizione osservata (anchor):
 #   La stima LS è centrata sul punto medio della finestra di N campioni, quindi
 #   ball_vel corrisponde a un istante (N-1)/2 × obs_dt più vecchio di ball_pos:
-#       N=2 → vel è M/2 = 2.5 ms più vecchia della pos  (differenza in avanti)
-#       N=3 → vel è M   = 5.0 ms più vecchia della pos  (differenza centrale)
-#   Il disallineamento aggiuntivo di N=3 rispetto a N=2 è solo 2.5 ms, trascurabile
-#   rispetto al ritardo totale di osservazione che già varia in [0, 8] ms.
+#       N=3 → vel è M     =  8 ms più vecchia della pos
+#       N=4 → vel è 1.5*M = 12 ms più vecchia della pos  (+4 ms rispetto a N=3)
 #
-# Tradeoff rumore/ritardo:
-#   N=2: σ_vel = √2 × σ_pos / obs_dt ≈ 0.85 m/s  (ottimale se σ_pos ≈ 0)
-#   N=3: σ_vel = σ_pos / (√2 × obs_dt) ≈ 0.42 m/s  (dimezzato, +2.5 ms di disallineamento)
-#   Con telecamera reale (σ_pos = 3 mm) N=3 è strettamente migliore.
+# Tradeoff rumore/ritardo (con obs_dt=8 ms, σ_pos=8 mm):
+#   N=3: σ_vel = √(12/(3×8)) × σ_pos/obs_dt ≈ 0.71 m/s
+#   N=4: σ_vel = √(12/(4×15)) × σ_pos/obs_dt ≈ 0.45 m/s  (-37%, +4 ms di lag)
+#   N=5: σ_vel ≈ 0.32 m/s  (-29% ulteriore, +4 ms)
+#   N=4 bilancia bene: lag aggiuntivo trascurabile rispetto ai 22 ms totali di delay.
 
-SAMPLE_EVERY: int = 5
+SAMPLE_EVERY: int = 8
 # Intervallo nominale di campionamento [step fisici di simulazione].
-# = sim_freq_hz / camera_hz = 1000 / 200 = 5  →  obs_dt = 5 ms
+# = sim_freq_hz / camera_hz = 1000 / 125 ≈ 120fps  →  obs_dt = 8 ms
 
-RECEIVE_DELAY_MAX: int = SAMPLE_EVERY - 1
+RECEIVE_DELAY_MAX: int = 15
 # Max ritardo di elaborazione e trasmissione della palla [step fisici]. Campionato U(0, D).
-# Modella: latency ros_gz_bridge (Gazebo) / inferenza CV + trasmissione di rete (realtà).
-# = SAMPLE_EVERY - 1 = 4  →  max delay = 4 ms a 1000 Hz.
+# Modella: inferenza CV + latenza ROS/rete (~15 ms tipici per tracking dedicato).
+# →  max delay = 15 ms a 1000 Hz.
+# Delay totale palla: U(0, 15) + U(0, 7) ∈ [0, 22] ms.
 
 # Parametri DR per il topic /joint_states (racchetta) / encoder bus (realtà).
-# Stessi range della palla, estratti indipendentemente (pipeline hardware distinte).
-ARM_SAMPLE_EVERY: int = SAMPLE_EVERY
-ARM_RECEIVE_DELAY_MAX: int = RECEIVE_DELAY_MAX
+# Encoder a 200 Hz → sample ogni 5 ms. Latenza ROS ~10 ms.
+# Pipeline hardware distinta dalla camera, delay estratto indipendentemente.
+ARM_SAMPLE_EVERY: int = 5
+ARM_RECEIVE_DELAY_MAX: int = 10
 
 ACTION_DELAY_MAX: int = 0
 # Ritardo applicazione azione [step fisici]. Campionato U(0, D).
@@ -145,14 +146,21 @@ ACTION_DELAY_MAX: int = 0
 # diventava effettivo (~dr_factor 0.26); da riabilitare con frame-stacking nell'obs.
 
 # ── Range randomizzazione guadagni attuatori ──────────────────────────────────
-# ±30% attorno ai valori nominali MuJoCo (kp_arm=500, kd_arm=30, kp_wrist=50, kd_wrist=8).
-ARM_KP_RANGE:   Tuple[float, float] = (350.0, 650.0)   # nominal 500 ±30%
-ARM_KD_RANGE:   Tuple[float, float] = (21.0,  39.0)    # nominal 30  ±30%
-WRIST_KP_RANGE: Tuple[float, float] = (35.0,  65.0)    # nominal 50  ±30%
-WRIST_KD_RANGE: Tuple[float, float] = (5.6,   10.4)    # nominal 8   ±30%
+# ±10% attorno ai valori nominali MuJoCo (kp_arm=500, kd_arm=30, kp_wrist=50, kd_wrist=8).
+ARM_KP_RANGE:   Tuple[float, float] = (450.0, 550.0)   # nominal 500 ±10%
+ARM_KD_RANGE:   Tuple[float, float] = (27.0,  33.0)    # nominal 30  ±10%
+WRIST_KP_RANGE: Tuple[float, float] = (45.0,  55.0)    # nominal 50  ±10%
+WRIST_KD_RANGE: Tuple[float, float] = (7.2,   8.8)     # nominal 8   ±10%
+
+# ── Range randomizzazione attrito giunti braccio ──────────────────────────────
+# Fattore moltiplicativo sui valori nominali di frictionloss e damping (dof 6-11).
+# frictionloss: ampio perché varia molto con usura e lubrificazione.
+# damping:      range più stretto, smorzamento viscoso più stabile.
+FRICTIONLOSS_SCALE_RANGE: Tuple[float, float] = (0.5, 2.0)
+DAMPING_SCALE_RANGE:      Tuple[float, float] = (0.7, 1.3)
 
 # ── Rumore posizione palla ─────────────────────────────────────────────────────
-BALL_POS_NOISE_STD: float = 0.003  # [m] σ rumore gaussiano isotropo per asse (telecamera stereo dedicata)
+BALL_POS_NOISE_STD: float = 0.008  # [m] σ rumore gaussiano isotropo per asse (motion blur su palla veloce)
 
 
 class PingPongEnvDR(PingPongEnvV2):
@@ -196,13 +204,16 @@ class PingPongEnvDR(PingPongEnvV2):
         arm_sample_every:      int                    = ARM_SAMPLE_EVERY,
         arm_receive_delay_max: int                    = ARM_RECEIVE_DELAY_MAX,
         action_delay_max:      int                    = ACTION_DELAY_MAX,
-        arm_kp_range:          Tuple[float, float]    = ARM_KP_RANGE,
-        arm_kd_range:          Tuple[float, float]    = ARM_KD_RANGE,
-        wrist_kp_range:        Tuple[float, float]    = WRIST_KP_RANGE,
-        wrist_kd_range:        Tuple[float, float]    = WRIST_KD_RANGE,
-        randomize_gains:       bool                   = True,
-        ball_pos_noise_std:    float                  = BALL_POS_NOISE_STD,
-        dr_factor:             float                  = 1.0,
+        arm_kp_range:              Tuple[float, float]    = ARM_KP_RANGE,
+        arm_kd_range:              Tuple[float, float]    = ARM_KD_RANGE,
+        wrist_kp_range:            Tuple[float, float]    = WRIST_KP_RANGE,
+        wrist_kd_range:            Tuple[float, float]    = WRIST_KD_RANGE,
+        randomize_gains:           bool                   = True,
+        frictionloss_scale_range:  Tuple[float, float]    = FRICTIONLOSS_SCALE_RANGE,
+        damping_scale_range:       Tuple[float, float]    = DAMPING_SCALE_RANGE,
+        randomize_friction:        bool                   = True,
+        ball_pos_noise_std:        float                  = BALL_POS_NOISE_STD,
+        dr_factor:                 float                  = 1.0,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -248,6 +259,15 @@ class PingPongEnvDR(PingPongEnvV2):
         self._wrist_kp_range: Tuple[float, float] = wrist_kp_range
         self._wrist_kd_range: Tuple[float, float] = wrist_kd_range
         self._randomize_gains: bool = randomize_gains
+
+        # Attrito giunti braccio (dof 6-11: waist, shoulder, elbow, x/y/z_wrist)
+        self._arm_dof_ids: np.ndarray = np.arange(6, 12)
+        self._nom_frictionloss: np.ndarray = self.model.dof_frictionloss[self._arm_dof_ids].copy()
+        self._nom_damping:      np.ndarray = self.model.dof_damping[self._arm_dof_ids].copy()
+        self._frictionloss_scale_range: Tuple[float, float] = frictionloss_scale_range
+        self._damping_scale_range:      Tuple[float, float] = damping_scale_range
+        self._randomize_friction: bool = randomize_friction
+
         self._ball_pos_noise_std: float = ball_pos_noise_std
         self._dr_factor: float = float(np.clip(dr_factor, 0.0, 1.0))
 
@@ -261,14 +281,25 @@ class PingPongEnvDR(PingPongEnvV2):
         # dalla lunghezza degli episodi precedenti.
         self.np_random = np.random.default_rng(int(self._rng.integers(0, 2**31)))
         self._bootstrap(obs)
+        f = self._dr_factor
+        def _scaled(lo: float, hi: float) -> float:
+            mid = (lo + hi) * 0.5
+            hw  = (hi - lo) * 0.5 * f
+            return float(self.np_random.uniform(mid - hw, mid + hw))
+
         if self._randomize_gains:
-            f = self._dr_factor
-            def _scaled(lo: float, hi: float) -> float:
-                mid = (lo + hi) * 0.5
-                hw  = (hi - lo) * 0.5 * f
-                return float(self.np_random.uniform(mid - hw, mid + hw))
             self._apply_actuator_gains(_scaled(*self._arm_kp_range),   _scaled(*self._arm_kd_range),   self._arm_act_ids)
             self._apply_actuator_gains(_scaled(*self._wrist_kp_range), _scaled(*self._wrist_kd_range), self._wrist_act_ids)
+
+        if self._randomize_friction:
+            # _scale_factor: midpoint=1.0 (nominale) a f=0, range [lo, hi] a f=1.
+            def _scale_factor(lo: float, hi: float) -> float:
+                return float(self.np_random.uniform(1.0 - (1.0 - lo) * f, 1.0 + (hi - 1.0) * f))
+            fl_scale  = _scale_factor(*self._frictionloss_scale_range)
+            dmp_scale = _scale_factor(*self._damping_scale_range)
+            self.model.dof_frictionloss[self._arm_dof_ids] = self._nom_frictionloss * fl_scale
+            self.model.dof_damping[self._arm_dof_ids]      = self._nom_damping      * dmp_scale
+
         return self._replace_obs(obs), info
 
     def step(self, action: np.ndarray):
