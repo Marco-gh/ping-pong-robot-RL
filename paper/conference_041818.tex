@@ -368,7 +368,7 @@ The observation is augmented with
 $n_{\mathrm{stack}} = 4$ stacked frames, expanding it from 18 to 72
 dimensions (Cartesian) or from 24 to 96 (joint-space), so that the
 policy can infer ball velocity and acceleration from the history of
-delayed observations.
+delayed observations. \\
 Because frame stacking changes the input size, the first layer of the
 base policy cannot be reused directly.  We therefore apply
 \textbf{network surgery}: the new input layer is initialized to zero,
@@ -377,12 +377,11 @@ connected to the most recent frame.  The columns connected to older
 frames remain zero at initialization.  As a result, before fine-tuning
 starts, the stacked policy ignores the added history and produces the
 same action as the pre-trained policy; during fine-tuning, it can
-gradually learn how to use the previous frames.
+gradually learn how to use the previous frames. \\
 The entropy coefficient $\alpha$ is also transferred to prevent
 entropic overshooting at the start of fine-tuning.
 
 \subsection{Reward Function}
-
 The MuJoCo reward is designed as a short sequence of non-negative
 milestones, so that each qualitative improvement in the rally is worth
 substantially more than the previous one.
@@ -457,87 +456,83 @@ volume, or the maximum step count being reached (truncation).
 \subsection{Domain Randomization}
 \label{sec:dr}
 
-DR extends the nominal environment by perturbing observations and
-recomputing dynamics at each episode reset.
-A scalar factor $f \in [0,\,1]$ scales all perturbation magnitudes;
-$f=0$ is the nominal environment and $f=1$ is full DR.
-All parameter values are in Table~\ref{tab:dr}.
+Domain Randomization (DR) modifies both what the policy observes and
+how the robot responds.  A scalar factor $f \in [0,1]$ controls the
+strength of the perturbations: $f=0$ recovers the nominal MuJoCo
+environment, while $f=1$ applies the full ranges in
+Table~\ref{tab:dr}.
 
-\subsubsection{Ball perception delays}
-In a real system, ball position is estimated by a vision pipeline with
-variable latency.
-Two independent sources are modeled: desynchronization with the data
-source ($\delta_{\mathrm{sync}} \sim \mathcal{U}\{0,\, M{-}1\}$ steps)
-and processing/transmission delay
-($\delta_{\mathrm{recv}} \sim \mathcal{U}\{0,\, D\}$ steps).
-An analogous pair of delays is applied to the racket state
-($M_{\mathrm{arm}}$, $D_{\mathrm{arm}}$), sampled independently.
+\subsubsection{Delayed observations}
+The nominal MuJoCo environment provides synchronized ball and racket
+state.  The DR environment instead emulates a ROS/Gazebo or real
+perception pipeline, where data arrive from separate asynchronous
+topics.  For the ball, two delays are sampled independently: a
+sampling/desynchronization delay of up to $M{-}1$ physics steps and a
+receive/processing delay of up to $D$ steps.  At full DR this gives a
+ball observation delay in $[0,22]$\,ms.  The racket state is delayed in
+the same way but with a shorter encoder-like pipeline, giving a maximum
+delay of 14\,ms.  Ball and racket delays are sampled independently.
 
-\subsubsection{Ball velocity estimation}
-Rather than providing the simulator's instantaneous velocity, DR
-estimates $v_{\mathrm{ball}}$ via least-squares regression over $N$
-historical position samples at intervals $\Delta t$.
-Samples are ballistically corrected before fitting to remove the
-gravity bias:
-\begin{equation}
-    \hat{p}_k = p_k - \tfrac{1}{2} g \, t_k^2, \label{eq:ballcorr}
-\end{equation}
-where $t_k$ is the time offset from the most recent sample.
-The estimate is centered at mid-window, introducing an additional
-$\approx 12$\,ms lag.
+\subsubsection{Velocity estimation and noise}
+Instead of exposing the simulator's instantaneous ball velocity, the
+DR observation reconstructs it from delayed position samples.  Four
+ball positions are taken at 8\,ms intervals and fitted with a
+least-squares line after removing the known gravity term, so the
+velocity estimate is consistent with ballistic flight.  Because the
+fit is centered in the sampling window, the estimated velocity is about
+12\,ms older than the delayed ball position.  Gaussian position noise
+with standard deviation 8\,mm per axis is added to each sampled ball
+position before the fit, so the velocity inherits noise in the same way
+a real vision pipeline would.
 
-\subsubsection{Measurement noise}
-Isotropic Gaussian noise $\mathcal{N}(0,\, \sigma_{\mathrm{pos}}^2 I_3)$
-is added to each ball position sample, modeling visual-tracker
-inaccuracy; the noise propagates coherently into the velocity estimate.
-
-\subsubsection{Actuator gain and friction randomization}
-PD gains are sampled per episode from uniform distributions around the
-nominal values ($\pm 10\%$ margin, covering both MuJoCo and Gazebo
-settings).
-Joint frictionloss and viscous damping are independently scaled by
-uniform random factors each episode.
+\subsubsection{Actuator and joint dynamics}
+At each reset, the MuJoCo position-actuator gains are resampled around
+their nominal values: arm joints use $k_p \in [450,550]$ and
+$k_d \in [27,33]$, while wrist joints use $k_p \in [45,55]$ and
+$k_d \in [7.2,8.8]$.  Joint frictionloss and viscous damping are also
+scaled per episode.  Frictionloss is varied more aggressively, between
+$0.5$ and $2.0$ times nominal, while damping is varied between $0.7$
+and $1.3$ times nominal.  Action delay is not used in the reported
+experiments.
 
 \begin{table}[t]
 \centering
 \caption{Domain Randomization parameters (values at $f=1$)}
 \label{tab:dr}
-\begin{tabular}{llc}
+\begin{tabular}{p{0.58\columnwidth}p{0.30\columnwidth}}
 \toprule
-Category & Parameter & Value \\
+Parameter & Value \\
 \midrule
-\multirow{4}{*}{Perception delays}
-  & Ball desynchronization $M$ & 8 steps \\
-  & Ball max processing $D$ & 15 steps (${\leq}22$\,ms) \\
-  & Racket desynchronization $M_{\mathrm{arm}}$ & 5 steps \\
-  & Racket max processing $D_{\mathrm{arm}}$ & 10 steps (${\leq}14$\,ms) \\
+Ball sample interval $M$ & 8 steps \\
+Ball receive delay $D$ & 15 steps \\
+Ball total delay & $\leq 22$\,ms \\
+Racket sample interval $M_{\mathrm{arm}}$ & 5 steps \\
+Racket receive delay $D_{\mathrm{arm}}$ & 10 steps \\
+Racket total delay & $\leq 14$\,ms \\
 \midrule
-\multirow{2}{*}{Velocity estimation}
-  & Samples $N$ & 4 \\
-  & Interval $\Delta t$ & 8\,ms \\
+Velocity samples $N$ & 4 \\
+Sample interval $\Delta t$ & 8\,ms \\
 \midrule
-Position noise & $\sigma_{\mathrm{pos}}$ & 8\,mm \\
+Position noise $\sigma_{\mathrm{pos}}$ & 8\,mm \\
 \midrule
-\multirow{4}{*}{Actuator gains}
-  & $k_p^{\mathrm{arm}}$ & $\mathcal{U}[450,\,550]$ \\
-  & $k_d^{\mathrm{arm}}$ & $\mathcal{U}[27,\,33]$ \\
-  & $k_p^{\mathrm{wrist}}$ & $\mathcal{U}[45,\,55]$ \\
-  & $k_d^{\mathrm{wrist}}$ & $\mathcal{U}[7.2,\,8.8]$ \\
+$k_p^{\mathrm{arm}}$ & $\mathcal{U}[450,550]$ \\
+$k_d^{\mathrm{arm}}$ & $\mathcal{U}[27,33]$ \\
+$k_p^{\mathrm{wrist}}$ & $\mathcal{U}[45,55]$ \\
+$k_d^{\mathrm{wrist}}$ & $\mathcal{U}[7.2,8.8]$ \\
 \midrule
-\multirow{2}{*}{Joint friction}
-  & Frictionloss scale $s_{\mathrm{fl}}$ & $\mathcal{U}[0.5,\,2.0]$ \\
-  & Damping scale $s_{\mathrm{damp}}$ & $\mathcal{U}[0.7,\,1.3]$ \\
+Frictionloss scale $s_{\mathrm{fl}}$ & $\mathcal{U}[0.5,2.0]$ \\
+Damping scale $s_{\mathrm{damp}}$ & $\mathcal{U}[0.7,1.3]$ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsubsection{DR curriculum}
-All ranges scale linearly with $f$: gain ranges contract around their
-nominal values, discrete delays follow a continuous interpolation
-between successive uniform distributions, and position noise becomes
-$\sigma_{\mathrm{eff}} = f \cdot \sigma_{\mathrm{pos}}$.
-The DR curriculum increases $f$ linearly from 0 to 1 during
-fine-tuning.
+All perturbations are scaled by $f$.  Gain and friction ranges
+contract to their nominal values at $f=0$, position noise becomes
+$f\,\sigma_{\mathrm{pos}}$, and discrete delays are introduced through
+a smooth interpolation between uniform integer-delay distributions.
+During DR fine-tuning, $f$ is ramped linearly from 0 to 1 so that the
+policy is not exposed to the full sim-to-real gap in a single step.
 
 % ──────────────────────────────────────────────────────────────────────────────
 \section{Experiments}
