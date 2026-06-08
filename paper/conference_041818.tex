@@ -143,7 +143,7 @@ Domain Randomization \cite{tobin2017domain} addresses it by perturbing
 physical parameters during training so that the policy is robust to a
 distribution of environments.
 Communication latencies and perception delays make observations
-non-Markovian; Haarnoja et al.\ \cite{haarnoja2018sac} address this
+non-Markovian; Haarnoja et al.\ \cite{haarnoja2018sacapps} address this
 in quadrupedal locomotion by stacking the past five observations and
 actions as policy input.
 We adopt the same principle to mitigate vision-pipeline delays in the
@@ -305,15 +305,22 @@ to split the 6-DOF problem into a 3-DOF position sub-problem
 \label{sec:pipeline}
 
 \subsubsection{Algorithm}
-All policies are trained with SAC \cite{haarnoja2018sac} via
-Stable-Baselines3 \cite{sb3}.
-The network is an MLP with architecture $[400, 300]$ for both actor
-and critic.
-Hyperparameters are in Table~\ref{tab:sac}.
-Observations and rewards are normalized online.
-Training uses 8 parallel environments; evaluation uses 4--8
-environments with a fixed seed (42).
-The best model is selected by success rate on periodic evaluation.
+All policies are trained with Soft Actor-Critic (SAC), the
+maximum-entropy off-policy actor--critic method introduced by Haarnoja
+et al.\ \cite{haarnoja2018sac} and later extended with automatic
+temperature tuning \cite{haarnoja2018sacapps}.  We use the
+Stable-Baselines3 implementation \cite{sb3} with a stochastic actor and
+twin Q-functions.  The actor and the two SAC critic networks are separate
+MLPs, each with two hidden layers of 400 and 300 units.
+The SAC entropy coefficient is learned automatically, balancing reward
+maximization against policy entropy during training.
+Hyperparameters are summarized in Table~\ref{tab:sac}.
+During training, observations and rewards are normalized online with
+VecNormalize; during evaluation, the learned observation statistics are
+reused while rewards are kept unnormalized for reporting.
+Training uses 8 parallel environments.  Periodic evaluation uses 4--8
+parallel environments, 1000 episodes, and a fixed seed (42). The best
+checkpoint is selected by evaluation success rate.
 
 \begin{table}[t]
 \centering
@@ -323,13 +330,16 @@ The best model is selected by success rate on periodic evaluation.
 \toprule
 Hyperparameter & Value \\
 \midrule
-Architecture (actor and critic) & MLP $[400,\,300]$ \\
-Entropy coefficient $\alpha$ & adaptive \\
+Architecture (actor and critics) & MLP $[400,\,300]$ \\
+Entropy coefficient $\alpha$ & automatic tuning \\
 Discount $\gamma$ & 0.99 \\
 Soft update $\tau$ & 0.005 \\
 Batch size & 512 \\
 Replay buffer & 500\,K \\
-Learning rate $\eta$ & $3 \times 10^{-4}$ \\
+Learning rate $\eta$ & $3{\times}10^{-4}$; $10^{-4}$ for +DR+FS \\
+Learning starts & 0; 10\,K for joint-space base training \\
+Train frequency & 1 step \\
+Gradient steps & $-1$ (match collected rollout steps) \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -345,39 +355,31 @@ The difficulty $d$ increases linearly from 0 to 1 over the session,
 progressing from slow, predictable trajectories to full speed and
 spin.
 Joint-space mode requires a longer base training than Cartesian mode
-due to the greater complexity of exploration.
+due to the greater complexity of exploration: approximately 4M
+environment steps versus about 2.5M for Cartesian control.
 
-\textbf{DR fine-tuning.}
-Starting from the base training best checkpoint, the DR factor $f$ (Section~\ref{sec:dr}) is
-brought from 0 to 1 during the first portion of the session (60\% of
-steps for Cartesian, 100\% for joint-space).
-The gradual ramp avoids destabilizing a converged policy.
-We evaluate two variants of DR fine-tuning.
-
-\textbf{DR fine-tuning without frame stacking (+DR).}
-The policy is fine-tuned with DR using the same 18- or 24-dimensional
-observation as in base training.
-While this improves robustness to gain and friction perturbations, the
-policy receives a single delayed observation at each step with no
-access to prior states, limiting its ability to compensate for
-perception delays.
-
-\textbf{DR fine-tuning with frame stacking (+DR+FS).}
-To address this limitation, we augment the observation with
+\textbf{DR fine-tuning with frame stacking.}
+Starting from the base training best checkpoint, the DR factor
+$f$ (Section~\ref{sec:dr}) is brought from 0 to 1 during the first
+portion of the session.  The gradual ramp avoids destabilizing a converged
+policy.  We use frame stacking because an initial single-frame DR
+fine-tuning attempt degraded severely under delayed observations. \\
+The observation is augmented with
 $n_{\mathrm{stack}} = 4$ stacked frames, expanding it from 18 to 72
 dimensions (Cartesian) or from 24 to 96 (joint-space), so that the
 policy can infer ball velocity and acceleration from the history of
 delayed observations.
-Because the expanded input layer is incompatible with the base
-training weights, a \emph{network surgery} procedure is applied: the
-new first layer is initialized to zero and the base policy weights are
-copied into the slot corresponding to the last frame.
-At the first training step the policy thus behaves identically to the
-pre-trained model and gradually learns to exploit the additional
-history.
+Because frame stacking changes the input size, the first layer of the
+base policy cannot be reused directly.  We therefore apply
+\textbf{network surgery}: the new input layer is initialized to zero,
+then the original single-frame weights are copied into the columns
+connected to the most recent frame.  The columns connected to older
+frames remain zero at initialization.  As a result, before fine-tuning
+starts, the stacked policy ignores the added history and produces the
+same action as the pre-trained policy; during fine-tuning, it can
+gradually learn how to use the previous frames.
 The entropy coefficient $\alpha$ is also transferred to prevent
 entropic overshooting at the start of fine-tuning.
-The DR curriculum follows the same ramp as the +DR variant.
 
 \subsection{Reward Function}
 
@@ -558,16 +560,12 @@ Each policy is evaluated both in nominal conditions ($f=0$) and under
 full DR ($f=1$) to separately assess task performance and robustness.
 
 \subsection{Evaluated Configurations}
-We evaluate six configurations:
+We evaluate four configurations:
 \begin{enumerate}
     \item \textbf{Cartesian} --- Cartesian policy, base training only
         (no DR);
     \item \textbf{Joints} --- joint-space policy, base training only
         (no DR);
-    \item \textbf{Cartesian+DR} --- Cartesian DR fine-tuning without
-        frame stacking;
-    \item \textbf{Joints+DR} --- joint-space DR fine-tuning without
-        frame stacking;
     \item \textbf{Cartesian+DR+FS} --- Cartesian DR fine-tuning with
         frame stacking;
     \item \textbf{Joints+DR+FS} --- joint-space DR fine-tuning with
@@ -581,10 +579,10 @@ We report all four metrics and analyze the distribution of landing
 points.
 
 \subsection{Robustness to Domain Randomization}
-All six configurations are evaluated under $f=1$.
-Comparing configurations 1--2 (no DR training) with 3--6 (DR-trained)
-quantifies the robustness gap and the gain from each fine-tuning
-strategy.
+All four configurations are evaluated under $f=1$.
+Comparing configurations 1--2 (no DR training) with 3--4
+(DR-trained with frame stacking) quantifies the robustness gap and the
+gain from DR fine-tuning.
 
 \subsection{Failure Analysis}
 We categorize failure modes --- trajectories too fast to reach in
@@ -641,6 +639,13 @@ T. Haarnoja, A. Zhou, P. Abbeel, and S. Levine,
   learning with a stochastic actor,''
 \textit{Proc. ICML}, 2018.
 \href{https://arxiv.org/abs/1801.01290}{[arXiv:1801.01290]}
+
+\bibitem{haarnoja2018sacapps}
+T. Haarnoja, A. Zhou, K. Hartikainen, G. Tucker, S. Ha, J. Tan,
+V. Kumar, H. Zhu, A. Gupta, P. Abbeel, and S. Levine,
+``Soft actor-critic algorithms and applications,''
+\textit{arXiv preprint arXiv:1812.05905}, 2018.
+\href{https://arxiv.org/abs/1812.05905}{[arXiv:1812.05905]}
 
 \bibitem{tobin2017domain}
 J. Tobin, R. Fong, A. Ray, J. Schneider, W. Zaremba, and P. Abbeel,
