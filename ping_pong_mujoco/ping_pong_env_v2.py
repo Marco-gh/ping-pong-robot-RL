@@ -337,6 +337,7 @@ class PingPongEnvV2(gym.Env):
         wy = self._rng.uniform(-spin_lim, spin_lim)
         wz = self._rng.uniform(-spin_lim * 0.5, spin_lim * 0.5)
         self.data.qvel[3:6] = [wx, wy, wz]
+        self._spawn_spin = float(np.linalg.norm([wx, wy, wz]))
 
         mujoco.mj_forward(self.model, self.data)
 
@@ -423,6 +424,7 @@ class PingPongEnvV2(gym.Env):
             "spawn_pos":          self._spawn_pos,
             "bounce_pos":         self._bounce_pos,
             "ball_flight_time":   self._ball_flight_time,
+            "spawn_spin":         self._spawn_spin,
             "r_approach":         r_approach,
         }
         self._track_contact_diagnostics(_arm_first, _table_own_new, ball_pos, info)
@@ -484,6 +486,7 @@ class PingPongEnvV2(gym.Env):
             "spawn_pos":          self._spawn_pos,
             "bounce_pos":         self._bounce_pos,
             "ball_flight_time":   self._ball_flight_time,
+            "spawn_spin":         self._spawn_spin,
             "edge_hit":           self._edge_hit,
             "second_contact_pos": ball_pos.copy(),
             "second_contact_type":"racket",

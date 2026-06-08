@@ -348,6 +348,7 @@ class PingPongEnv(gym.Env):
         wy = self._rng.uniform(-spin_lim, spin_lim)
         wz = self._rng.uniform(-spin_lim * 0.5, spin_lim * 0.5)
         self.data.qvel[3:6] = [wx, wy, wz]
+        self._spawn_spin = float(np.linalg.norm([wx, wy, wz]))
 
         mujoco.mj_forward(self.model, self.data)
 
@@ -774,6 +775,7 @@ class PingPongEnv(gym.Env):
             "spawn_pos":        self._spawn_pos,
             "bounce_pos":       self._bounce_pos,
             "ball_flight_time": self._ball_flight_time,
+            "spawn_spin":       self._spawn_spin,
         }
 
         # 1. Approach + proximity (pre-contact only)
