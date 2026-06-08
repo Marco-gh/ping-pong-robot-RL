@@ -306,10 +306,10 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "best_model_criterion": "success_rate",
     },
     "train_sac_joints_v2": {
-        "timesteps": 2_000_000,
+        "timesteps": 4_000_000,
         "device": "cuda",
         "n_envs": 8,
-        "n_eval_envs": 4,
+        "n_eval_envs": 8,
         "vec_env": "subproc",
         "batch_size": 512,
         "buffer_size": 500_000,
@@ -336,7 +336,7 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "curriculum": True,
         "curriculum_start_difficulty": 0,
         "curriculum_end_difficulty": 1.0,
-        "curriculum_end_fraction": 0.60,
+        "curriculum_end_fraction": 0.40,
         "best_model_criterion": "success_rate",
     },
     # Fine-tuning con DR v2 (ritardi, rumore, guadagni) partendo dal modello trained.
