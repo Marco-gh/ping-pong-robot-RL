@@ -21,9 +21,19 @@ from pp_proj_interfaces.srv import SetBallState
 from scipy.spatial.transform import Rotation
 
 import pp_proj.ros_nodes.ballistic_generator as bg
+from pp_proj.launch.config import (
+    JOINT_LIMITS,
+    JOINT_NAMES,
+    ROBOT_BASE_ROTATION,
+    ROBOT_BASE_X,
+    ROBOT_BASE_Y,
+    ROBOT_BASE_Z,
+    qos_best_effort,
+    qos_reliable,
+)
+from pp_proj.ros_nodes.joints import wrap_pi
 from pp_proj.ros_nodes.referee import PingPongReferee
 from pp_proj.ros_nodes.sim_logger import SimLogger
-from pp_proj.launch.config import *
 
 
 class Phase(Enum):
@@ -87,7 +97,9 @@ class SimulationManager(Node):
         self.expected_v0: np.ndarray | None = None
         self.expected_p_target: np.ndarray | None = None
 
-        self._sim_logger = SimLogger(self.get_logger())
+        self.declare_parameter('enable_file_logs', False)
+        enable_file_logs = bool(self.get_parameter('enable_file_logs').value)
+        self._sim_logger = SimLogger(self.get_logger()) if enable_file_logs else None
         self._referee = PingPongReferee(self.get_logger(), self._sim_logger)
 
         self._episode_ready_pub = self.create_publisher(Bool, '/simulation_manager/episode_ready', qos_reliable)
@@ -171,7 +183,12 @@ class SimulationManager(Node):
         if self.phase == Phase.STARTING:
             self.phase = Phase.ACTIVE
 
-        if first_pose and self.expected_p0 is not None and self.phase in (Phase.STARTING, Phase.ACTIVE):
+        if (
+            first_pose
+            and self.expected_p0 is not None
+            and self.phase in (Phase.STARTING, Phase.ACTIVE)
+            and self._sim_logger is not None
+        ):
             self._sim_logger.log_start_pose(self._shot, self.expected_p0, pos)
 
     def _racket_cb(self, msg: TFMessage):
@@ -251,7 +268,8 @@ class SimulationManager(Node):
 
         done, reward = self._referee.get_reward(ball_pos, ball_vel, racket_pos, racket_vel)
         self._publish_step_info(reward, done, self._referee.termination_reason if done else '')
-        self._sim_logger.log_reward(self._shot, self._step, self._referee.last_reward_breakdown)
+        if self._sim_logger is not None:
+            self._sim_logger.log_reward(self._shot, self._step, self._referee.last_reward_breakdown)
 
         if done:
             self.phase = Phase.DONE
@@ -289,6 +307,7 @@ class SimulationManager(Node):
 
         await self._pause_sim()
         await self._set_ball_state(p0, v0)
+        self._seed_ball_state(p0, v0)
 
         self.phase = Phase.READY
         self._shot += 1
@@ -305,7 +324,7 @@ class SimulationManager(Node):
 
     async def _start_episode_handler(self, _request, response):
         if self.phase == Phase.READY:
-            self.phase = Phase.STARTING
+            self.phase = Phase.ACTIVE
             await self._unpause_sim()
             response.success = True
             response.message = 'started'
@@ -355,7 +374,7 @@ class SimulationManager(Node):
             time.sleep(CONTROL_DT)
 
         q = self._current_joints()
-        err = self._wrap_pi(q - HOME_QPOS)
+        err = wrap_pi(q - HOME_QPOS)
         if not np.all(np.abs(err) <= HOME_TOL):
             raise RuntimeError(
                 'Homing failed: '
@@ -407,6 +426,12 @@ class SimulationManager(Node):
         twist_msg.twist.linear.y = float(v0[1])
         twist_msg.twist.linear.z = float(v0[2])
         self._initial_ball_twist_pub.publish(twist_msg)
+
+    def _seed_ball_state(self, p0: np.ndarray, v0: np.ndarray):
+        with self._lock:
+            self._ball_pos = np.asarray(p0, dtype=np.float64).copy()
+            self._ball_vel = np.asarray(v0, dtype=np.float64).copy()
+            self._ball_time = None
 
     # ------------------------------------------------------------------
     # Gazebo helpers
@@ -482,10 +507,6 @@ class SimulationManager(Node):
         if not np.all(np.isfinite(arr)):
             raise ValueError(f'{name} contains non-finite values: {arr}')
         return arr
-
-    @staticmethod
-    def _wrap_pi(x: np.ndarray) -> np.ndarray:
-        return (np.asarray(x, dtype=np.float64) + np.pi) % (2.0 * np.pi) - np.pi
 
     @staticmethod
     def _stamp_to_sec(stamp) -> float:

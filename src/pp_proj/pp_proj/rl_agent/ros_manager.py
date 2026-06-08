@@ -1,7 +1,3 @@
-# ============================================================
-# ros_manager.py
-# ============================================================
-
 import threading
 
 import rclpy
@@ -11,13 +7,7 @@ from pp_proj.ros_nodes.ros_interface import RosInterface
 
 
 class RosManager:
-    """
-    Gestisce RosInterface in un thread separato.
-
-    Il loop di valutazione chiama metodi bloccanti (reset_episode,
-    send_command, step_simulation) mentre ROS deve continuare a
-    ricevere callback: il thread dedicato risolve il conflitto.
-    """
+    """Runs RosInterface on a background executor for the blocking eval loop."""
 
     def __init__(self):
         if not rclpy.ok():
@@ -41,7 +31,7 @@ class RosManager:
         if self.executor is not None:
             self.executor.shutdown()
 
-        if self.spin_thread.is_alive():
+        if self.spin_thread is not None and self.spin_thread.is_alive():
             self.spin_thread.join(timeout=1.0)
 
         if self.node is not None:
@@ -52,3 +42,4 @@ class RosManager:
             rclpy.shutdown()
 
         self.executor = None
+        self.spin_thread = None

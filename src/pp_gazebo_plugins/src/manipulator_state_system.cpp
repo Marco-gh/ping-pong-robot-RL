@@ -158,8 +158,6 @@ public:
       this->joints[i].ResetPosition(_ecm, {this->homePositions[i]});
       this->joints[i].ResetVelocity(_ecm, {0.0});
     }
-
-    gzmsg << "[ManipulatorStateSystem] HOME reset applied.\n";
   }
 
 private:

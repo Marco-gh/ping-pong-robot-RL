@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 LAUNCH_PID=""
 
@@ -95,7 +96,12 @@ PROJECT_ROOT="$PWD"
 
 source /opt/ros/jazzy/setup.bash
 
-# Se la build fallisce, lo script si ferma grazie a set -e
+echo "🧽 Pulizia artefatti ROS/Gazebo generati..."
+rm -rf \
+    build/pp_proj_interfaces install/pp_proj_interfaces \
+    build/pp_proj install/pp_proj \
+    build/pp_gazebo_plugins install/pp_gazebo_plugins
+
 colcon build --symlink-install
 
 echo ""

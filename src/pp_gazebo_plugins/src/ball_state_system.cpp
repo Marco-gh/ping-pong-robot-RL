@@ -74,8 +74,6 @@ public:
 
     this->link = gz::sim::Link(this->linkEntity);
 
-    // Non serve per comandare la velocità, ma è utile se vuoi leggerla
-    // in debug da Gazebo.
     this->link.EnableVelocityChecks(_ecm, true);
 
     if (!rclcpp::ok())
@@ -183,17 +181,6 @@ public:
       cmd.wz
     );
 
-    // ================================================================
-    // FASE 1 — HOLD_ZERO
-    //
-    // Per alcuni step:
-    // - porta la pallina in p0;
-    // - impone velocità lineare zero;
-    // - impone velocità angolare zero;
-    // - rimuove eventuali wrench residue.
-    //
-    // Nessuna forza impulsiva viene applicata.
-    // ================================================================
     if (phase == ResetPhase::HOLD_ZERO)
     {
       this->SetWorldPoseCmd(_ecm, pose);
@@ -201,40 +188,19 @@ public:
       this->SetAngularVelocityCmd(_ecm, gz::math::Vector3d::Zero);
       this->RemoveExternalWrenchCmd(_ecm);
 
-      bool goToLaunch = false;
-      int remaining = 0;
-
       {
         std::lock_guard<std::mutex> lock(this->mutex);
 
         this->holdStepsRemaining--;
-        remaining = this->holdStepsRemaining;
-
         if (this->holdStepsRemaining <= 0)
         {
           this->resetPhase = ResetPhase::APPLY_LAUNCH;
-          goToLaunch = true;
         }
-      }
-
-      if (goToLaunch)
-      {
-        gzmsg << "[BallStateSystem] HOLD_ZERO done. Applying launch velocity next step.\n";
       }
 
       return;
     }
 
-    // ================================================================
-    // FASE 2 — APPLY_LAUNCH
-    //
-    // In un solo step:
-    // - mantiene la posa p0;
-    // - impone la velocità desiderata v0;
-    // - impone la velocità angolare richiesta, di solito zero.
-    //
-    // Anche qui: nessuna forza, nessun impulso.
-    // ================================================================
     if (phase == ResetPhase::APPLY_LAUNCH)
     {
       this->SetWorldPoseCmd(_ecm, pose);
@@ -247,20 +213,9 @@ public:
         this->resetPhase = ResetPhase::CLEAR_COMMANDS;
       }
 
-      gzmsg << "[BallStateSystem] Launch command applied. "
-            << "pose=[" << cmd.x << ", " << cmd.y << ", " << cmd.z << "], "
-            << "v=[" << cmd.vx << ", " << cmd.vy << ", " << cmd.vz << "], "
-            << "w=[" << cmd.wx << ", " << cmd.wy << ", " << cmd.wz << "]\n";
-
       return;
     }
 
-    // ================================================================
-    // FASE 3 — CLEAR_COMMANDS
-    //
-    // Rimuove i comandi temporanei.
-    // Da qui in poi la pallina è in volo libero sotto la fisica.
-    // ================================================================
     if (phase == ResetPhase::CLEAR_COMMANDS)
     {
       this->RemoveWorldPoseCmd(_ecm);
@@ -273,7 +228,6 @@ public:
         this->resetPhase = ResetPhase::IDLE;
       }
 
-      gzmsg << "[BallStateSystem] Reset complete. Ball in free flight.\n";
       return;
     }
   }
@@ -340,10 +294,7 @@ private:
 
       this->command = cmd;
 
-      // Pochi step bastano. Non serve tenere ferma la pallina 50 ms.
-      // Se max_step_size = 0.001, 5 step = 5 ms.
       this->holdStepsRemaining = 5;
-
       this->resetPhase = ResetPhase::HOLD_ZERO;
     }
 
@@ -351,117 +302,99 @@ private:
     response->message = "Ball state command queued.";
   }
 
-  // ================================================================
-  // Component helpers
-  // ================================================================
-
   void SetWorldPoseCmd(
     gz::sim::EntityComponentManager &_ecm,
     const gz::math::Pose3d &_pose)
   {
-    auto *comp =
-      _ecm.Component<gz::sim::components::WorldPoseCmd>(
-        this->model.Entity()
-      );
-
-    if (comp)
-    {
-      comp->Data() = _pose;
-    }
-    else
-    {
-      _ecm.CreateComponent(
-        this->model.Entity(),
-        gz::sim::components::WorldPoseCmd(_pose)
-      );
-    }
+    this->SetComponent<gz::sim::components::WorldPoseCmd>(
+      _ecm,
+      this->model.Entity(),
+      _pose
+    );
   }
 
   void RemoveWorldPoseCmd(
     gz::sim::EntityComponentManager &_ecm)
   {
-    if (_ecm.Component<gz::sim::components::WorldPoseCmd>(
-          this->model.Entity()))
-    {
-      _ecm.RemoveComponent<gz::sim::components::WorldPoseCmd>(
-        this->model.Entity());
-    }
+    this->RemoveComponent<gz::sim::components::WorldPoseCmd>(
+      _ecm,
+      this->model.Entity()
+    );
   }
 
   void SetLinearVelocityCmd(
     gz::sim::EntityComponentManager &_ecm,
     const gz::math::Vector3d &_vel)
   {
-    auto *comp =
-      _ecm.Component<gz::sim::components::LinearVelocityCmd>(
-        this->linkEntity
-      );
-
-    if (comp)
-    {
-      comp->Data() = _vel;
-    }
-    else
-    {
-      _ecm.CreateComponent(
-        this->linkEntity,
-        gz::sim::components::LinearVelocityCmd(_vel)
-      );
-    }
+    this->SetComponent<gz::sim::components::LinearVelocityCmd>(
+      _ecm,
+      this->linkEntity,
+      _vel
+    );
   }
 
   void RemoveLinearVelocityCmd(
     gz::sim::EntityComponentManager &_ecm)
   {
-    if (_ecm.Component<gz::sim::components::LinearVelocityCmd>(
-          this->linkEntity))
-    {
-      _ecm.RemoveComponent<gz::sim::components::LinearVelocityCmd>(
-        this->linkEntity);
-    }
+    this->RemoveComponent<gz::sim::components::LinearVelocityCmd>(
+      _ecm,
+      this->linkEntity
+    );
   }
 
   void SetAngularVelocityCmd(
     gz::sim::EntityComponentManager &_ecm,
     const gz::math::Vector3d &_vel)
   {
-    auto *comp =
-      _ecm.Component<gz::sim::components::AngularVelocityCmd>(
-        this->linkEntity
-      );
-
-    if (comp)
-    {
-      comp->Data() = _vel;
-    }
-    else
-    {
-      _ecm.CreateComponent(
-        this->linkEntity,
-        gz::sim::components::AngularVelocityCmd(_vel)
-      );
-    }
+    this->SetComponent<gz::sim::components::AngularVelocityCmd>(
+      _ecm,
+      this->linkEntity,
+      _vel
+    );
   }
 
   void RemoveAngularVelocityCmd(
     gz::sim::EntityComponentManager &_ecm)
   {
-    if (_ecm.Component<gz::sim::components::AngularVelocityCmd>(
-          this->linkEntity))
-    {
-      _ecm.RemoveComponent<gz::sim::components::AngularVelocityCmd>(
-        this->linkEntity);
-    }
+    this->RemoveComponent<gz::sim::components::AngularVelocityCmd>(
+      _ecm,
+      this->linkEntity
+    );
   }
 
   void RemoveExternalWrenchCmd(
     gz::sim::EntityComponentManager &_ecm)
   {
-    if (_ecm.Component<gz::sim::components::ExternalWorldWrenchCmd>(
-          this->linkEntity))
+    this->RemoveComponent<gz::sim::components::ExternalWorldWrenchCmd>(
+      _ecm,
+      this->linkEntity
+    );
+  }
+
+  template<typename ComponentT, typename DataT>
+  void SetComponent(
+    gz::sim::EntityComponentManager &_ecm,
+    gz::sim::Entity _entity,
+    const DataT &_data)
+  {
+    auto *comp = _ecm.Component<ComponentT>(_entity);
+    if (comp)
     {
-      _ecm.RemoveComponent<gz::sim::components::ExternalWorldWrenchCmd>(
-        this->linkEntity);
+      comp->Data() = _data;
+      return;
+    }
+
+    _ecm.CreateComponent(_entity, ComponentT(_data));
+  }
+
+  template<typename ComponentT>
+  void RemoveComponent(
+    gz::sim::EntityComponentManager &_ecm,
+    gz::sim::Entity _entity)
+  {
+    if (_ecm.Component<ComponentT>(_entity))
+    {
+      _ecm.RemoveComponent<ComponentT>(_entity);
     }
   }
 

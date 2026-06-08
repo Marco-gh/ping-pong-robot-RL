@@ -27,6 +27,7 @@ from pp_proj.launch.config import (
     MIN_RACKET_PITCH, MAX_RACKET_PITCH,
     MIN_RACKET_YAW, MAX_RACKET_YAW,
 )
+from pp_proj.ros_nodes.joints import wrap_pi
 
 
 ACTION_DIM = 6
@@ -66,11 +67,6 @@ def _find_project_root(start: Path) -> Path:
 PROJECT_ROOT = _find_project_root(Path(__file__).resolve())
 
 
-def _wrap_pi(x: np.ndarray) -> np.ndarray:
-    x = np.asarray(x, dtype=np.float64)
-    return (x + np.pi) % (2.0 * np.pi) - np.pi
-
-
 def _as_vector(value, size: int, name: str) -> np.ndarray:
     arr = np.asarray(value, dtype=np.float32).reshape(size)
     if not np.all(np.isfinite(arr)):
@@ -108,7 +104,7 @@ def _cartesian_target(current_pose: np.ndarray, action: np.ndarray) -> np.ndarra
     )
 
     target = current_pose + delta
-    target[3:6] = _wrap_pi(target[3:6])
+    target[3:6] = wrap_pi(target[3:6])
     return np.clip(target, POSE_LOW, POSE_HIGH).astype(np.float32)
 
 
@@ -234,7 +230,7 @@ def _send_action(ros, action_mode: str, state: np.ndarray, action: np.ndarray) -
         return
 
     current_pose = state[6:12].copy()
-    current_pose[3:6] = _wrap_pi(current_pose[3:6])
+    current_pose[3:6] = wrap_pi(current_pose[3:6])
     ros.send_command(_cartesian_target(current_pose, action))
 
 
@@ -275,6 +271,7 @@ def run_eval(
             hit = bool(ros.get_racket_hit())
             action = zero_action if (hit or not use_policy) else _action_from_policy(model, normalize, state)
 
+            ros.begin_step()
             _send_action(ros, action_mode, state, action)
             ros.step_simulation(control_dt)
 

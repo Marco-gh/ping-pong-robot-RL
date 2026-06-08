@@ -248,8 +248,7 @@ class PingPongReferee:
             return True, total
 
         if not self._finite3(ball_pos):
-            self._logger.warning('ball_pos non valida in get_reward.')
-            return _done(0.0)
+            raise ValueError(f'ball_pos non valida in get_reward: {ball_pos}')
 
         ball_pos = np.asarray(ball_pos, dtype=np.float64)
         ball_vel = np.asarray(ball_vel if self._finite3(ball_vel) else np.zeros(3), dtype=np.float64)
@@ -279,7 +278,6 @@ class PingPongReferee:
             else:
                 reason = f'Pallina fuori dai limiti ({oob_reason})'
                 penalty = PENALTY_OOB
-            self._logger.warning(f'{reason}. reward={penalty}')
             bd['penalty_oob'] = penalty
             reward += penalty
             return _done(reward, reason)
@@ -310,8 +308,7 @@ class PingPongReferee:
             return _done(reward, 'Fallo: doppio colpo della racchetta.')
 
         if not self._finite3(racket_pos):
-            self._logger.warning('racket_pos non valida in get_reward.')
-            return _done(reward)
+            raise ValueError(f'racket_pos non valida in get_reward: {racket_pos}')
 
         racket_pos = np.asarray(racket_pos, dtype=np.float64)
         dist_to_racket = float(np.linalg.norm(ball_pos - racket_pos))
