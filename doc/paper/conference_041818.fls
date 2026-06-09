@@ -1,0 +1,10 @@
+PWD /mnt/storage/Documents/ping-pong-robot-RL/doc/paper
+INPUT /usr/share/texmf-dist/web2c/texmf.cnf
+INPUT /var/lib/texmf/web2c/pdftex/pdflatex.fmt
+INPUT conference_041818.tex
+OUTPUT conference_041818.log
+INPUT ./IEEEtran.cls
+INPUT IEEEtran.cls
+INPUT /usr/share/texmf-dist/tex/latex/psnfss/ot1ptm.fd
+INPUT /usr/share/texmf-dist/tex/latex/psnfss/ot1ptm.fd
+INPUT /usr/share/texmf-dist/tex/latex/psnfss/ot1ptm.fd

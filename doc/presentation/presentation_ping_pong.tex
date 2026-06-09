@@ -1,0 +1,451 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsfonts}
+\usepackage{tikz}
+\usetikzlibrary{calc}
+\graphicspath{
+  {../assets/images/}
+  {../../doc/assets/images/}
+  {./}
+}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{}
+\setbeamertemplate{headline}{}
+\setbeamersize{text margin left=1.15cm,text margin right=1.15cm}
+
+\definecolor{accentblue}{HTML}{4779C4}
+\definecolor{accentred}{HTML}{E62D4F}
+\definecolor{ink}{HTML}{151A1F}
+\definecolor{muted}{HTML}{66717E}
+\definecolor{paperbg}{HTML}{FAFAF8}
+\definecolor{softblue}{HTML}{EAF1FB}
+\definecolor{linegray}{HTML}{D8DEE6}
+
+\setbeamercolor{normal text}{fg=ink,bg=paperbg}
+\setbeamercolor{frametitle}{fg=black,bg=paperbg}
+\setbeamercolor{whitebox}{fg=ink,bg=white}
+\setbeamercolor{bluebox}{fg=ink,bg=softblue}
+\setbeamerfont{frametitle}{series=\bfseries,size=\huge}
+\setbeamerfont{normal text}{size=\large}
+\setbeamertemplate{itemize item}{\raise0.2ex\hbox{\large$\bullet$}}
+\setbeamertemplate{itemize subitem}{\raise0.2ex\hbox{\small$\bullet$}}
+
+\newcommand{\slidebg}{%
+  \begin{tikzpicture}[remember picture,overlay]
+    \fill[paperbg] (current page.south west) rectangle (current page.north east);
+
+    % Precise page frame and accent rule.
+    \draw[linegray,line width=0.35pt]
+      ($(current page.south west)+(0.12,0.12)$) rectangle
+      ($(current page.north east)+(-0.12,-0.12)$);
+    \fill[accentblue]
+      (current page.north west) rectangle ($(current page.north east)+(0,-0.045)$);
+
+    % Quiet geometric field, kept outside the text-heavy area.
+    \fill[softblue,opacity=0.95]
+      ($(current page.south east)+(-1.35,1.15)$) circle (1.95);
+    \fill[paperbg]
+      ($(current page.south east)+(-1.35,1.15)$) circle (1.30);
+    \draw[accentblue,opacity=0.28,line width=0.65pt]
+      ($(current page.south east)+(-1.35,1.15)$) circle (1.95);
+    \draw[accentblue,opacity=0.20,line width=0.65pt]
+      ($(current page.south east)+(-1.35,1.15)$) circle (1.30);
+
+    % Minimal dot grid.
+    \foreach \i in {0,...,5} {
+      \foreach \j in {0,...,3} {
+        \fill[accentblue,opacity=0.35]
+          ($(current page.north east)+(-2.15+0.20*\i,-0.92-0.20*\j)$) circle (0.014);
+      }
+    }
+
+    % Small reference marks.
+    \draw[accentred,line width=1.2pt]
+      ($(current page.south west)+(0.74,0.78)$) circle (0.13);
+    \draw[ink,opacity=0.25,line width=0.75pt]
+      ($(current page.south west)+(0.98,0.78)$) -- ($(current page.south west)+(1.42,0.78)$);
+  \end{tikzpicture}%
+}
+
+\newcommand{\titleslidebg}{%
+  \slidebg
+  \begin{tikzpicture}[remember picture,overlay]
+    % Abstract racket and ball, aligned to the baseline grid.
+    \begin{scope}[rotate around={-18:($(current page.south west)+(10.35,2.30)$)}]
+      \fill[accentred] ($(current page.south west)+(10.35,2.30)$) circle (0.58);
+      \fill[accentred!55!ink]
+        ($(current page.south west)+(10.24,1.76)$) rectangle
+        ($(current page.south west)+(10.46,0.82)$);
+    \end{scope}
+    \fill[white] ($(current page.south west)+(11.28,3.05)$) circle (0.18);
+    \draw[accentblue,line width=1.0pt]
+      ($(current page.south west)+(11.28,3.05)$) circle (0.18);
+    \draw[accentblue,opacity=0.35,line width=0.7pt]
+      ($(current page.south west)+(9.42,2.15)$) --
+      ($(current page.south west)+(11.05,2.93)$);
+  \end{tikzpicture}%
+}
+
+\newcommand{\sectiontag}[1]{%
+  {\color{accentblue}\bfseries\large #1}\par\vspace{0.25cm}
+}
+
+\newcommand{\bigquote}[1]{%
+  \begin{center}
+    \begin{minipage}{0.78\textwidth}
+      \centering\bfseries\Large #1
+    \end{minipage}
+  \end{center}
+}
+
+\newcommand{\mutedline}[1]{%
+  {\textcolor{muted}{#1}}%
+}
+
+\setbeamertemplate{background canvas}{\slidebg}
+
+\title{Reinforcement Learning for a Ping-Pong Robot}
+\subtitle{Joint Space vs Cartesian Space with Domain Randomization}
+\author{Emanuele Sanna \and Marco Silveri}
+\institute{Politecnico di Torino}
+\date{}
+
+\begin{document}
+
+% 1
+{
+\setbeamertemplate{background canvas}{\titleslidebg}
+\begin{frame}[plain]
+  \vspace{0.6cm}
+  {\bfseries\fontsize{30}{34}\selectfont Reinforcement Learning\\for a Ping-Pong Robot}
+
+  \vspace{0.35cm}
+  {\Large Joint Space vs Cartesian Space\\with Domain Randomization}
+
+  \vfill
+  \begin{flushright}
+    {\bfseries Emanuele Sanna \quad Marco Silveri}\\
+    Politecnico di Torino
+  \end{flushright}
+\end{frame}
+}
+
+\begin{frame}{Why this task?}
+  \sectiontag{A compact stress test for robotic RL}
+
+  \small
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=2.75cm,dp=0.08cm,sep=0.18cm,rounded=true]{whitebox}
+        {\bfseries Control challenge}\\[3pt]
+        short reaction time\\
+        precise contact geometry\\
+        coordinated 6-DOF motion\\
+        nonlinear ball-racket interaction
+      \end{beamercolorbox}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=2.75cm,dp=0.08cm,sep=0.18cm,rounded=true]{bluebox}
+        {\bfseries Research value}\\[3pt]
+        clear success metric\\
+        meaningful action-space comparison\\
+        natural delay and noise setting\\
+        useful sim-to-real benchmark
+      \end{beamercolorbox}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.22cm}
+
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.16cm,rounded=true]{whitebox}
+    \mutedline{The task is simple to score, but difficult to solve reliably.}
+  \end{beamercolorbox}
+\end{frame}
+
+\begin{frame}{Goal}
+  \bigquote{Train an RL policy to return the ball on the opponent's table.}
+
+  \vspace{0.25cm}
+  \scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.31\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.55cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Environment}\\[2pt]
+        MuJoCo physics\\
+        Gymnasium API
+      \end{beamercolorbox}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.55cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Learning}\\[2pt]
+        SAC training\\
+        difficulty curriculum
+      \end{beamercolorbox}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.55cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Study focus}\\[2pt]
+        action representation\\
+        robustness gap
+      \end{beamercolorbox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{MuJoCo Environment}
+  \sectiontag{Controlled simulation for repeatable experiments}
+
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.42\textwidth}
+      \includegraphics[width=\linewidth]{Screenshot.png}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \scriptsize
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.16cm,rounded=true]{whitebox}
+        {\bfseries Scene}\\[2pt]
+        6-DOF arm, racket end-effector, standard table and net
+      \end{beamercolorbox}
+
+      \vspace{0.14cm}
+
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.16cm,rounded=true]{whitebox}
+        {\bfseries Episode}\\[2pt]
+        incoming ball trajectory, single return attempt, point/no-point outcome
+      \end{beamercolorbox}
+
+      \vspace{0.14cm}
+
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.16cm,rounded=true]{bluebox}
+        {\bfseries Simulation loop}\\[2pt]
+        fast MuJoCo physics with a lower-frequency policy controller
+      \end{beamercolorbox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{RL Formulation}
+  \sectiontag{Policy interface and training signal}
+
+  \scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.65cm,dp=0.08cm,sep=0.14cm,rounded=true]{whitebox}
+        {\bfseries Policy input: observations}\\[2pt]
+        Cartesian/task-space: $o_C \in \mathbb{R}^{18}$\\
+        Joint-space: $o_J \in \mathbb{R}^{24}$\\[2pt]
+        \mutedline{ball state, racket state, optional joint angles}
+      \end{beamercolorbox}
+
+      \vspace{0.16cm}
+
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.65cm,dp=0.08cm,sep=0.14cm,rounded=true]{whitebox}
+        {\bfseries Policy output: actions}\\[2pt]
+        Cartesian: racket pose increments + analytical IK\\
+        Joint-space: direct joint-angle increments\\[2pt]
+        \mutedline{clipped to workspace or joint limits}
+      \end{beamercolorbox}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=3.46cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Training signal: reward}\\[3pt]
+        shaped around task events\\[3pt]
+        approach $\rightarrow$ contact $\rightarrow$ net clearance $\rightarrow$ landing\\[5pt]
+        \mutedline{used during training to evaluate each episode outcome}
+      \end{beamercolorbox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Training Strategy}
+  \sectiontag{From task learning to robustness}
+
+  \scriptsize
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.16cm,rounded=true]{whitebox}
+    {\bfseries Algorithm: Soft Actor-Critic}\\[2pt]
+    Maximum-entropy actor-critic for continuous control\\
+    \mutedline{sample reuse \quad stochastic exploration \quad off-policy learning}
+  \end{beamercolorbox}
+
+  \vspace{0.14cm}
+
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.16cm,rounded=true]{whitebox}
+    {\bfseries Base training: difficulty curriculum}\\[2pt]
+    Learn the task first, then increase trajectory difficulty\\
+    \mutedline{slow balls $\rightarrow$ full speed \quad low spin $\rightarrow$ full spin}
+  \end{beamercolorbox}
+
+  \vspace{0.14cm}
+
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.16cm,rounded=true]{bluebox}
+    {\bfseries Fine-tuning: Domain Randomization}\\[2pt]
+    Start from the base checkpoint and add perturbations gradually\\
+    \mutedline{sensing delay \quad measurement noise \quad actuator variability}
+  \end{beamercolorbox}
+\end{frame}
+
+\begin{frame}{Domain Randomization}
+  \sectiontag{Training for imperfect observations and dynamics}
+
+  \scriptsize
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.16cm,rounded=true]{whitebox}
+    {\bfseries Core idea}\\[2pt]
+    Train on a family of perturbed simulations, not only on the ideal MuJoCo setup.
+  \end{beamercolorbox}
+
+  \vspace{0.16cm}
+
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.31\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=2.05cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Perception}\\[2pt]
+        ball delay: $\leq$ 22 ms\\
+        racket delay: $\leq$ 14 ms\\
+        position noise: 8 mm
+      \end{beamercolorbox}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=2.05cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Dynamics}\\[2pt]
+        actuator gains\\
+        joint friction\\
+        damping
+      \end{beamercolorbox}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=2.05cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Curriculum}\\[2pt]
+        DR factor $0 \rightarrow 1$\\
+        gradual perturbations\\
+        stable fine-tuning
+      \end{beamercolorbox}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.16cm}
+
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.14cm,rounded=true]{whitebox}
+    \mutedline{Goal: reduce the gap between clean simulation and deployment-like sensing/control conditions.}
+  \end{beamercolorbox}
+\end{frame}
+
+% 8
+\begin{frame}{Frame stacking}
+  \sectiontag{Adding temporal context to delayed observations}
+
+  \scriptsize
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.16cm,rounded=true]{whitebox}
+    {\bfseries Problem}\\[2pt]
+    With delayed and noisy observations, one frame may not contain enough information for accurate interception.
+  \end{beamercolorbox}
+
+  \vspace{0.16cm}
+
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=2.45cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Frame stacking}\\[2pt]
+        stack 4 observations\\
+        Cartesian: $18 \rightarrow 72$\\
+        Joints: $24 \rightarrow 96$\\[2pt]
+        \mutedline{history helps infer motion under delay}
+      \end{beamercolorbox}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=2.45cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Network surgery}\\[2pt]
+        reuse pretrained checkpoint\\
+        copy weights to newest frame\\
+        initialize older frames to zero\\[2pt]
+        \mutedline{keeps fine-tuning stable}
+      \end{beamercolorbox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% 9
+\begin{frame}{Results}
+  \sectiontag{Success rate over 1000 evaluation episodes}
+
+  \scriptsize
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.16cm,rounded=true]{whitebox}
+  \begin{center}
+    \renewcommand{\arraystretch}{1.25}
+    \begin{tabular}{lcc}
+      \toprule
+      \bfseries Configuration & \bfseries Nominal & \bfseries With DR \\
+      \midrule
+      Joints & 72.7\% & 22.4\% \\
+      Cartesian & \textbf{87.6\%} & 29.4\% \\
+      Joints + DR + FS & 73.7\% & 66.4\% \\
+      Cartesian + DR + FS & 67.7\% & \textbf{68.0\%} \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \end{beamercolorbox}
+
+  \vspace{0.16cm}
+
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.32\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.18cm,dp=0.06cm,sep=0.12cm,rounded=true]{bluebox}
+        {\bfseries Nominal}\\
+        Cartesian best: \textbf{87.6\%}
+      \end{beamercolorbox}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.18cm,dp=0.06cm,sep=0.12cm,rounded=true]{bluebox}
+        {\bfseries Without DR}\\
+        robustness collapses
+      \end{beamercolorbox}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.18cm,dp=0.06cm,sep=0.12cm,rounded=true]{bluebox}
+        {\bfseries With DR + FS}\\
+        restored to 66--68\%
+      \end{beamercolorbox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% 10
+\begin{frame}{Conclusions}
+  \sectiontag{Main takeaways}
+
+  \scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.32\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.70cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Action space}\\[2pt]
+        Cartesian control reaches the best nominal performance.
+      \end{beamercolorbox}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.70cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries Robustness}\\[2pt]
+        Nominal training alone does not handle perturbations.
+      \end{beamercolorbox}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{beamercolorbox}[wd=\linewidth,ht=1.70cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
+        {\bfseries DR + FS}\\[2pt]
+        Fine-tuning restores performance under randomized conditions.
+      \end{beamercolorbox}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.22cm}
+
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.16cm,rounded=true]{whitebox}
+    {\bfseries Final note}\\[2pt]
+    ROS 2/Gazebo was explored for robotic integration, but MuJoCo was better suited for fast RL training and evaluation.
+  \end{beamercolorbox}
+\end{frame}
+
+\end{document}

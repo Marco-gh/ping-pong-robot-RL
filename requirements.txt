@@ -1,17 +1,15 @@
-# Confirmed dependencies for the project.
-stable_baselines3[extra]
-PyYAML
-numpy
-gymnasium
-scipy
-tqdm
-rich
-empy==3.3.4
-catkin_pkg
-lark
-tensorboard
-
-# To be confirmed dependencies.
-setuptools
+# MuJoCo-only Python dependencies.
+# ROS/Gazebo packages are intentionally excluded from this file.
 
 mujoco
+gymnasium
+numpy
+scipy
+torch
+stable-baselines3[extra]
+
+# Training, logging, and diagnostics.
+tqdm
+tensorboard
+matplotlib
+cloudpickle

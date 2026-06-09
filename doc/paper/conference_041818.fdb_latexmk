@@ -1,0 +1,13 @@
+# Fdb version 4
+["pdflatex"] 1781019453.31635 "conference_041818.tex" "conference_041818.pdf" "conference_041818" 1781019453.55482 2
+  "/usr/share/texmf-dist/tex/latex/psnfss/ot1ptm.fd" 1775415801 961 15056f4a61917ceed3a44e4ac11fcc52 ""
+  "/usr/share/texmf-dist/web2c/texmf.cnf" 1775415801 43569 fd570f2fa160877d211e859f687312ba ""
+  "/var/lib/texmf/web2c/pdftex/pdflatex.fmt" 1781013312 3084553 a4da72da9f04587e85106939469c7ecb ""
+  "IEEEtran.cls" 1781019399.91514 281957 5b2e4fa15b0f7eabb840ebf67df4c0f7 ""
+  "conference_041818.aux" 1781010683.5666 9723 148c6d434340078265f0b434e5ce2651 "pdflatex"
+  "conference_041818.tex" 1781019354.82927 41012 492334577a23c409a9200f05c8790ff1 ""
+  (generated)
+  "conference_041818.aux"
+  "conference_041818.log"
+  "conference_041818.pdf"
+  (rewritten before read)

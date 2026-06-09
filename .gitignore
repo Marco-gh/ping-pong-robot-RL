@@ -1,42 +1,14 @@
-# ── ROS2 / Colcon ────────────────────────────────────────────────
-build/
-install/
-log/
-logs/
-.colcon/
-
-# ── Training logs & modelli addestrati ───────────────────────────
-logs_mujoco/
-models/
-checkpoints/
-eval
-monitors
-tb
-pingpong_tensorboard/
-
-
-# ── Python ───────────────────────────────────────────────────────
+venv/
 __pycache__/
 *.py[cod]
-*.pyd
-*.egg-info/
-.eggs/
-dist/
-venv/
-.venv/
-.env
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
 
-# ── IDE ──────────────────────────────────────────────────────────
+logs_mujoco/
+runs/
+*.log
+
+.DS_Store
 .vscode/
 .idea/
-*.user
-*.swp
-*~
-.#*
-
-# ── OS ───────────────────────────────────────────────────────────
-.DS_Store
-Thumbs.db
-
-# ── MuJoCo ───────────────────────────────────────────────────────
-*.mjb
