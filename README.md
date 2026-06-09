@@ -1,5 +1,7 @@
 # ping-pong-RL
 
+<img src="doc/assets/images/Screenshot.png" width="400"/>
+
 Robotic manipulator trained to play ping-pong using Reinforcement Learning.
 
 The repository is structured as a **ROS 2 workspace** and contains two independent components that can be used separately:
