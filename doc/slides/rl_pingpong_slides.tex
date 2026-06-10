@@ -7,10 +7,12 @@
 \usepackage{array}
 \usepackage{amsfonts}
 \usepackage{tikz}
-\usetikzlibrary{calc}
+\usetikzlibrary{calc,shapes.callouts}
 \graphicspath{
   {../assets/images/}
   {../../doc/assets/images/}
+  {../assets/diagrams/}
+  {../../doc/assets/diagrams/}
   {../generated/diagnostics/}
   {../../doc/generated/diagnostics/}
   {../generated/diagnostics/edge_contact_plots/}
@@ -117,6 +119,54 @@
     \navitem{4}{#1}{Results}\enspace{\color{linegray}|}\enspace
     \navitem{5}{#1}{Conclusions}\enspace{\color{linegray}|}\enspace
     \navitem{6}{#1}{Future}
+  \end{center}
+}
+
+\setbeamercolor{warnbox}{fg=ink,bg=accentred!8}
+
+\newcommand{\futureslidebg}{%
+  \begin{tikzpicture}[remember picture,overlay]
+    \fill[paperbg] (current page.south west) rectangle (current page.north east);
+    \draw[linegray,line width=0.35pt]
+      ($(current page.south west)+(0.12,0.12)$) rectangle
+      ($(current page.north east)+(-0.12,-0.12)$);
+    \fill[accentred]
+      (current page.north west) rectangle ($(current page.north east)+(0,-0.045)$);
+    \fill[accentred!12,opacity=0.95]
+      ($(current page.south east)+(-1.35,1.15)$) circle (1.95);
+    \fill[paperbg]
+      ($(current page.south east)+(-1.35,1.15)$) circle (1.30);
+    \draw[accentred,opacity=0.28,line width=0.65pt]
+      ($(current page.south east)+(-1.35,1.15)$) circle (1.95);
+    \draw[accentred,opacity=0.20,line width=0.65pt]
+      ($(current page.south east)+(-1.35,1.15)$) circle (1.30);
+    \foreach \i in {0,...,5} {
+      \foreach \j in {0,...,3} {
+        \fill[accentred,opacity=0.25]
+          ($(current page.north east)+(-2.15+0.20*\i,-0.92-0.20*\j)$) circle (0.014);
+      }
+    }
+    \draw[accentred,line width=1.2pt]
+      ($(current page.south west)+(0.74,0.78)$) circle (0.13);
+    \draw[ink,opacity=0.25,line width=0.75pt]
+      ($(current page.south west)+(0.98,0.78)$) -- ($(current page.south west)+(1.42,0.78)$);
+  \end{tikzpicture}%
+}
+
+\newcommand{\futuresectiontag}[1]{%
+  {\color{accentred}\bfseries\large #1}\par\vspace{0.25cm}
+}
+
+\newcommand{\navstripfuture}{%
+  \vskip0.14cm
+  \begin{center}
+    \scriptsize
+    {\color{muted}Introduction}\enspace{\color{linegray}|}\enspace
+    {\color{muted}Setup}\enspace{\color{linegray}|}\enspace
+    {\color{muted}Training}\enspace{\color{linegray}|}\enspace
+    {\color{muted}Results}\enspace{\color{linegray}|}\enspace
+    {\color{muted}Conclusions}\enspace{\color{linegray}|}\enspace
+    {\bfseries\color{accentred}Future}
   \end{center}
 }
 
@@ -698,8 +748,11 @@
 
 % ── FUTURE ─────────────────────────────────────────────────────────────────────
 
+{
+\setbeamertemplate{background canvas}{\futureslidebg}
+
 \begin{frame}{Future Development}
-  \sectiontag{Towards real deployment and extended capabilities}
+  \futuresectiontag{Towards real deployment and extended capabilities}
 
   \scriptsize
   \begin{columns}[T,onlytextwidth]
@@ -716,12 +769,12 @@
       \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{whitebox}
         {\bfseries Computer vision pipeline}\\[2pt]
         replace ground-truth ball state\\
-        stereo / monocular + Kalman filter\\
+        realistic Kalman filter approach\\
         \mutedline{DR velocity estimator already compatible}
       \end{beamercolorbox}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{warnbox}
         {\bfseries Multi-agent self-play (1v1)}\\[2pt]
         two arms on opposite sides\\
         adaptive adversarial opponent\\
@@ -730,7 +783,7 @@
 
       \vspace{0.12cm}
 
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{warnbox}
         {\bfseries Kinematic extension (7-DOF)}\\[2pt]
         add shoulder roll joint\\
         wider reachable workspace\\
@@ -739,7 +792,43 @@
     \end{column}
   \end{columns}
 
-  \navstrip{6}
+  \navstripfuture
 \end{frame}
+
+\begin{frame}{ROS\,2 / Gazebo Bridge}
+  \futuresectiontag{Sim-to-sim transfer — work in progress}
+  \vspace{-0.40cm}
+
+  \begin{tikzpicture}[remember picture,overlay]
+    \node[anchor=north east, inner sep=0.05cm]
+      at ($(current page.north east)+(-0.12cm,-0.05cm)$)
+      {\includegraphics[width=0.54\textwidth,height=0.96\paperheight,keepaspectratio]%
+        {Schema.drawio.png}};
+  \end{tikzpicture}
+
+  \begin{minipage}[t]{0.43\textwidth}
+    \scriptsize
+    \begin{beamercolorbox}[wd=\linewidth,sep=0.10cm,rounded=true]{whitebox}
+      {\bfseries Implemented}\\[1pt]
+      ROS\,2 node: policy actions $\to$ joint targets\\[1pt]
+      Simulation manager: episode reset via service calls\\[1pt]
+      ROS--GZ bridge: poses, contacts, command topics\\[1pt]
+      IK layer: task-space commands $\to$ joint angles
+    \end{beamercolorbox}
+
+    \vspace{0.10cm}
+
+    \begin{beamercolorbox}[wd=\linewidth,sep=0.10cm,rounded=true]{warnbox}
+      {\bfseries\color{accentred}Why it is not working yet}\\[1pt]
+      \textbf{Async timing:} ROS callbacks break the 50\,Hz loop\\[1pt]
+      \textbf{Non-atomic reset:} Gazebo settling disrupts episode steps\\[1pt]
+      \textbf{Physics gap:} contact/friction models differ from MuJoCo
+    \end{beamercolorbox}
+  \end{minipage}
+
+  \navstripfuture
+\end{frame}
+
+}
 
 \end{document}
