@@ -58,7 +58,7 @@ PRESET_CONFIGS: dict[str, dict[str, object]] = {
         "algo": "sac",
         "env_version": "v2",
         "model": None,
-        "resume": True,
+        "resume": False,
         "curriculum": True,
         "curriculum_start_difficulty": 1.0,
         "curriculum_end_difficulty": 1.0,
