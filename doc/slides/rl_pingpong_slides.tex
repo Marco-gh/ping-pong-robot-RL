@@ -520,56 +520,19 @@
 \begin{frame}{Reward Function}
   \sectiontag{Milestone hierarchy — each qualitative improvement worth substantially more than the previous}
 
-  \scriptsize
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.56\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.13cm,rounded=true]{whitebox}
-        {\bfseries Approach reward}\\[1pt]
-        Dense: $+W_A$ per metre of ball--racket distance reduction\\
-        One-sided: moving closer rewarded, moving away gives zero
-      \end{beamercolorbox}
-
-      \vspace{0.08cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.13cm,rounded=true]{whitebox}
-        {\bfseries Contact reward}\\[1pt]
-        First legal contact \emph{after} ball bounce on robot side\\
-        Contact normal projected onto racket axis:\\
-        flat-face $\to$ earns $W_C$ \textbullet\enspace rim contact $\to$ zero\\
-        Pre-bounce contact terminates as foul
-      \end{beamercolorbox}
-
-      \vspace{0.08cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.13cm,rounded=true]{bluebox}
-        {\bfseries Outcome reward}\\[1pt]
-        Simulator fast-forwarded post-contact (not stored in buffer)\\
-        $W_L \cdot e^{-d_\mathrm{miss}/\sigma}$ Gaussian landing score\\
-        $+\,W_P$ discrete bonus for table landing\\
-        \mutedline{Credit assigned at contact step — focused signal}
+    \begin{column}{0.44\textwidth}
+      \scriptsize
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{whitebox}
+        {\bfseries Approach} — dense, per-metre reduction\\[3pt]
+        {\bfseries Contact} — flat-face hit earns $W_C$; rim $\to$ zero\\[3pt]
+        {\bfseries Outcome} — Gaussian landing score $+ W_P$ bonus\\[6pt]
+        \mutedline{Each level is worth $\sim$10$\times$ the previous — the agent must clear every milestone to maximise return}
       \end{beamercolorbox}
     \end{column}
-    \begin{column}{0.41\textwidth}
-      \includegraphics[width=\linewidth,height=0.38\textheight,keepaspectratio]{reward_gradient.png}
-
-      \vspace{0.08cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.10cm,rounded=true]{whitebox}
-        \renewcommand{\arraystretch}{1.2}
-        \tiny
-        \begin{tabular}{lc}
-          \toprule
-          Symbol & Value \\
-          \midrule
-          $W_A$ (per metre) & 8 \\
-          $W_C$ contact bonus & 80 \\
-          $W_L$ landing weight & 1000 \\
-          $W_P$ point bonus & 250 \\
-          $\sigma$ Gaussian std & 0.603\,m \\
-          $\Delta_\mathrm{net}$ net penalty & 0.1525\,m \\
-          \bottomrule
-        \end{tabular}
-      \end{beamercolorbox}
+    \begin{column}{0.52\textwidth}
+      \centering
+      \includegraphics[width=\linewidth,height=0.62\textheight,keepaspectratio]{reward_gradient.png}
     \end{column}
   \end{columns}
 
@@ -577,28 +540,27 @@
 \end{frame}
 
 \begin{frame}{Reward — Contact Detection}
-  \sectiontag{Distinguishing valid flat-face hits from rim contacts}
+  \sectiontag{Preventing reward hacking: rim contacts cannot substitute for real shots}
 
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.62\textwidth}
-      \includegraphics[width=\linewidth,height=0.68\textheight,keepaspectratio]%
+    \begin{column}{0.60\textwidth}
+      \includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]%
         {edge_contact_plot_v18_60deg_ts1ms.png}
     \end{column}
-    \begin{column}{0.35\textwidth}
+    \begin{column}{0.37\textwidth}
       \scriptsize
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{whitebox}
-        {\bfseries Why it matters}\\[2pt]
-        A rim hit gives zero contact reward.\\
-        Only a flat-face contact earns $W_C$ and triggers the landing evaluation.
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{warnbox}
+        {\bfseries\color{accentred}Without this filter}\\[2pt]
+        The policy could learn to graze the racket rim — easy to reach, no ball control needed — and still collect $W_C$ without ever returning the ball.
       \end{beamercolorbox}
 
-      \vspace{0.14cm}
+      \vspace{0.12cm}
 
       \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
         {\bfseries Detection}\\[2pt]
-        Contact normal projected onto racket cylinder axis.\\[2pt]
-        \mutedline{Profile view (left): valid zone vs rim threshold.}\\[2pt]
-        \mutedline{Face view (right): 9 target positions — green = valid, red = rim.}
+        $\hat{n}_{\mathrm{contact}} \cdot \hat{a}_{\mathrm{racket}} > \cos 60°$\\[4pt]
+        Contact normal must lie within 60° of the racket face axis.\\[4pt]
+        \mutedline{Left: profile — valid cone vs rim. Right: 9 positions, green\,=\,valid, red\,=\,rim.}
       \end{beamercolorbox}
     \end{column}
   \end{columns}
@@ -607,47 +569,35 @@
 \end{frame}
 
 \begin{frame}{Domain Randomization}
-  \sectiontag{Training for imperfect observations and dynamics — scalar factor $f \in [0,1]$}
+  \sectiontag{Making the policy robust to real-world imperfections before deployment}
 
-  \scriptsize
+  \small
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.31\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=2.55cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Perception delays}\\[2pt]
-        Ball: sample interval 8\,steps,\\
-        receive delay 15\,steps\\
-        Ball total: $\leq 22$\,ms\\[2pt]
-        Racket: sample 5\,steps,\\
-        receive 10\,steps, total $\leq 14$\,ms\\[2pt]
-        Ball \& racket delays sampled independently
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.16cm,rounded=true]{bluebox}
+        {\bfseries Perception delays}\\[4pt]
+        Random latency on ball and racket observations — policy must act on stale data
       \end{beamercolorbox}
     \end{column}
     \begin{column}{0.31\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=2.55cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Velocity \& noise}\\[2pt]
-        Ball velocity via LS fit\\
-        4 samples at 8\,ms intervals\\
-        Gravity removed analytically\\[2pt]
-        Position noise $\sigma{=}8$\,mm/axis\\
-        \mutedline{Estimate $\approx$12\,ms older than delayed position}
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.16cm,rounded=true]{bluebox}
+        {\bfseries Sensor noise}\\[4pt]
+        Position noise + velocity estimated from delayed samples — no clean ground truth
       \end{beamercolorbox}
     \end{column}
     \begin{column}{0.31\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=2.55cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Actuator dynamics}\\[2pt]
-        $k_p^{\mathrm{arm}} \in [450,550]$,\enspace$k_d^{\mathrm{arm}} \in [27,33]$\\
-        $k_p^{\mathrm{wrist}} \in [45,55]$,\enspace$k_d^{\mathrm{wrist}} \in [7.2,8.8]$\\[2pt]
-        Frictionloss: $[0.5\times,\,2.0\times]$\\
-        Damping: $[0.7\times,\,1.3\times]$\\
-        (resampled every episode)
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.16cm,rounded=true]{bluebox}
+        {\bfseries Actuator dynamics}\\[4pt]
+        PD gains, friction, and damping randomised — policy must generalise across different joint behaviours
       \end{beamercolorbox}
     \end{column}
   \end{columns}
 
-  \vspace{0.12cm}
+  \vspace{0.18cm}
 
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.12cm,rounded=true]{whitebox}
-    {\bfseries DR curriculum:} $f$ ramped linearly $0 \to 1$ during fine-tuning. All ranges contract to nominal at $f{=}0$; emulates ROS/Gazebo or real perception pipeline at $f{=}1$.
+  \begin{beamercolorbox}[wd=\textwidth,sep=0.14cm,rounded=true]{whitebox}
+    \small{\bfseries DR curriculum:} intensity $f$ ramped $0\!\to\!1$ during fine-tuning.
+    At $f{=}0$ the simulator is ideal; at $f{=}1$ it emulates a real perception pipeline.
   \end{beamercolorbox}
 
   \navstrip{3}
@@ -656,56 +606,29 @@
 \begin{frame}{Frame Stacking \& Network Surgery}
   \sectiontag{Temporal context to handle delays — warm-start to keep fine-tuning stable}
 
-  \scriptsize
+  \small
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{whitebox}
-        {\bfseries Why one frame is not enough}\\[2pt]
-        Under DR, ball observations arrive delayed and noisy.
-        A single snapshot cannot reliably reconstruct velocity or predict the contact point.\\[2pt]
-        Single-frame DR fine-tuning degraded severely — policy lost track of ball position.
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.15cm,rounded=true]{warnbox}
+        {\bfseries\color{accentred}Problem}\\[4pt]
+        Delayed, noisy observations: a single snapshot is not enough to infer ball velocity or predict the contact point.
       \end{beamercolorbox}
 
-      \vspace{0.10cm}
+      \vspace{0.12cm}
 
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Frame stacking ($n{=}4$)}\\[2pt]
-        Cartesian: $18 \to 72$ dims \textbullet\enspace Joints: $24 \to 96$ dims\\[2pt]
-        4 consecutive observations stacked:\\
-        policy infers ball velocity and trend from the history of delayed positions\\[2pt]
-        \mutedline{Same principle as Ding et al.\ 2023}
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.15cm,rounded=true]{bluebox}
+        {\bfseries Frame stacking ($n{=}4$)}\\[4pt]
+        Stack the last 4 observations — policy reconstructs velocity and trend from history, compensating for delays.
       \end{beamercolorbox}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Network surgery — weight initialization}\\[4pt]
-        \centering
-        \renewcommand{\arraystretch}{1.4}
-        \begin{tabular}{|c|c|c|c|}
-          \hline
-          \scriptsize$t{-}3$ & \scriptsize$t{-}2$ & \scriptsize$t{-}1$ & \scriptsize$t$\\
-          \hline
-          \textcolor{muted}{$\mathbf{0}$} &
-          \textcolor{muted}{$\mathbf{0}$} &
-          \textcolor{muted}{$\mathbf{0}$} &
-          \textcolor{accentblue}{$W_{\mathrm{pre}}$}\\
-          \hline
-        \end{tabular}\\[6pt]
-        \raggedright
-        Pre-trained weights copied to the newest-frame columns only.
-        Older columns zero-initialized.\\[4pt]
-        Policy starts \emph{identical} to pre-trained checkpoint;
-        gradually learns to exploit history during fine-tuning.\\[3pt]
-        \mutedline{Entropy coeff $\alpha$ also transferred — no cold restart}
+      \begin{beamercolorbox}[wd=\linewidth,sep=0.15cm,rounded=true]{bluebox}
+        {\bfseries Network surgery}\\[4pt]
+        Pre-trained weights loaded into the \emph{current-frame} columns only; older columns zero-initialised.\\[6pt]
+        Policy starts identical to the pre-trained checkpoint and gradually learns to exploit history — no cold restart, no instability.
       \end{beamercolorbox}
     \end{column}
   \end{columns}
-
-  \vspace{0.10cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.11cm,rounded=true]{whitebox}
-    \mutedline{Effect: fine-tuning starts from a strong baseline and progressively extends its temporal horizon — no entropic overshooting.}
-  \end{beamercolorbox}
 
   \navstrip{3}
 \end{frame}
