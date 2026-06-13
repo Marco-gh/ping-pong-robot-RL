@@ -6,7 +6,7 @@
 \usepackage{array}
 \usepackage{graphicx}
 \usepackage{tikz}
-\usetikzlibrary{positioning}
+\usetikzlibrary{arrows.meta,positioning}
 \usepackage{ragged2e}
 
 \graphicspath{
@@ -14,6 +14,10 @@
   {../assets/diagrams/}
   {../generated/diagnostics/}
   {../generated/diagnostics/edge_contact_plots/}
+  {doc/assets/images/}
+  {doc/assets/diagrams/}
+  {doc/generated/diagnostics/}
+  {doc/generated/diagnostics/edge_contact_plots/}
 }
 
 \definecolor{Bg}{HTML}{272624}
@@ -301,6 +305,8 @@
         \item 6-DOF anthropomorphic arm
         \item spherical wrist with roll/pitch/yaw
         \item cylindrical racket on the end-effector
+        \item 1000 Hz simulation frequency
+        \item 50 Hz control frequency
       \end{itemize}
       \vspace{0.2cm}
       \begin{table}
@@ -446,45 +452,12 @@
           MLP actor/critic & [400, 300] \\
           $\gamma$ & 0.99 \\
           $\tau$ & 0.005 \\
-          batch size & 512 \\
-          replay buffer & 500 K \\
-          learning rate & $3\cdot10^{-4}$ / $10^{-4}$ \\
-          evaluation & 1000 episodes, seed 42 \\
-          entropy coefficient & auto \\
+          Batch size & 512 \\
+          Replay buffer & 500 K \\
+          Learning rate & $3\cdot10^{-4}$ / $10^{-4}$ \\
+          Evaluation & 1000 episodes, seed 42 \\
+          Entropy coefficient & auto \\
           $n_{\mathrm{env}}$ & 8 \\
-          \bottomrule
-        \end{tabular}
-      \end{table}
-    \end{column}
-  \end{columns}
-\end{frame}
-
-\begin{frame}{Training Pipeline}
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.52\textwidth}
-      \begin{itemize}
-        \item base training without DR
-        \item difficulty curriculum $d:0\rightarrow1$
-        \item Cartesian: task-aligned exploration
-        \item Joints: longer training horizon
-        \item fine-tuning from the best checkpoint
-        \item DR factor $f:0\rightarrow1$
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.42\textwidth}
-      \begin{table}
-        \centering
-        \scriptsize
-        \begin{tabular}{lcc}
-          \toprule
-          \textbf{Preset} & \textbf{Mode} & \textbf{Steps} \\
-          \midrule
-          train cartesian & base & 500 K--2.5 M \\
-          train joints & base & 4 M \\
-          cartesian + DR & fine-tune & 5 M \\
-          cartesian + DR + FS & fine-tune & 2 M \\
-          joints + DR & fine-tune & 3 M \\
-          joints + DR + FS & fine-tune & 2 M \\
           \bottomrule
         \end{tabular}
       \end{table}
@@ -494,35 +467,58 @@
 
 \begin{frame}[shrink=5]{Reward function}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.44\textwidth}
+    \begin{column}{0.52\textwidth}
+      \vspace{0.25cm}
+      \begin{minipage}{0.86\linewidth}
       \begin{itemize}
-        \item non-negative milestones
-        \item approach shaping
-        \item flat-face contact bonus
-        \item Gaussian landing reward
-        \item opponent-table point bonus
-        \item implicit penalty for net or out-of-bounds shots
+        \item Increasing order of magnitude milestones
+        \item Dense approach reward
+        \item Flat-face contact bonus
+        \item Gaussian table plane crossing reward
+        \item Net height offset in robot side
+        \item Opponent-table point bonus
+        \item Fast forward and early termination
       \end{itemize}
-      \vspace{0.15cm}
-      \begin{table}
-        \centering
-        \begin{tabular}{lc}
-          \toprule
-          \textbf{Term} & \textbf{Value} \\
-          \midrule
-          $W_A$ & 8 \\
-          $W_C$ & 80 \\
-          $W_L$ & 1000 \\
-          $W_P$ & 250 \\
-          $\sigma$ & 0.603 m \\
-          \bottomrule
-        \end{tabular}
-      \end{table}
+      \end{minipage}
     \end{column}
-    \begin{column}{0.51\textwidth}
-      \includegraphics[width=\linewidth,height=0.48\textheight,keepaspectratio]{reward_gradient.png}
+    \begin{column}{0.44\textwidth}
+      \vspace{0.25cm}
+      \centering
+      \begin{tikzpicture}[
+        node distance=0.18cm,
+        flowstep/.style={
+          draw=Line,
+          fill=Panel,
+          rounded corners=2pt,
+          minimum width=0.98\linewidth,
+          minimum height=0.72cm,
+          text width=0.88\linewidth,
+          align=center,
+          font=\scriptsize
+        },
+        flowarrow/.style={-{Latex[length=2mm]}, draw=Accent, line width=0.65pt}
+      ]
+        \node[flowstep] (approach) {\color{Accent}\bfseries Approach\\[-1pt]\color{Text}$\approx$ 8};
+        \node[flowstep, below=of approach] (contact) {\color{Accent}\bfseries Flat contact\\[-1pt]\color{Text}80};
+        \node[flowstep, below=of contact] (landing) {\color{Accent}\bfseries Table crossing\\[-1pt]\color{Text}up to 1000};
+        \node[flowstep, below=of landing] (point) {\color{Accent}\bfseries Point\\[-1pt]\color{Text}250};
+
+        \draw[flowarrow] (approach) -- (contact);
+        \draw[flowarrow] (contact) -- (landing);
+        \draw[flowarrow] (landing) -- (point);
+      \end{tikzpicture}
     \end{column}
   \end{columns}
+\end{frame}
+
+\begin{frame}{Edge contact}
+  \centering
+  \includegraphics[width=\linewidth,height=0.78\textheight,keepaspectratio]{edge_contact_plot_v1_45deg_ts1ms.png}
+\end{frame}
+
+\begin{frame}{Reward gradient}
+  \centering
+  \includegraphics[width=\linewidth,height=0.78\textheight,keepaspectratio]{reward_gradient.png}
 \end{frame}
 
 \section{DR}
@@ -531,12 +527,12 @@
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.46\textwidth}
       \begin{itemize}
-        \item simulated sim-to-real gap
-        \item asynchronous perception delays
-        \item noise on ball positions
-        \item velocity estimated from noisy history
-        \item randomized PD gains
-        \item randomized friction loss and damping
+        \item Asynchronous sensor reads and agent observations
+        \item Sensor processing delays
+        \item Noisy ball position measurements
+        \item Ball velocity estimated from position buffer
+        \item Randomized PD gains
+        \item Randomized friction loss and damping
       \end{itemize}
     \end{column}
     \begin{column}{0.50\textwidth}
@@ -546,15 +542,13 @@
           \toprule
           \textbf{Full-DR parameter} & \textbf{Value} \\
           \midrule
-          ball delay & $\leq 22$ ms \\
-          racket delay & $\leq 14$ ms \\
-          velocity samples & 4 \\
-          sample interval & 8 ms \\
-          position noise & 8 mm \\
+          Ball observation delay & $\leq 22$ ms \\
+          Racket-state delay & $\leq 14$ ms \\
+          Stacked frames & 4 \\
+          Ball sample interval & 8 ms \\
+          Ball position noise & 8 mm \\
           $k_p$ arm & [450, 550] \\
           $k_p$ wrist & [45, 55] \\
-          frictionloss & $0.5$--$2.0\times$ \\
-          damping & $0.7$--$1.3\times$ \\
           \bottomrule
         \end{tabular}
       \end{table}
