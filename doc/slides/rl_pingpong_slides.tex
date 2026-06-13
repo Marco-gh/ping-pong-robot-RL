@@ -1,966 +1,785 @@
-\documentclass[aspectratio=169,11pt]{beamer}
+\documentclass[aspectratio=169,10pt]{beamer}
 
-\usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
-\usepackage{graphicx}
+\usepackage[utf8]{inputenc}
 \usepackage{booktabs}
 \usepackage{array}
-\usepackage{amsfonts}
+\usepackage{graphicx}
 \usepackage{tikz}
-\usetikzlibrary{calc,shapes.callouts}
+\usepackage{ragged2e}
+
 \graphicspath{
   {../assets/images/}
-  {../../doc/assets/images/}
   {../assets/diagrams/}
-  {../../doc/assets/diagrams/}
   {../generated/diagnostics/}
-  {../../doc/generated/diagnostics/}
   {../generated/diagnostics/edge_contact_plots/}
-  {../../doc/generated/diagnostics/edge_contact_plots/}
-  {./}
 }
+
+\definecolor{Bg}{HTML}{272624}
+\definecolor{Panel}{HTML}{34312E}
+\definecolor{PanelSoft}{HTML}{3D3935}
+\definecolor{Text}{HTML}{F5F2EC}
+\definecolor{Muted}{HTML}{C9C0B6}
+\definecolor{Accent}{HTML}{FF9900}
+\definecolor{AccentSoft}{HTML}{FFB84D}
+\definecolor{TitleYellow}{HTML}{FFD33D}
+\definecolor{Line}{HTML}{5A514A}
+\definecolor{Good}{HTML}{75C58F}
+\definecolor{Warn}{HTML}{E6B45E}
 
 \setbeamertemplate{navigation symbols}{}
-\setbeamertemplate{footline}{}
-\setbeamertemplate{headline}{}
-\setbeamersize{text margin left=1.15cm,text margin right=1.15cm}
+\setbeamertemplate{caption}[numbered]
+\setbeamertemplate{itemize item}{\color{Accent}\small$\blacktriangleright$}
+\setbeamertemplate{itemize subitem}{\color{AccentSoft}\scriptsize$\bullet$}
+\setbeamertemplate{enumerate item}{\color{Accent}\insertenumlabel.}
 
-\definecolor{accentblue}{HTML}{4779C4}
-\definecolor{accentred}{HTML}{E62D4F}
-\definecolor{ink}{HTML}{151A1F}
-\definecolor{muted}{HTML}{66717E}
-\definecolor{paperbg}{HTML}{FAFAF8}
-\definecolor{softblue}{HTML}{EAF1FB}
-\definecolor{linegray}{HTML}{D8DEE6}
+\setbeamercolor{normal text}{fg=Text,bg=Bg}
+\setbeamercolor{frametitle}{fg=Text,bg=Bg}
+\setbeamercolor{title}{fg=Text,bg=Bg}
+\setbeamercolor{subtitle}{fg=Muted,bg=Bg}
+\setbeamercolor{author}{fg=Muted,bg=Bg}
+\setbeamercolor{date}{fg=Muted,bg=Bg}
+\setbeamercolor{itemize item}{fg=Accent}
+\setbeamercolor{block title}{fg=Text,bg=Accent}
+\setbeamercolor{block body}{fg=Text,bg=Panel}
+\setbeamercolor{caption name}{fg=Accent}
 
-\setbeamercolor{normal text}{fg=ink,bg=paperbg}
-\setbeamercolor{frametitle}{fg=black,bg=paperbg}
-\setbeamercolor{whitebox}{fg=ink,bg=white}
-\setbeamercolor{bluebox}{fg=ink,bg=softblue}
-\setbeamerfont{frametitle}{series=\bfseries,size=\huge}
-\setbeamerfont{normal text}{size=\large}
-\setbeamertemplate{itemize item}{\raise0.2ex\hbox{\large$\bullet$}}
-\setbeamertemplate{itemize subitem}{\raise0.2ex\hbox{\small$\bullet$}}
+\setbeamerfont{title}{size=\Large,series=\bfseries}
+\setbeamerfont{subtitle}{size=\normalsize}
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamerfont{footline}{size=\scriptsize}
+\setbeamerfont{headline}{size=\scriptsize}
 
-\newcommand{\slidebg}{%
-  \begin{tikzpicture}[remember picture,overlay]
-    \fill[paperbg] (current page.south west) rectangle (current page.north east);
-    \draw[linegray,line width=0.35pt]
-      ($(current page.south west)+(0.12,0.12)$) rectangle
-      ($(current page.north east)+(-0.12,-0.12)$);
-    \fill[accentblue]
-      (current page.north west) rectangle ($(current page.north east)+(0,-0.045)$);
-    \fill[softblue,opacity=0.95]
-      ($(current page.south east)+(-1.35,1.15)$) circle (1.95);
-    \fill[paperbg]
-      ($(current page.south east)+(-1.35,1.15)$) circle (1.30);
-    \draw[accentblue,opacity=0.28,line width=0.65pt]
-      ($(current page.south east)+(-1.35,1.15)$) circle (1.95);
-    \draw[accentblue,opacity=0.20,line width=0.65pt]
-      ($(current page.south east)+(-1.35,1.15)$) circle (1.30);
-    \foreach \i in {0,...,5} {
-      \foreach \j in {0,...,3} {
-        \fill[accentblue,opacity=0.35]
-          ($(current page.north east)+(-2.15+0.20*\i,-0.92-0.20*\j)$) circle (0.014);
-      }
-    }
-    \draw[accentred,line width=1.2pt]
-      ($(current page.south west)+(0.74,0.78)$) circle (0.13);
-    \draw[ink,opacity=0.25,line width=0.75pt]
-      ($(current page.south west)+(0.98,0.78)$) -- ($(current page.south west)+(1.42,0.78)$);
-  \end{tikzpicture}%
+\setbeamertemplate{frametitle}{
+  \vspace{0.45em}
+  \insertframetitle
+  \vspace{0.15em}
+  \par\color{Accent}\rule{\linewidth}{0.6pt}
 }
 
-\newcommand{\titleslidebg}{%
-  \slidebg
-  \begin{tikzpicture}[remember picture,overlay]
-    \begin{scope}[rotate around={-18:($(current page.south west)+(10.35,2.30)$)}]
-      \fill[accentred] ($(current page.south west)+(10.35,2.30)$) circle (0.58);
-      \fill[accentred!55!ink]
-        ($(current page.south west)+(10.24,1.76)$) rectangle
-        ($(current page.south west)+(10.46,0.82)$);
-    \end{scope}
-    \fill[white] ($(current page.south west)+(11.28,3.05)$) circle (0.18);
-    \draw[accentblue,line width=1.0pt]
-      ($(current page.south west)+(11.28,3.05)$) circle (0.18);
-    \draw[accentblue,opacity=0.35,line width=0.7pt]
-      ($(current page.south west)+(9.42,2.15)$) --
-      ($(current page.south west)+(11.05,2.93)$);
-  \end{tikzpicture}%
+\newcommand{\SectionPill}[2]{%
+  \ifnum\value{section}=#1
+    \tikz[baseline=(n.base)]\node[
+      rounded corners=2pt,
+      fill=Accent,
+      inner xsep=4pt,
+      inner ysep=2pt
+    ] (n) {\color{Bg}\bfseries #2};%
+  \else
+    \tikz[baseline=(n.base)]\node[
+      rounded corners=2pt,
+      draw=Line,
+      inner xsep=4pt,
+      inner ysep=2pt
+    ] (n) {\color{Muted}#2};%
+  \fi
 }
 
-\newcommand{\sectiontag}[1]{%
-  {\color{accentblue}\bfseries\large #1}\par\vspace{0.25cm}
+\setbeamertemplate{headline}{
+  \leavevmode
+  \begin{beamercolorbox}[wd=\paperwidth,ht=3.1ex,dp=1.2ex,leftskip=0.6cm,rightskip=0.6cm]{headline}
+    \SectionPill{1}{Problem}\hfill
+    \SectionPill{2}{Environment}\hfill
+    \SectionPill{3}{Method}\hfill
+    \SectionPill{4}{DR}\hfill
+    \SectionPill{5}{Results}\hfill
+    \SectionPill{6}{Next Steps}
+  \end{beamercolorbox}
 }
 
-\newcommand{\bigquote}[1]{%
-  \begin{center}
-    \begin{minipage}{0.78\textwidth}
-      \centering\bfseries\Large #1
-    \end{minipage}
-  \end{center}
+\setbeamertemplate{footline}{
+  \leavevmode
+  \begin{beamercolorbox}[wd=\paperwidth,ht=2.6ex,dp=1.1ex,leftskip=0.6cm,rightskip=0.6cm]{footline}
+    \color{Muted}Ping-pong robot RL
+    \hfill
+    \color{Accent}\insertframenumber/\inserttotalframenumber
+  \end{beamercolorbox}
 }
 
-\newcommand{\mutedline}[1]{%
-  {\textcolor{muted}{#1}}%
+\newcommand{\metric}[3]{
+  \begin{tikzpicture}
+    \node[
+      fill=Panel,
+      rounded corners=3pt,
+      inner xsep=8pt,
+      inner ysep=7pt,
+      minimum width=0.28\linewidth,
+      align=center
+    ] {
+      {\color{Accent}\Large\bfseries #1}\\[2pt]
+      {\color{Text}\bfseries #2}\\[-1pt]
+      {\color{Muted}\scriptsize #3}
+    };
+  \end{tikzpicture}
 }
 
-\newcommand{\navitem}[3]{%
-  \ifnum#1=#2{\bfseries\color{accentblue}#3}\else{\color{muted}#3}\fi%
+\newcommand{\placeholder}[1]{
+  \begin{tikzpicture}
+    \node[
+      draw=Accent,
+      dashed,
+      rounded corners=3pt,
+      line width=0.7pt,
+      minimum width=\linewidth,
+      minimum height=0.24\textheight,
+      align=center,
+      text width=0.82\linewidth,
+      fill=Panel
+    ] {\color{Muted}\bfseries Image placeholder\\[4pt]\color{Text}#1};
+  \end{tikzpicture}
 }
-
-\newcommand{\navstrip}[1]{%
-  \vskip0.14cm
-  \begin{center}
-    \scriptsize
-    \navitem{1}{#1}{Introduction}\enspace{\color{linegray}|}\enspace
-    \navitem{2}{#1}{Contributions}\enspace{\color{linegray}|}\enspace
-    \navitem{3}{#1}{Training}\enspace{\color{linegray}|}\enspace
-    \navitem{4}{#1}{Results}\enspace{\color{linegray}|}\enspace
-    \navitem{5}{#1}{Conclusions}\enspace{\color{linegray}|}\enspace
-    \navitem{6}{#1}{Future}
-  \end{center}
-}
-
-\setbeamercolor{warnbox}{fg=ink,bg=accentred!8}
-
-\newcommand{\futureslidebg}{%
-  \begin{tikzpicture}[remember picture,overlay]
-    \fill[paperbg] (current page.south west) rectangle (current page.north east);
-    \draw[linegray,line width=0.35pt]
-      ($(current page.south west)+(0.12,0.12)$) rectangle
-      ($(current page.north east)+(-0.12,-0.12)$);
-    \fill[accentred]
-      (current page.north west) rectangle ($(current page.north east)+(0,-0.045)$);
-    \fill[accentred!12,opacity=0.95]
-      ($(current page.south east)+(-1.35,1.15)$) circle (1.95);
-    \fill[paperbg]
-      ($(current page.south east)+(-1.35,1.15)$) circle (1.30);
-    \draw[accentred,opacity=0.28,line width=0.65pt]
-      ($(current page.south east)+(-1.35,1.15)$) circle (1.95);
-    \draw[accentred,opacity=0.20,line width=0.65pt]
-      ($(current page.south east)+(-1.35,1.15)$) circle (1.30);
-    \foreach \i in {0,...,5} {
-      \foreach \j in {0,...,3} {
-        \fill[accentred,opacity=0.25]
-          ($(current page.north east)+(-2.15+0.20*\i,-0.92-0.20*\j)$) circle (0.014);
-      }
-    }
-    \draw[accentred,line width=1.2pt]
-      ($(current page.south west)+(0.74,0.78)$) circle (0.13);
-    \draw[ink,opacity=0.25,line width=0.75pt]
-      ($(current page.south west)+(0.98,0.78)$) -- ($(current page.south west)+(1.42,0.78)$);
-  \end{tikzpicture}%
-}
-
-\newcommand{\futuresectiontag}[1]{%
-  {\color{accentred}\bfseries\large #1}\par\vspace{0.25cm}
-}
-
-\newcommand{\navstripfuture}{%
-  \vskip0.14cm
-  \begin{center}
-    \scriptsize
-    {\color{muted}Introduction}\enspace{\color{linegray}|}\enspace
-    {\color{muted}Contributions}\enspace{\color{linegray}|}\enspace
-    {\color{muted}Training}\enspace{\color{linegray}|}\enspace
-    {\color{muted}Results}\enspace{\color{linegray}|}\enspace
-    {\color{muted}Conclusions}\enspace{\color{linegray}|}\enspace
-    {\bfseries\color{accentred}Future}
-  \end{center}
-}
-
-\setbeamertemplate{background canvas}{\slidebg}
 
 \title{Reinforcement Learning for a Ping-Pong Robot}
-\subtitle{Joint Space vs Cartesian Space with Domain Randomization}
+\subtitle{Comparison of Cartesian and Joint-Space Control with Domain Randomization}
 \author{Emanuele Sanna \and Marco Silveri}
 \institute{Politecnico di Torino}
 \date{}
 
 \begin{document}
 
-% ── TITLE ──────────────────────────────────────────────────────────────────────
 {
-\setbeamertemplate{background canvas}{\titleslidebg}
+\setbeamertemplate{headline}{}
 \begin{frame}[plain]
-  \vspace{0.6cm}
-  {\bfseries\fontsize{30}{34}\selectfont Reinforcement Learning\\for a Ping-Pong Robot}
-
-  \vspace{0.35cm}
-  {\Large Joint Space vs Cartesian Space\\with Domain Randomization}
-
-  \vfill
-  \begin{flushright}
-    {\bfseries Emanuele Sanna \quad Marco Silveri}\\
-    Politecnico di Torino
-  \end{flushright}
+  \begin{tikzpicture}[remember picture,overlay]
+    \fill[Bg] (current page.south west) rectangle (current page.north east);
+    \fill[Accent] ([xshift=0.54cm,yshift=0.58cm]current page.south west)
+      rectangle ([xshift=0.62cm,yshift=-0.58cm]current page.north west);
+    \draw[Line,line width=0.5pt]
+      ([xshift=0.93cm,yshift=0.55cm]current page.south west)
+      -- ([xshift=0.93cm,yshift=-0.55cm]current page.north west);
+  \end{tikzpicture}
+  \vspace{0.12cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.52\textwidth}
+      \vspace{0.22cm}
+      {\color{TitleYellow}\fontsize{24}{28}\selectfont\bfseries
+      Reinforcement Learning\\[-1pt] for a Ping-Pong Robot\par}
+      \vspace{0.32cm}
+      {\color{Text}\normalsize
+      Cartesian vs Joint-Space Control\\
+      with Domain Randomization\par}
+      \vspace{0.48cm}
+      {\color{Muted}\normalsize Emanuele Sanna \quad Marco Silveri\par}
+      \vspace{0.12cm}
+      {\color{Muted}\small Politecnico di Torino\par}
+      \vspace{0.44cm}
+      \begin{tikzpicture}
+        \node[
+          anchor=west,
+          fill=Panel,
+          draw=Line,
+          rounded corners=2pt,
+          inner xsep=7pt,
+          inner ysep=4pt
+        ] at (0,0) {\color{Text}\small MuJoCo};
+        \node[
+          anchor=west,
+          fill=Panel,
+          draw=Line,
+          rounded corners=2pt,
+          inner xsep=7pt,
+          inner ysep=4pt
+        ] at (1.35,0) {\color{Text}\small SAC};
+        \node[
+          anchor=west,
+          fill=Accent,
+          rounded corners=2pt,
+          inner xsep=7pt,
+          inner ysep=4pt
+        ] at (2.18,0) {\color{Bg}\bfseries\small DR+FS};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \vspace{0.28cm}
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (img)
+          {\includegraphics[width=\linewidth,height=0.70\textheight,keepaspectratio]{env_mujoco_screen.png}};
+        \draw[Accent,line width=1.0pt] (img.south west) rectangle (img.north east);
+        \node[
+          anchor=south east,
+          fill=Bg,
+          draw=Line,
+          inner xsep=5pt,
+          inner ysep=3pt
+        ] at ([xshift=-0.08cm,yshift=0.08cm]img.south east)
+          {\color{Muted}\scriptsize MuJoCo simulation};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
 \end{frame}
 }
 
-% ── INTRODUCTION ───────────────────────────────────────────────────────────────
+\section{Problem}
 
-\begin{frame}{Why this task?}
-  \sectiontag{Ping-pong packs the key challenges of robotic RL into a single compact task}
-
-  \small
+\begin{frame}{Project Objective}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.18cm,rounded=true]{whitebox}
-        {\bfseries What the robot must do}\\[2pt]
-        \begin{itemize}\setlength\itemsep{1pt}\setlength\topsep{0pt}\setlength\parsep{0pt}
-          \item predict a fast incoming ball
-          \item align position and orientation of the racket in time
-          \item ballistic trajectory prediction
-        \end{itemize}
-      \end{beamercolorbox}
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}
+        \item RL policy for robotic table tennis
+        \item action-space comparison
+        \item transferability to more realistic simulations
+        \item metrics: success, reward, failure breakdown
+      \end{itemize}
+      \vspace{0.25cm}
+      \metric{87.6\%}{best nominal}{Cartesian}
+      \hfill
+      \metric{68.0\%}{best DR}{Cartesian+DR+FS}
     \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.18cm,rounded=true]{bluebox}
-        {\bfseries Why it is a good benchmark}\\[2pt]
-        \begin{itemize}\setlength\itemsep{1pt}\setlength\topsep{0pt}\setlength\parsep{0pt}
-          \item clean success condition
-          \item non linear dynamics
-          \item tight time budget
-          \item easy joint-vs-Cartesian comparison
-        \end{itemize}
-      \end{beamercolorbox}
+    \begin{column}{0.38\textwidth}
+      \placeholder{concept diagram: incoming ball, robot, impact point, landing on the opponent's side}
     \end{column}
   \end{columns}
-
-  \vspace{0.18cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.16cm,rounded=true]{whitebox}
-    \mutedline{The task looks intuitive, but reliable returns require timing, geometry, and robustness and above all, it's fun to watch a robot play.}
-  \end{beamercolorbox}
-
-  \navstrip{1}
 \end{frame}
 
-\begin{frame}{Related Work}
-  \sectiontag{Three direct predecessors in robotic table tennis}
-
-  \scriptsize
-  \vspace{0.10cm}
-
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.32\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=3.20cm,dp=0.08cm,sep=0.15cm,rounded=true]{bluebox}
-        {\bfseries Gao et al.\ 2020}\\[4pt]
-        Model-free RL for robotic table tennis\\[4pt]
-        Randomized observation delays and action latencies\\[6pt]
-        \mutedline{Closest to our DR design}
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.32\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=3.20cm,dp=0.08cm,sep=0.15cm,rounded=true]{bluebox}
-        {\bfseries Tebbe et al.\ 2021}\\[4pt]
-        Sample-efficient DDPG on a physical robot\\[4pt]
-        Fewer than 200 real-world episodes\\[6pt]
-        \mutedline{Reward shaping and real-robot efficiency}
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.32\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=3.20cm,dp=0.08cm,sep=0.15cm,rounded=true]{bluebox}
-        {\bfseries Ding et al.\ 2023}\\[4pt]
-        High-speed precision table tennis on a physical robot\\[4pt]
-        Temporal history to compensate latency\\[6pt]
-        \mutedline{Motivates our frame-stacking choice}
-      \end{beamercolorbox}
-    \end{column}
-  \end{columns}
-
-  \vspace{0.18cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.15cm,rounded=true]{whitebox}
-    {\bfseries Gap addressed by our work}\\[3pt]
-    These works study learning algorithms, delay handling, or real-robot sample efficiency.
-    \textbf{None isolates} joint-space vs Cartesian-space control under the same SAC, reward, DR, and evaluation protocol.
-  \end{beamercolorbox}
-
-  \navstrip{1}
+\begin{frame}{Experimental Questions}
+  \begin{itemize}
+    \item Cartesian space vs joint space
+    \item nominal performance vs robustness
+    \item effect of perception delays and noise
+    \item frame stacking as temporal memory
+    \item robustness cost under nominal conditions
+  \end{itemize}
+  \vspace{0.35cm}
+  \begin{table}
+    \centering
+    \begin{tabular}{lll}
+      \toprule
+      \textbf{Axis} & \textbf{Alternative A} & \textbf{Alternative B} \\
+      \midrule
+      Action & $\Delta q$ & $\Delta$ racket pose \\
+      Observation & single frame & 4 frames \\
+      Environment & nominal & full DR \\
+      Training & base curriculum & fine-tuning DR \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
 \end{frame}
 
-% ── CONTRIBUTIONS ──────────────────────────────────────────────────────────────
+\section{Environment}
 
-\begin{frame}{The Platform}
-  \sectiontag{A custom 6-DOF arm in a MuJoCo table-tennis simulation built from scratch}
-
-  \scriptsize
-  \vspace{0.06cm}
-
+\begin{frame}{Robot and MuJoCo Scene}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=3.10cm,dp=0.08cm,sep=0.15cm,rounded=true]{bluebox}
-        {\bfseries 6-DOF Robotic Arm}\vphantom{Gy}\\[4pt]
-        Waist $\cdot$ Shoulder $\cdot$ Elbow $\cdot$ Spherical Wrist\\[3pt]
-        Spherical wrist decouples orientation from position\\[3pt]
-        \mutedline{Policy only decides \emph{where} to move; IK maps to joint angles}
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=3.10cm,dp=0.08cm,sep=0.15cm,rounded=true]{bluebox}
-        {\bfseries MuJoCo Environment}\vphantom{Gy}\\[4pt]
-        Standard table: 2.74\,m $\times$ 1.525\,m at 0.76\,m\\[3pt]
-        Physics at 1000\,Hz \textbullet\enspace policy at 50\,Hz\\[3pt]
-        8 parallel environments, VecNormalize\\[3pt]
-        \mutedline{Ball difficulty $d \in [0,1]$: speed, flight time, spin}
-      \end{beamercolorbox}
-    \end{column}
-  \end{columns}
-
-  \vspace{0.15cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.12cm,rounded=true]{whitebox}
-    \mutedline{Python, MuJoCo\,3, Stable Baselines\,3. VecNormalize on obs and rewards; best checkpoint by success rate.}
-  \end{beamercolorbox}
-
-  \navstrip{2}
-\end{frame}
-
-\begin{frame}{Robot \& Scene}
-  \sectiontag{Custom 6-DOF arm in a standard table-tennis environment}
-
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.34\textwidth}
-      \centering
-      \includegraphics[width=\linewidth]{Screenshot.png}
-    \end{column}
-    \begin{column}{0.62\textwidth}
-      \scriptsize
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{whitebox}
-        {\bfseries Kinematic chain}\\[2pt]
-        \textbf{Waist} — rotates horizontally toward impact point\\[2pt]
-        \textbf{Shoulder + Elbow} — two planar pitch joints, 0.70\,m each\\[2pt]
-        \textbf{Spherical Wrist} — 3 intersecting-axes joints; decouples orientation from position\\[2pt]
-        \textbf{Racket} — disk $r{=}0.08$\,m, handle 0.10\,m
-      \end{beamercolorbox}
-
-      \vspace{0.10cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Scene}\\[2pt]
-        Standard table: 2.74\,m $\times$ 1.525\,m at 0.76\,m\\
-        Net: 0.1525\,m \textbullet\enspace Robot base 23\,cm past end line\\
-        Shoulder height: 1.60\,m \textbullet\enspace Physics at 1000\,Hz; policy at 50\,Hz
-      \end{beamercolorbox}
-    \end{column}
-  \end{columns}
-
-  \navstrip{2}
-\end{frame}
-
-\begin{frame}{The Task}
-  \sectiontag{Return the ball to the opponent's side. One attempt per episode.}
-
-  \scriptsize
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.15cm,rounded=true]{whitebox}
-        {\bfseries Episode structure}\\[3pt]
-        Ball launched from opponent's half\\[2pt]
-        bounces once on robot's side\\[2pt]
-        robot has one return attempt\\[3pt]
-        \textbf{Success:} ball lands on opponent's half
-      \end{beamercolorbox}
-
-      \vspace{0.12cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.15cm,rounded=true]{whitebox}
-        {\bfseries Difficulty $d \in [0,1]$}\\[3pt]
-        $d{=}0$: slow,\enspace$t \in [0.55,0.65]$\,s,\enspace spin 5\,rad/s\\[2pt]
-        $d{=}1$: fast,\enspace$t \geq 0.35$\,s,\enspace spin 25\,rad/s\\[3pt]
-        \mutedline{Training curriculum: $d$ ramped $0 \to 1$ linearly}
-      \end{beamercolorbox}
-
-      \vspace{0.12cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.15cm,rounded=true]{bluebox}
-        {\bfseries Termination}\\[2pt]
-        Contact \textbullet\enspace Foul \textbullet\enspace Double bounce \textbullet\enspace Timeout
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=3.55cm,dp=0.08cm,sep=0.18cm,rounded=true]{bluebox}
-        \vspace{0.8cm}
+    \begin{column}{0.46\textwidth}
+      \begin{itemize}
+        \item 6-DOF anthropomorphic arm
+        \item waist, shoulder, elbow
+        \item spherical wrist with roll/pitch/yaw
+        \item cylindrical racket on the end-effector
+        \item base behind the table, on the centerline
+      \end{itemize}
+      \vspace{0.2cm}
+      \begin{table}
         \centering
-        {\color{muted}\itshape Ball trajectory diagram}\\[8pt]
-        {\color{muted}\small\texttt{[to be added]}}
-      \end{beamercolorbox}
+        \begin{tabular}{lc}
+          \toprule
+          \textbf{Parameter} & \textbf{Value} \\
+          \midrule
+          upper arm & 0.70 m \\
+          forearm & 0.70 m \\
+          shoulder height & 1.60 m \\
+          offset base & 0.23 m \\
+          racket radius & 0.08 m \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \includegraphics[width=\linewidth]{env_mujoco_screen.png}
     \end{column}
   \end{columns}
-
-  \navstrip{2}
 \end{frame}
 
-\begin{frame}{Joint Space vs Cartesian Space}
-  \sectiontag{Same setup, same reward, same evaluation. The only variable is how actions are defined.}
-
-  \scriptsize
+\begin{frame}{Trajectory Generation}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Cartesian-space actions}\\[2pt]
-        $[\Delta x,\,\Delta y,\,\Delta z,\,\Delta\mathrm{roll},\,\Delta\mathrm{pitch},\,\Delta\mathrm{yaw}]$\\[2pt]
-        $|\Delta p|\leq 0.14$\,m,\enspace$|\Delta\theta|\leq 0.20$\,rad\\
-        Clipped to admissible workspace via IK\\[2pt]
-        Observation: $o \in \mathbb{R}^{18}$\\[2pt]
-        \mutedline{Action directly describes where the racket goes}
-      \end{beamercolorbox}
+    \begin{column}{0.52\textwidth}
+      \begin{itemize}
+        \item launch from the opponent's side
+        \item target landing on the robot's side
+        \item analytically computed initial velocity
+        \item trajectories filtered if they do not clear the net
+        \item curriculum over difficulty $d$
+      \end{itemize}
+      \vspace{0.15cm}
+      {\small
+      \[
+        \begin{aligned}
+          v_x&=\frac{x_T-x_0}{t} &
+          v_y&=\frac{y_T-y_0}{t} \\
+          v_z&=\frac{z_T-z_0}{t}+\frac{1}{2}gt
+        \end{aligned}
+      \]}
     \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Joint-space actions}\\[2pt]
-        $[\Delta q_1,\,\ldots,\,\Delta q_6]$\\[2pt]
-        $|\Delta q|\leq 0.20$\,rad, clipped to joint limits\\[2pt]
-        Observation: $o \in \mathbb{R}^{24}$ (+6 joint angles)\\[2pt]
-        \mutedline{Policy must implicitly learn forward kinematics to control the racket}
-      \end{beamercolorbox}
+    \begin{column}{0.40\textwidth}
+      \begin{table}
+        \centering
+        \scriptsize
+        \begin{tabular}{lcc}
+          \toprule
+          & \textbf{$d=0$} & \textbf{$d=1$} \\
+          \midrule
+          flight time & 0.55--0.65 s & 0.35--0.65 s \\
+          spin max & 5 rad/s & 25 rad/s \\
+          trajectories & slow & full range \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
+      \vspace{0.2cm}
+      \placeholder{3D plot: family of ball trajectories with increasing difficulty}
     \end{column}
   \end{columns}
+\end{frame}
 
-  \vspace{0.12cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.12cm,rounded=true]{whitebox}
-    Same algorithm, reward, and protocol for both. Any difference in performance comes only from the action space.
-  \end{beamercolorbox}
-
-  \navstrip{2}
+\begin{frame}{Observations and Actions}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \textbf{\color{Accent}Observation}
+      \begin{itemize}
+        \item ball: position, velocity
+        \item racket: position, RPY
+        \item racket: linear and angular velocity
+        \item 18 dimensions in Cartesian mode
+        \item 24 dimensions in joint-space mode
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \textbf{\color{Accent}Action}
+      \begin{itemize}
+        \item $a \in [-1,1]^6$
+        \item Cartesian: $\Delta x,\Delta y,\Delta z,\Delta r,\Delta p,\Delta y$
+        \item joint-space: $\Delta q_1,\ldots,\Delta q_6$
+        \item workspace or joint-limit clipping
+        \item PD position servo
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vspace{0.25cm}
+  \begin{table}
+    \centering
+    \begin{tabular}{lcccc}
+      \toprule
+      \textbf{Group} & $k_p$ & $k_d$ & $q_\mathrm{lim}$ & $|\Delta q|_\mathrm{max}$ \\
+      \midrule
+      arm & 500 & 30 & $[-\pi,\pi]$ & 0.20 rad \\
+      wrist & 50 & 8 & $[-1.6,1.6]$ & 0.20 rad \\
+      Cartesian & \multicolumn{4}{c}{$|\Delta p|_\mathrm{max}=0.14$ m,\quad $|\Delta\theta|_\mathrm{max}=0.20$ rad} \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
 \end{frame}
 
 \begin{frame}{Analytical Inverse Kinematics}
-  \sectiontag{Spherical wrist separates position and orientation, giving an exact analytical IK solution}
-
-  \scriptsize
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.14cm,rounded=true]{whitebox}
-    {\bfseries Why it works: kinematic decoupling}\\[2pt]
-    The spherical wrist has three axes that intersect at a single point. This separates the 6-DOF problem into two independent 3-DOF sub-problems.
-  \end{beamercolorbox}
-
-  \vspace{0.12cm}
-
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=2.40cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Position sub-problem (arm)}\\[2pt]
-        Back-project wrist centre ($0.08{+}0.10$\,m) from desired pose\\[2pt]
-        Waist rotates horizontally to face the target\\[2pt]
-        Shoulder + Elbow solved in the resulting vertical plane (2-link planar IK)
-      \end{beamercolorbox}
+    \begin{column}{0.52\textwidth}
+      \begin{itemize}
+        \item decoupling through the spherical wrist
+        \item position subproblem: waist, shoulder, elbow
+        \item wrist-center back-projection
+        \item orientation subproblem: wrist roll, pitch, yaw
+        \item task-space actions without numerical IK
+      \end{itemize}
     \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=2.40cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Orientation sub-problem (wrist)}\\[2pt]
-        Once arm configuration is known, the wrist supplies the residual rotation\\[2pt]
-        Decomposed into Euler angles for the 3 wrist joints\\[2pt]
-        \mutedline{Closed-form — real-time capable, differentiable, no singularity handling overhead}
-      \end{beamercolorbox}
+    \begin{column}{0.40\textwidth}
+      \includegraphics[height=0.68\textheight]{Schema.drawio.png}
     \end{column}
   \end{columns}
-
-  \vspace{0.12cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.12cm,rounded=true]{whitebox}
-    \mutedline{The policy decides where the racket goes. The IK layer figures out how to get there.}
-  \end{beamercolorbox}
-
-  \navstrip{3}
 \end{frame}
 
-% ── TRAINING ───────────────────────────────────────────────────────────────────
+\section{Method}
 
-\begin{frame}{SAC \& Training Pipeline}
-  \sectiontag{Off-policy maximum-entropy actor--critic with two-phase curriculum}
-
-  \scriptsize
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{whitebox}
-        {\bfseries Soft Actor-Critic (SAC)}\\[2pt]
-        Max-entropy objective: $\max_\pi \sum \mathbb{E}[r + \alpha\mathcal{H}(\pi)]$\\[2pt]
-        MLP actor + twin critics $[400,\,300]$\\
-        Automatic entropy coefficient $\alpha$\\
-        $\gamma{=}0.99$, $\tau{=}0.005$, batch 512\\
-        Replay buffer 500K \textbullet\enspace LR $3{\times}10^{-4}$\\
-        8 parallel environments
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Phase 1 — Base training}\\[2pt]
-        Start from scratch, no DR\\
-        Difficulty $d$: $0 \to 1$ linearly\\
-        Cartesian: $\approx 2.5$M steps\\
-        Joints: $\approx 4$M steps
-      \end{beamercolorbox}
-
-      \vspace{0.10cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Phase 2 — DR fine-tuning}\\[2pt]
-        Start from best base checkpoint\\
-        DR factor $f$: $0 \to 1$ linearly\\
-        Frame stacking ($n{=}4$) via network surgery\\
-        LR reduced to $10^{-4}$
-      \end{beamercolorbox}
-    \end{column}
-  \end{columns}
-
-  \vspace{0.10cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.12cm,rounded=true]{whitebox}
-    \mutedline{First learn to play well in ideal conditions, then train with noise and delays.}
-  \end{beamercolorbox}
-
-  \navstrip{3}
-\end{frame}
-
-\begin{frame}{Reward Function}
-  \sectiontag{Three reward levels, each worth about 10$\times$ the previous}
-
+\begin{frame}{Training with SAC}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.44\textwidth}
-      \scriptsize
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{whitebox}
-        {\bfseries Approach}: dense, per-metre distance reduction\\[3pt]
-        {\bfseries Contact}: flat-face hit earns $W_C$; rim gives zero\\[3pt]
-        {\bfseries Outcome}: Gaussian landing score $+ W_P$ bonus\\[6pt]
-        \mutedline{The agent has to earn each level in order: skipping one leaves too much reward on the table.}
-      \end{beamercolorbox}
+      \begin{itemize}
+        \item Soft Actor-Critic
+        \item stochastic actor
+        \item twin Q-functions
+        \item automatic entropy tuning
+        \item VecNormalize for observations and rewards
+        \item 8 parallel environments
+      \end{itemize}
     \end{column}
     \begin{column}{0.52\textwidth}
-      \centering
-      \includegraphics[width=\linewidth,height=0.62\textheight,keepaspectratio]{reward_gradient.png}
+      \begin{table}
+        \centering
+        \begin{tabular}{lc}
+          \toprule
+          \textbf{Hyperparameter} & \textbf{Value} \\
+          \midrule
+          MLP actor/critic & [400, 300] \\
+          $\gamma$ & 0.99 \\
+          $\tau$ & 0.005 \\
+          batch size & 512 \\
+          replay buffer & 500 K \\
+          learning rate & $3\cdot10^{-4}$ / $10^{-4}$ \\
+          evaluation & 1000 episodes, seed 42 \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
     \end{column}
   \end{columns}
-
-  \navstrip{3}
 \end{frame}
 
-\begin{frame}{Reward — Contact Detection}
-  \sectiontag{Preventing reward hacking: rim contacts cannot substitute for real shots}
-
+\begin{frame}{Training Pipeline}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.60\textwidth}
-      \includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]%
-        {edge_contact_plot_v18_60deg_ts1ms.png}
+    \begin{column}{0.52\textwidth}
+      \begin{itemize}
+        \item base training without DR
+        \item difficulty curriculum $d:0\rightarrow1$
+        \item Cartesian: task-aligned exploration
+        \item Joints: longer training horizon
+        \item fine-tuning from the best checkpoint
+        \item DR factor $f:0\rightarrow1$
+      \end{itemize}
     \end{column}
-    \begin{column}{0.37\textwidth}
-      \scriptsize
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{warnbox}
-        {\bfseries\color{accentred}Without this filter}\\[2pt]
-        The policy could learn to graze the racket rim — easy to reach, no ball control needed — and still collect $W_C$ without ever returning the ball.
-      \end{beamercolorbox}
-
-      \vspace{0.12cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Detection}\\[2pt]
-        $\hat{n}_{\mathrm{contact}} \cdot \hat{a}_{\mathrm{racket}} > \cos 60°$\\[4pt]
-        Contact normal must lie within 60° of the racket face axis.\\[4pt]
-        \mutedline{Left: profile — valid cone vs rim. Right: 9 positions, green\,=\,valid, red\,=\,rim.}
-      \end{beamercolorbox}
-    \end{column}
-  \end{columns}
-
-  \navstrip{3}
-\end{frame}
-
-\begin{frame}{Domain Randomization}
-  \sectiontag{Simulating what a real robot would actually deal with}
-
-  \small
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.31\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.16cm,rounded=true]{bluebox}
-        {\bfseries Perception delays}\\[5pt]
-        \textbullet\enspace Random latency on ball observations\\[3pt]
-        \textbullet\enspace Random latency on racket observations\\[3pt]
-        \mutedline{Policy must act on stale data}
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.31\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.16cm,rounded=true]{bluebox}
-        {\bfseries Sensor noise}\\[5pt]
-        \textbullet\enspace Position noise per axis\\[3pt]
-        \textbullet\enspace Velocity estimated from delayed samples\\[3pt]
-        \mutedline{No clean ground truth available}
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.31\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.16cm,rounded=true]{bluebox}
-        {\bfseries Actuator dynamics}\\[5pt]
-        \textbullet\enspace PD gains randomised per joint group\\[3pt]
-        \textbullet\enspace Friction and damping scaled randomly\\[3pt]
-        \mutedline{Resampled every episode}
-      \end{beamercolorbox}
-    \end{column}
-  \end{columns}
-
-  \vspace{0.18cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.14cm,rounded=true]{whitebox}
-    \small{\bfseries DR curriculum:} intensity $f$ ramped $0\!\to\!1$ during fine-tuning.
-    At $f{=}0$ the simulator is ideal; at $f{=}1$ it emulates a real perception pipeline.
-  \end{beamercolorbox}
-
-  \navstrip{3}
-\end{frame}
-
-\begin{frame}{Frame Stacking \& Network Surgery}
-  \sectiontag{Stack frames to see through the noise; reuse the pre-trained network to stay stable}
-
-  \small
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.15cm,rounded=true]{warnbox}
-        {\bfseries\color{accentred}Problem}\\[4pt]
-        Delayed, noisy observations: a single snapshot is not enough to infer ball velocity or predict the contact point.
-      \end{beamercolorbox}
-
-      \vspace{0.12cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.15cm,rounded=true]{bluebox}
-        {\bfseries Frame stacking ($n{=}4$)}\\[4pt]
-        Stack 4 observations so the policy can infer velocity from history, even with delayed data.
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.15cm,rounded=true]{bluebox}
-        {\bfseries Network surgery}\\[4pt]
-        Pre-trained weights loaded into the \emph{current-frame} columns only; older columns zero-initialised.\\[6pt]
-        Policy starts from the pre-trained checkpoint and learns to use the history gradually. No instability, no cold restart.
-      \end{beamercolorbox}
-    \end{column}
-  \end{columns}
-
-  \navstrip{3}
-\end{frame}
-
-% ── RESULTS ────────────────────────────────────────────────────────────────────
-
-\begin{frame}{Results}
-  \sectiontag{Success rate and outcome breakdown — 1000 evaluation episodes, seed\,42}
-
-  \scriptsize
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.40\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.13cm,rounded=true]{whitebox}
-        {\bfseries Success rate (\%)}\\[4pt]
-        \renewcommand{\arraystretch}{1.25}
+    \begin{column}{0.42\textwidth}
+      \begin{table}
+        \centering
+        \scriptsize
         \begin{tabular}{lcc}
           \toprule
-          \bfseries Config & \bfseries Nom. & \bfseries DR \\
+          \textbf{Preset} & \textbf{Mode} & \textbf{Steps} \\
           \midrule
-          Joints          & 72.7 & 22.4 \\
-          Cartesian       & \textbf{87.6} & 29.4 \\
-          Joints+DR+FS    & 73.7 & 66.4 \\
-          Cart.+DR+FS     & 67.7 & \textbf{68.0} \\
+          train cartesian & base & 500 K--2.5 M \\
+          train joints & base & 4 M \\
+          cartesian + DR & fine-tune & 5 M \\
+          cartesian + DR + FS & fine-tune & 2 M \\
+          joints + DR & fine-tune & 3 M \\
+          joints + DR + FS & fine-tune & 2 M \\
           \bottomrule
         \end{tabular}
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.56\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.13cm,rounded=true]{bluebox}
-        {\bfseries Outcome breakdown — nominal (\%)}\\[4pt]
-        \renewcommand{\arraystretch}{1.15}
-        \tiny
-        \begin{tabular}{lccccc}
-          \toprule
-          & \textbf{Point} & \textbf{Net+} & \textbf{Cont.} & \textbf{Edge} & \textbf{Miss} \\
-          \midrule
-          Joints        & 72.7 & 6.5 & 16.9 & 1.7 & 2.0 \\
-          Cartesian     & 87.6 & 4.8 &  4.0 & 1.1 & 2.0 \\
-          Jts+DR+FS     & 73.7 & 3.2 & 17.5 & 4.6 & 1.0 \\
-          Cart+DR+FS    & 67.7 & 7.7 & 12.3 & \textcolor{accentred}{10.0} & 1.5 \\
-          \bottomrule
-        \end{tabular}
-        \vspace{2pt}
-        \mutedline{Net+: crossed net, missed table. Cont.: valid hit, no net. Edge: rim foul.}
-      \end{beamercolorbox}
+      \end{table}
     \end{column}
   \end{columns}
+\end{frame}
 
-  \vspace{0.10cm}
-
+\begin{frame}[shrink=5]{Reward function}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.32\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.11cm,rounded=true]{bluebox}
-        {\bfseries Nominal best}\\
-        Cartesian: \textbf{87.6\%}
-      \end{beamercolorbox}
+    \begin{column}{0.44\textwidth}
+      \begin{itemize}
+        \item non-negative milestones
+        \item approach shaping
+        \item flat-face contact bonus
+        \item Gaussian landing reward
+        \item opponent-table point bonus
+        \item implicit penalty for net or out-of-bounds shots
+      \end{itemize}
+      \vspace{0.15cm}
+      \begin{table}
+        \centering
+        \begin{tabular}{lc}
+          \toprule
+          \textbf{Term} & \textbf{Value} \\
+          \midrule
+          $W_A$ & 8 \\
+          $W_C$ & 80 \\
+          $W_L$ & 1000 \\
+          $W_P$ & 250 \\
+          $\sigma$ & 0.603 m \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
     \end{column}
-    \begin{column}{0.32\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.11cm,rounded=true]{bluebox}
-        {\bfseries Without DR}\\
-        both collapse under DR
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.32\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.11cm,rounded=true]{bluebox}
-        {\bfseries With DR+FS}\\
-        restored to 66--68\%
-      \end{beamercolorbox}
+    \begin{column}{0.51\textwidth}
+      \includegraphics[width=\linewidth,height=0.48\textheight,keepaspectratio]{reward_gradient.png}
     \end{column}
   \end{columns}
-
-  \navstrip{4}
 \end{frame}
 
-\begin{frame}{Cartesian — Nominal Diagnostics}
-  \sectiontag{Nominal evaluation — 87.6\% success rate, 1000 episodes, seed\,42}
-  \vspace{-0.10cm}
-  \begin{center}
-    \includegraphics[width=\textwidth,height=0.58\textheight,keepaspectratio]%
-      {diag_sac_cartesian7_ep1000_seed42.png}
-  \end{center}
+\section{DR}
 
-  \navstrip{4}
+\begin{frame}{Domain Randomization}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.46\textwidth}
+      \begin{itemize}
+        \item simulated sim-to-real gap
+        \item asynchronous perception delays
+        \item noise on ball positions
+        \item velocity estimated from noisy history
+        \item randomized PD gains
+        \item randomized friction loss and damping
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \begin{table}
+        \centering
+        \begin{tabular}{lc}
+          \toprule
+          \textbf{Full-DR parameter} & \textbf{Value} \\
+          \midrule
+          ball delay & $\leq 22$ ms \\
+          racket delay & $\leq 14$ ms \\
+          velocity samples & 4 \\
+          sample interval & 8 ms \\
+          position noise & 8 mm \\
+          $k_p$ arm & [450, 550] \\
+          $k_p$ wrist & [45, 55] \\
+          frictionloss & $0.5$--$2.0\times$ \\
+          damping & $0.7$--$1.3\times$ \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
+    \end{column}
+  \end{columns}
 \end{frame}
 
-\begin{frame}{Cartesian — Trajectory Analysis}
-  \sectiontag{Distribution of trajectory features by episode outcome — nominal}
-  \vspace{-0.10cm}
-  \begin{center}
-    \includegraphics[width=\textwidth,height=0.58\textheight,keepaspectratio]%
-      {diag_sac_cartesian7_ep1000_seed42_trajectory_analysis.png}
-  \end{center}
-
-  \navstrip{4}
+\begin{frame}[shrink=5]{Frame Stacking and Network Surgery}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.52\textwidth}
+      \begin{itemize}
+        \item $n_\mathrm{stack}=4$
+        \item Cartesian: 18 $\rightarrow$ 72 dimensions
+        \item Joints: 24 $\rightarrow$ 96 dimensions
+        \item temporal history for perception delays
+        \item velocity and acceleration inference
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{itemize}
+        \item new first layer initialized to zero
+        \item original weights copied to the most recent frame
+        \item past frames ignored at initialization
+        \item initial behavior identical to the base checkpoint
+        \item transferred SAC entropy coefficient
+      \end{itemize}
+      \vspace{0.08cm}
+      \placeholder{weight diagram: single-frame input copied into the most recent frame block, historical columns set to zero}
+    \end{column}
+  \end{columns}
 \end{frame}
 
-\begin{frame}{Cartesian+DR+FS — Under Full DR}
-  \sectiontag{DR fine-tuning with frame stacking recovers to 68.0\%}
-  \vspace{-0.10cm}
-  \begin{center}
-    \includegraphics[width=\textwidth,height=0.58\textheight,keepaspectratio]%
-      {diag_sac_cartesian_fs4_1_ep1000_seed42_dr100_fs4.png}
-  \end{center}
+\section{Results}
 
-  \navstrip{4}
+\begin{frame}{Evaluated Configurations}
+  \begin{table}
+    \centering
+    \begin{tabular}{llll}
+      \toprule
+      \textbf{Config.} & \textbf{Action space} & \textbf{Training} & \textbf{Input} \\
+      \midrule
+      Joints & joint increments & base curriculum & 1 frame \\
+      Cartesian & racket pose increments & base curriculum & 1 frame \\
+      Joints+DR+FS & joint increments & DR fine-tune & 4 frames \\
+      Cartesian+DR+FS & racket pose increments & DR fine-tune & 4 frames \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \vspace{0.25cm}
+  \begin{itemize}
+    \item 1000 episodes per configuration
+    \item fixed seed 42
+    \item nominal and full-DR evaluation
+    \item metrics: success rate, mean return, failure breakdown
+  \end{itemize}
 \end{frame}
 
-\begin{frame}{Joints — Nominal Diagnostics}
-  \sectiontag{Nominal evaluation — 72.7\% success rate, 1000 episodes, seed\,42}
-  \vspace{-0.10cm}
-  \begin{center}
-    \includegraphics[width=\textwidth,height=0.58\textheight,keepaspectratio]%
-      {diag_sac_joints1_ep1000_seed42.png}
-  \end{center}
-
-  \navstrip{4}
+\begin{frame}{Success rate}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \begin{table}
+        \centering
+        \begin{tabular}{lcc}
+          \toprule
+          \textbf{Config.} & \textbf{Nom.} & \textbf{DR} \\
+          \midrule
+          Joints & 72.7 & 22.4 \\
+          Cartesian & \color{Good}\bfseries 87.6 & 29.4 \\
+          Joints+DR+FS & 73.7 & 66.4 \\
+          Cartesian+DR+FS & 67.7 & \color{Good}\bfseries 68.0 \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item Cartesian best under nominal conditions
+        \item base policies brittle under DR
+        \item DR+FS: robustness recovery
+        \item almost no final gap under DR
+        \item nominal cost for Cartesian+DR+FS
+      \end{itemize}
+      \vspace{0.25cm}
+      \metric{+44.0 pp}{DR recovery}{Joints+DR+FS}
+      \hfill
+      \metric{+38.6 pp}{DR recovery}{Cartesian+DR+FS}
+    \end{column}
+  \end{columns}
 \end{frame}
 
-\begin{frame}{Joints+DR+FS — Under Full DR}
-  \sectiontag{Joint-space DR fine-tuning recovers to 66.4\%}
-  \vspace{-0.10cm}
-  \begin{center}
-    \includegraphics[width=\textwidth,height=0.58\textheight,keepaspectratio]%
-      {diag_sac_joints_fs4_1_ep1000_seed42_dr100_fs4.png}
-  \end{center}
-
-  \navstrip{4}
+\begin{frame}{Mean return}
+  \begin{table}
+    \centering
+    \begin{tabular}{lcc}
+      \toprule
+      \textbf{Configuration} & \textbf{Nominal} & \textbf{Full DR} \\
+      \midrule
+      Joints & $1111 \pm 414$ & $506 \pm 512$ \\
+      Cartesian & $\color{Good}{1231 \pm 324}$ & $588 \pm 547$ \\
+      Joints+DR+FS & $1105 \pm 430$ & $\color{Good}{1058 \pm 438}$ \\
+      Cartesian+DR+FS & $1011 \pm 518$ & $1053 \pm 461$ \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \vspace{0.25cm}
+  \begin{itemize}
+    \item returns consistent with success rate
+    \item base policies under DR: reward roughly halved
+    \item DR+FS: DR reward close to nominal
+    \item Joints+DR+FS: robustness with no clear nominal cost
+  \end{itemize}
 \end{frame}
 
-\begin{frame}{Discussion \& Failure Analysis}
-  \sectiontag{What the results tell us}
-
-  \scriptsize
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.12cm,rounded=true]{whitebox}
-    {\bfseries 1 — Cartesian wins nominally}\enspace
-    87.6\% vs 72.7\%. The policy directly controls racket position without learning kinematics. Joints' main failure: valid contacts that don't cross the net (16.9\% vs 4.0\%).
-  \end{beamercolorbox}
-
-  \vspace{0.09cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.12cm,rounded=true]{whitebox}
-    {\bfseries 2 — Both break under DR}\enspace
-    Cartesian $-$58.2\,pp, Joints $-$50.3\,pp. Neither survives perception delays and noise without extra training.
-  \end{beamercolorbox}
-
-  \vspace{0.09cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.12cm,rounded=true]{bluebox}
-    {\bfseries 3 — Frame stacking rescues both}\enspace
-    Cartesian+DR+FS: 68.0\% (+38.6\,pp), Joints+DR+FS: 66.4\% (+44.0\,pp). Works for both action spaces.
-  \end{beamercolorbox}
-
-  \vspace{0.09cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.12cm,rounded=true]{bluebox}
-    {\bfseries 4 — Asymmetric fine-tuning cost}\enspace
-    Joints+DR+FS maintains nominal performance for free; Cartesian+DR+FS trades $-$19.9\,pp nominal for DR robustness\\
-    \mutedline{Cartesian+DR+FS also shows increased edge hits nominally: 10.0\% vs 1.1\% (DR fine-tuning partially compromises contact precision)}
-  \end{beamercolorbox}
-
-  \navstrip{4}
+\begin{frame}{Failure Breakdown}
+  \begin{table}
+    \centering
+    \scriptsize
+    \begin{tabular}{llrrrrrr}
+      \toprule
+      \textbf{Config.} & \textbf{Cond.} & \textbf{Point} & \textbf{Net} & \textbf{Contact} & \textbf{Edge} & \textbf{Arm} & \textbf{Miss} \\
+      \midrule
+      Joints & Nom. & 72.7 & 6.5 & 16.9 & 1.7 & 0.2 & 2.0 \\
+      Joints & DR & 22.4 & 12.1 & 42.4 & 10.8 & 3.4 & 8.9 \\
+      Cartesian & Nom. & 87.6 & 4.8 & 4.0 & 1.1 & 0.5 & 2.0 \\
+      Cartesian & DR & 29.4 & 11.7 & 35.7 & 5.3 & 6.3 & 11.6 \\
+      Joints+DR+FS & Nom. & 73.7 & 3.2 & 17.5 & 4.6 & 0.0 & 1.0 \\
+      Joints+DR+FS & DR & 66.4 & 9.3 & 19.2 & 3.2 & 0.3 & 1.6 \\
+      Cartesian+DR+FS & Nom. & 67.7 & 7.7 & 12.3 & 10.0 & 0.8 & 1.5 \\
+      Cartesian+DR+FS & DR & 68.0 & 11.1 & 15.3 & 2.6 & 0.7 & 2.3 \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \vspace{0.15cm}
+  \begin{itemize}
+    \item Joints: valid contacts, but the ball often stays below the net
+    \item Cartesian+DR+FS nominal: increased edge-hit rate
+    \item DR+FS: misses and arm faults almost always low
+  \end{itemize}
 \end{frame}
 
-% ── CONCLUSIONS ────────────────────────────────────────────────────────────────
+\begin{frame}{Visual Diagnostics}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \includegraphics[width=\linewidth]{diag_sac_cartesian7_ep1000_seed42.png}
+      \vspace{0.1cm}
+      \begin{itemize}
+        \item Cartesian base, nominal
+        \item high landing precision
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \includegraphics[width=\linewidth]{diag_sac_joints_fs4_1_ep1000_seed42_dr100_fs4.png}
+      \vspace{0.1cm}
+      \begin{itemize}
+        \item Joints+DR+FS, full DR
+        \item robustness with temporal history
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Interpretation}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \textbf{\color{Accent}Cartesian}
+      \begin{itemize}
+        \item task-aligned action
+        \item best nominal performance
+        \item lower burden on kinematics learning
+        \item trade-off with DR+FS
+        \item nominal edge hits after fine-tuning
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \textbf{\color{Accent}Joints}
+      \begin{itemize}
+        \item interface close to the actuators
+        \item more complex exploration
+        \item more contacts below the net
+        \item DR fine-tuning with almost no cost
+        \item comparable final robustness
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vspace{0.35cm}
+  \begin{block}{Takeaway}
+    \begin{itemize}
+      \item Cartesian: best nominal performance
+      \item DR+FS: key factor for delays and noise
+      \item action space: different robustness cost
+    \end{itemize}
+  \end{block}
+\end{frame}
+
+\section{Next Steps}
 
 \begin{frame}{Conclusions}
-  \sectiontag{Main takeaways}
-
-  \scriptsize
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.32\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=1.80cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Action space}\\[2pt]
-        Cartesian achieves best nominal performance (87.6\%) thanks to task-aligned representation.
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.32\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=1.80cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries Robustness}\\[2pt]
-        Nominal training alone is not sufficient; both representations collapse under DR without fine-tuning.
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.32\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,ht=1.80cm,dp=0.08cm,sep=0.14cm,rounded=true]{bluebox}
-        {\bfseries DR + FS}\\[2pt]
-        Frame stacking + network surgery restores performance to 66--68\% under full perturbation.
-      \end{beamercolorbox}
-    \end{column}
-  \end{columns}
-
-  \vspace{0.16cm}
-
-  \begin{beamercolorbox}[wd=\textwidth,sep=0.14cm,rounded=true]{whitebox}
-    {\bfseries Key trade-off}\\[2pt]
-    Joints+DR+FS maintains nominal accuracy at no cost;
-    Cartesian+DR+FS trades 19.9\,pp of nominal for comparable DR robustness.
-    The action-space choice influences not just final performance but also the cost of robustness fine-tuning.
-  \end{beamercolorbox}
-
-  \navstrip{5}
+  \begin{itemize}
+    \item custom MuJoCo environment for robotic table tennis
+    \item SAC with difficulty curriculum
+    \item controlled Cartesian vs Joints comparison
+    \item progressive DR over perception and dynamics
+    \item frame stacking initialized with network surgery
+    \item robustness recovery under full DR
+  \end{itemize}
+  \vspace{0.35cm}
+  \begin{table}
+    \centering
+    \begin{tabular}{lll}
+      \toprule
+      \textbf{Result} & \textbf{Configuration} & \textbf{Value} \\
+      \midrule
+      best nominal & Cartesian & 87.6\% \\
+      best full DR & Cartesian+DR+FS & 68.0\% \\
+      lowest nominal DR cost & Joints+DR+FS & +1.0 pp \\
+      largest DR recovery & Joints+DR+FS & +44.0 pp \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
 \end{frame}
 
-% ── FUTURE ─────────────────────────────────────────────────────────────────────
-
-{
-\setbeamertemplate{background canvas}{\futureslidebg}
-
-\begin{frame}{DDPG — Initial Algorithm Attempt}
-  \futuresectiontag{First attempt with DDPG: what went wrong and why we switched}
-
-  \scriptsize
+\begin{frame}{Next Steps}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.13cm,rounded=true]{whitebox}
-        {\bfseries Why DDPG was tried}\\[2pt]
-        Tebbe et al.\ 2021: physical robot, ${<}200$ real episodes\\[2pt]
-        Standard off-policy baseline, well-supported in SB3
-      \end{beamercolorbox}
-
-      \vspace{0.10cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.13cm,rounded=true]{warnbox}
-        {\bfseries\color{accentred}Issues}\\[2pt]
-        \textbf{Exploration:} deterministic policy struggles with sparse hierarchical reward\\[2pt]
-        \textbf{Instability:} critic oscillations; policy collapsed on first contact discovery\\[2pt]
-        \textbf{Convergence:} much slower than SAC on this task
-      \end{beamercolorbox}
+    \begin{column}{0.50\textwidth}
+      \begin{itemize}
+        \item sim-to-sim MuJoCo $\rightarrow$ Gazebo
+        \item ROS 2 bridge already present in the repository
+        \item real vision pipeline
+        \item 3D estimation with stereo or monocular vision + filter
+        \item low-level controller integration
+      \end{itemize}
     \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.13cm,rounded=true]{whitebox}
-        {\bfseries Why SAC was better}\\[2pt]
-        Max-entropy bonus $\alpha\mathcal{H}(\pi)$: broad exploration before specializing\\[2pt]
-        Auto entropy tuning adapts to each training phase\\[2pt]
-        Twin critics: more stable under fast ball dynamics\\[2pt]
-        Stochastic actor: better contact manifold coverage
-      \end{beamercolorbox}
-
-      \vspace{0.10cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.13cm,rounded=true]{whitebox}
-        \mutedline{For sparse rewards like this, entropy-based exploration matters a lot. DDPG's determinism works against it.}
-      \end{beamercolorbox}
+    \begin{column}{0.44\textwidth}
+      \begin{itemize}
+        \item additional shoulder-roll joint
+        \item wider lateral workspace
+        \item fewer awkward postures near the torso
+        \item self-play multi-agent
+        \item adaptive opponent trajectories
+      \end{itemize}
+      \vspace{0.08cm}
+      \placeholder{roadmap: MuJoCo, Gazebo/ROS 2, real perception, physical robot}
     \end{column}
   \end{columns}
-
-  \navstripfuture
 \end{frame}
 
-\begin{frame}{ROS\,2 / Gazebo Bridge}
-  \futuresectiontag{Sim-to-sim transfer — work in progress}
-  \vspace{-0.40cm}
-
-  \begin{tikzpicture}[remember picture,overlay]
-    \node[anchor=north east, inner sep=0.05cm]
-      at ($(current page.north east)+(-0.12cm,-0.05cm)$)
-      {\includegraphics[width=0.54\textwidth,height=0.96\paperheight,keepaspectratio]%
-        {Schema.drawio.png}};
-  \end{tikzpicture}
-
-  \begin{minipage}[t]{0.43\textwidth}
+\begin{frame}{Backup: Repository Architecture}
+  \begin{table}
+    \centering
     \scriptsize
-    \begin{beamercolorbox}[wd=\linewidth,sep=0.10cm,rounded=true]{whitebox}
-      {\bfseries Implemented}\\[1pt]
-      ROS\,2 node: policy actions $\to$ joint targets\\[1pt]
-      Episode reset via service calls\\[1pt]
-      ROS/GZ bridge: poses, contacts, commands\\[1pt]
-      IK layer for task-space commands
-    \end{beamercolorbox}
-
-    \vspace{0.10cm}
-
-    \begin{beamercolorbox}[wd=\linewidth,sep=0.10cm,rounded=true]{warnbox}
-      {\bfseries\color{accentred}Not working yet}\\[1pt]
-      Async timing breaks 50\,Hz control loop\\[1pt]
-      Non-atomic reset disrupts episode steps\\[1pt]
-      Physics gap: contacts differ from MuJoCo\\[1pt]
-      \mutedline{Next: sync stepping + extended DR for Gazebo}
-    \end{beamercolorbox}
-  \end{minipage}
-
-  \navstripfuture
+    \begin{tabular}{lll}
+      \toprule
+      \textbf{Component} & \textbf{Stack} & \textbf{Role} \\
+      \midrule
+      \texttt{ping\_pong\_mujoco/} & Python, MuJoCo, SB3 & RL training \\
+      \texttt{envs/} & Gymnasium & environment and DR \\
+      \texttt{tools/train.py} & CLI presets & train / eval / resume \\
+      \texttt{diagnostics/} & matplotlib & policy analysis \\
+      \texttt{src/pp\_proj/} & ROS 2 Jazzy & bridge and robot nodes \\
+      \texttt{pp\_gazebo\_plugins} & C++ / Gazebo & simulation plugins \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \vspace{0.05cm}
+  \includegraphics[height=0.30\textheight]{Schema.drawio.png}
 \end{frame}
-
-\begin{frame}{Future Development}
-  \futuresectiontag{What's next}
-
-  \scriptsize
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{whitebox}
-        {\bfseries Computer vision pipeline}\\[2pt]
-        Replace ground-truth ball state\\
-        Stereo / monocular depth + Kalman filter\\
-        \mutedline{The DR velocity estimator already uses the right interface, no policy changes needed}
-      \end{beamercolorbox}
-
-      \vspace{0.12cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{whitebox}
-        {\bfseries Kinematic extension (7-DOF)}\\[2pt]
-        Add shoulder roll between shoulder pitch and elbow\\
-        Wider reachable workspace for central trajectories\\
-        \mutedline{Fixes some reachability gaps on central trajectories}
-      \end{beamercolorbox}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{warnbox}
-        {\bfseries Sim-to-real on physical robot}\\[2pt]
-        Integrate policy with low-level joint controller\\
-        Extended DR: compliance, motor current limits, comm.\ jitter\\
-        Validate outside simulation
-      \end{beamercolorbox}
-
-      \vspace{0.12cm}
-
-      \begin{beamercolorbox}[wd=\linewidth,sep=0.14cm,rounded=true]{warnbox}
-        {\bfseries Multi-agent self-play (1v1)}\\[2pt]
-        Two arms on opposite sides\\
-        Adversarially adaptive opponent\\
-        SAC self-play or MADDPG\\
-        \mutedline{Requires only a second arm + match-level reward; current env already supports it}
-      \end{beamercolorbox}
-    \end{column}
-  \end{columns}
-
-  \navstripfuture
-\end{frame}
-
-}
 
 \end{document}
