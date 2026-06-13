@@ -6,6 +6,7 @@
 \usepackage{array}
 \usepackage{graphicx}
 \usepackage{tikz}
+\usetikzlibrary{positioning}
 \usepackage{ragged2e}
 
 \graphicspath{
@@ -32,6 +33,16 @@
 \setbeamertemplate{itemize item}{\color{Accent}\small$\blacktriangleright$}
 \setbeamertemplate{itemize subitem}{\color{AccentSoft}\scriptsize$\bullet$}
 \setbeamertemplate{enumerate item}{\color{Accent}\insertenumlabel.}
+\AtBeginEnvironment{itemize}{%
+  \setlength{\itemsep}{0.68em}%
+  \setlength{\parsep}{0.20em}%
+  \setlength{\parskip}{0pt}%
+}
+\AtBeginEnvironment{enumerate}{%
+  \setlength{\itemsep}{0.68em}%
+  \setlength{\parsep}{0.20em}%
+  \setlength{\parskip}{0pt}%
+}
 
 \setbeamercolor{normal text}{fg=Text,bg=Bg}
 \setbeamercolor{frametitle}{fg=Text,bg=Bg}
@@ -142,117 +153,143 @@
 \begin{frame}[plain]
   \begin{tikzpicture}[remember picture,overlay]
     \fill[Bg] (current page.south west) rectangle (current page.north east);
-    \fill[Accent] ([xshift=0.54cm,yshift=0.58cm]current page.south west)
-      rectangle ([xshift=0.62cm,yshift=-0.58cm]current page.north west);
+    \draw[Accent,line width=1.2pt]
+      ([xshift=1.35cm,yshift=-1.10cm]current page.north west)
+      -- ([xshift=-1.35cm,yshift=-1.10cm]current page.north east);
     \draw[Line,line width=0.5pt]
-      ([xshift=0.93cm,yshift=0.55cm]current page.south west)
-      -- ([xshift=0.93cm,yshift=-0.55cm]current page.north west);
+      ([xshift=1.35cm,yshift=1.05cm]current page.south west)
+      -- ([xshift=-1.35cm,yshift=1.05cm]current page.south east);
   \end{tikzpicture}
-  \vspace{0.12cm}
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.52\textwidth}
-      \vspace{0.22cm}
-      {\color{TitleYellow}\fontsize{24}{28}\selectfont\bfseries
-      Reinforcement Learning\\[-1pt] for a Ping-Pong Robot\par}
-      \vspace{0.32cm}
-      {\color{Text}\normalsize
-      Cartesian vs Joint-Space Control\\
-      with Domain Randomization\par}
-      \vspace{0.48cm}
-      {\color{Muted}\normalsize Emanuele Sanna \quad Marco Silveri\par}
-      \vspace{0.12cm}
-      {\color{Muted}\small Politecnico di Torino\par}
-      \vspace{0.44cm}
-      \begin{tikzpicture}
-        \node[
-          anchor=west,
-          fill=Panel,
-          draw=Line,
-          rounded corners=2pt,
-          inner xsep=7pt,
-          inner ysep=4pt
-        ] at (0,0) {\color{Text}\small MuJoCo};
-        \node[
-          anchor=west,
-          fill=Panel,
-          draw=Line,
-          rounded corners=2pt,
-          inner xsep=7pt,
-          inner ysep=4pt
-        ] at (1.35,0) {\color{Text}\small SAC};
-        \node[
-          anchor=west,
-          fill=Accent,
-          rounded corners=2pt,
-          inner xsep=7pt,
-          inner ysep=4pt
-        ] at (2.18,0) {\color{Bg}\bfseries\small DR+FS};
-      \end{tikzpicture}
-    \end{column}
-    \begin{column}{0.43\textwidth}
-      \vspace{0.28cm}
-      \begin{tikzpicture}
-        \node[inner sep=0pt] (img)
-          {\includegraphics[width=\linewidth,height=0.70\textheight,keepaspectratio]{env_mujoco_screen.png}};
-        \draw[Accent,line width=1.0pt] (img.south west) rectangle (img.north east);
-        \node[
-          anchor=south east,
-          fill=Bg,
-          draw=Line,
-          inner xsep=5pt,
-          inner ysep=3pt
-        ] at ([xshift=-0.08cm,yshift=0.08cm]img.south east)
-          {\color{Muted}\scriptsize MuJoCo simulation};
-      \end{tikzpicture}
-    \end{column}
-  \end{columns}
+  \vspace{1.05cm}
+  \begin{center}
+    {\color{Accent}\fontsize{25}{30}\selectfont\bfseries
+    Reinforcement Learning\\[2pt] for a Ping-Pong Robot\par}
+    \vspace{1.05cm}
+    \begin{tabular}{>{\centering\arraybackslash}p{0.32\textwidth}
+                    >{\centering\arraybackslash}p{0.06\textwidth}
+                    >{\centering\arraybackslash}p{0.32\textwidth}}
+      {\color{Text}\large\bfseries Emanuele Sanna} &
+      {\color{Accent}\rule{0.5pt}{1.2cm}} &
+      {\color{Text}\large\bfseries Marco Silveri} \\
+      {\color{Muted}\small Politecnico di Torino} &&
+      {\color{Muted}\small Politecnico di Torino}
+    \end{tabular}
+  \end{center}
 \end{frame}
 }
 
 \section{Problem}
 
-\begin{frame}{Project Objective}
+\begin{frame}{Why this task?}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.55\textwidth}
+    \begin{column}{0.46\textwidth}
       \begin{itemize}
-        \item RL policy for robotic table tennis
-        \item action-space comparison
-        \item transferability to more realistic simulations
-        \item metrics: success, reward, failure breakdown
+        \item Fast perception-action loop
+        \item Continuous state and action spaces
+        \item Sparse success signal
+        \item Complex ballistics and contact dynamics
+        \item ...it is fun to watch a robot play
       \end{itemize}
-      \vspace{0.25cm}
-      \metric{87.6\%}{best nominal}{Cartesian}
-      \hfill
-      \metric{68.0\%}{best DR}{Cartesian+DR+FS}
     \end{column}
-    \begin{column}{0.38\textwidth}
-      \placeholder{concept diagram: incoming ball, robot, impact point, landing on the opponent's side}
+    \begin{column}{0.48\textwidth}
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (img)
+          {\includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{ping_pong_rackets.png}};
+        \draw[Accent,line width=1pt] (img.south west) rectangle (img.north east);
+      \end{tikzpicture}
     \end{column}
   \end{columns}
 \end{frame}
 
+\begin{frame}{Ping-Pong state machine}
+  {\color{Muted}\small
+  Each episode starts from a randomized ball launch toward the robot court.
+  Boxes show what the ball touches; color shows whether that branch is valid or terminal.}
+
+  \vspace{0.18cm}
+  \centering
+  \begin{tikzpicture}[
+    x=1cm,
+    y=1cm,
+    event/.style={
+      draw=Line,
+      fill=Panel,
+      rounded corners=2pt,
+      minimum width=2.22cm,
+      minimum height=0.43cm,
+      align=center,
+      font=\tiny,
+      text=Text
+    },
+    positive/.style={
+      draw=Accent,
+      fill=Accent,
+      rounded corners=2pt,
+      minimum width=2.08cm,
+      minimum height=0.43cm,
+      align=center,
+      font=\tiny\bfseries,
+      text=Bg
+    },
+    negative/.style={
+      draw=Line,
+      fill=PanelSoft,
+      rounded corners=2pt,
+      minimum width=1.70cm,
+      minimum height=0.38cm,
+      align=center,
+      font=\tiny\bfseries,
+      text=Muted
+    },
+    arrow/.style={->, >=stealth, draw=Accent, line width=0.55pt},
+    badarrow/.style={->, >=stealth, draw=Muted, line width=0.45pt}
+  ]
+    \node[font=\scriptsize\bfseries, text=Accent] at (0,0.58) {Launch};
+    \node[font=\scriptsize\bfseries, text=Accent] at (3.0,0.58) {1st touch};
+    \node[font=\scriptsize\bfseries, text=Accent] at (6.0,0.58) {2nd touch};
+    \node[font=\scriptsize\bfseries, text=Accent] at (9.1,0.58) {3rd touch / outcome};
+
+    \node[event] (launch) at (0,-0.40) {Ball launch};
+
+    \node[positive] (robotbounce) at (3.0,-0.40) {Robot table};
+    \node[negative] (earlyfoul) at (3.0,-1.28) {Racket};
+    \node[negative] (earlymiss) at (3.0,-2.15) {Body};
+
+    \node[positive] (facehit) at (6.0,-0.40) {Racket face};
+    \node[negative] (edgefoul) at (6.0,-1.28) {Body};
+    \node[negative] (doublebounce) at (6.0,-2.15) {Robot table};
+    \node[negative] (notouch) at (6.0,-3.02) {Floor};
+
+    \node[positive] (point) at (9.1,-0.40) {Opponent\\table};
+    \node[negative] (out) at (9.1,-1.28) {Floor};
+    \node[negative] (samehalf) at (9.1,-2.15) {Robot side};
+
+    \draw[arrow] (launch.east) -- (robotbounce.west);
+    \draw[badarrow] (launch.south east) to[out=-22,in=180] (earlyfoul.west);
+    \draw[badarrow] (launch.south east) to[out=-42,in=180] (earlymiss.west);
+
+    \draw[arrow] (robotbounce.east) -- (facehit.west);
+    \draw[badarrow] (robotbounce.east) to[out=-10,in=180] (edgefoul.west);
+    \draw[badarrow] (robotbounce.south east) to[out=-35,in=180] (doublebounce.west);
+    \draw[badarrow] (robotbounce.south east) to[out=-55,in=180] (notouch.west);
+
+    \draw[arrow] (facehit.east) -- (point.west);
+    \draw[badarrow] (facehit.east) to[out=-16,in=180] (out.west);
+    \draw[badarrow] (facehit.south east) to[out=-40,in=180] (samehalf.west);
+
+    \node[positive, minimum width=0.42cm, minimum height=0.24cm] at (7.60,-3.18) {};
+    \node[anchor=west, font=\tiny, text=Muted] at (7.88,-3.18) {valid / point path};
+    \node[negative, minimum width=0.42cm, minimum height=0.24cm] at (7.60,-3.58) {};
+    \node[anchor=west, font=\tiny, text=Muted] at (7.88,-3.58) {terminal negative outcome};
+  \end{tikzpicture}
+\end{frame}
+
 \begin{frame}{Experimental Questions}
   \begin{itemize}
-    \item Cartesian space vs joint space
-    \item nominal performance vs robustness
-    \item effect of perception delays and noise
-    \item frame stacking as temporal memory
-    \item robustness cost under nominal conditions
+    \item Feasibility of RL for a ping-pong robot
+    \item Action space comparison
+    \item Sim-to-real propaedeutic
   \end{itemize}
-  \vspace{0.35cm}
-  \begin{table}
-    \centering
-    \begin{tabular}{lll}
-      \toprule
-      \textbf{Axis} & \textbf{Alternative A} & \textbf{Alternative B} \\
-      \midrule
-      Action & $\Delta q$ & $\Delta$ racket pose \\
-      Observation & single frame & 4 frames \\
-      Environment & nominal & full DR \\
-      Training & base curriculum & fine-tuning DR \\
-      \bottomrule
-    \end{tabular}
-  \end{table}
 \end{frame}
 
 \section{Environment}
@@ -262,10 +299,8 @@
     \begin{column}{0.46\textwidth}
       \begin{itemize}
         \item 6-DOF anthropomorphic arm
-        \item waist, shoulder, elbow
         \item spherical wrist with roll/pitch/yaw
         \item cylindrical racket on the end-effector
-        \item base behind the table, on the centerline
       \end{itemize}
       \vspace{0.2cm}
       \begin{table}
@@ -284,7 +319,12 @@
       \end{table}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \includegraphics[width=\linewidth]{env_mujoco_screen.png}
+      \centering
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (mujoco)
+          {\includegraphics[width=0.92\linewidth]{env_mujoco_screen.png}};
+        \draw[Accent,line width=1pt] (mujoco.south west) rectangle (mujoco.north east);
+      \end{tikzpicture}
     \end{column}
   \end{columns}
 \end{frame}
@@ -293,36 +333,21 @@
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.52\textwidth}
       \begin{itemize}
-        \item launch from the opponent's side
-        \item target landing on the robot's side
-        \item analytically computed initial velocity
-        \item trajectories filtered if they do not clear the net
-        \item curriculum over difficulty $d$
+        \item Initial position on the opponent's side
+        \item Target on the robot's side
+        \item Flight time and spin
+        \item Curriculum over difficulty $d$
       \end{itemize}
-      \vspace{0.15cm}
-      {\small
-      \[
-        \begin{aligned}
-          v_x&=\frac{x_T-x_0}{t} &
-          v_y&=\frac{y_T-y_0}{t} \\
-          v_z&=\frac{z_T-z_0}{t}+\frac{1}{2}gt
-        \end{aligned}
-      \]}
-    \end{column}
-    \begin{column}{0.40\textwidth}
-      \begin{table}
-        \centering
-        \scriptsize
-        \begin{tabular}{lcc}
+    \begin{tabular}{lcc}
           \toprule
           & \textbf{$d=0$} & \textbf{$d=1$} \\
           \midrule
           flight time & 0.55--0.65 s & 0.35--0.65 s \\
           spin max & 5 rad/s & 25 rad/s \\
-          trajectories & slow & full range \\
           \bottomrule
-        \end{tabular}
-      \end{table}
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.40\textwidth}
       \vspace{0.2cm}
       \placeholder{3D plot: family of ball trajectories with increasing difficulty}
     \end{column}
@@ -330,38 +355,46 @@
 \end{frame}
 
 \begin{frame}{Observations and Actions}
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.49\textwidth}
-      \textbf{\color{Accent}Observation}
-      \begin{itemize}
-        \item ball: position, velocity
-        \item racket: position, RPY
-        \item racket: linear and angular velocity
-        \item 18 dimensions in Cartesian mode
-        \item 24 dimensions in joint-space mode
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.49\textwidth}
-      \textbf{\color{Accent}Action}
-      \begin{itemize}
-        \item $a \in [-1,1]^6$
-        \item Cartesian: $\Delta x,\Delta y,\Delta z,\Delta r,\Delta p,\Delta y$
-        \item joint-space: $\Delta q_1,\ldots,\Delta q_6$
-        \item workspace or joint-limit clipping
-        \item PD position servo
-      \end{itemize}
-    \end{column}
-  \end{columns}
-  \vspace{0.25cm}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.28}
+  \setlength{\tabcolsep}{4pt}
   \begin{table}
     \centering
-    \begin{tabular}{lcccc}
+    \begin{tabular}{p{0.17\textwidth}p{0.37\textwidth}p{0.37\textwidth}}
       \toprule
-      \textbf{Group} & $k_p$ & $k_d$ & $q_\mathrm{lim}$ & $|\Delta q|_\mathrm{max}$ \\
+      &
+      \textbf{\color{Accent}Cartesian space} &
+      \textbf{\color{Accent}Joint space} \\
       \midrule
-      arm & 500 & 30 & $[-\pi,\pi]$ & 0.20 rad \\
-      wrist & 50 & 8 & $[-1.6,1.6]$ & 0.20 rad \\
-      Cartesian & \multicolumn{4}{c}{$|\Delta p|_\mathrm{max}=0.14$ m,\quad $|\Delta\theta|_\mathrm{max}=0.20$ rad} \\
+      \textbf{\color{Accent}Observation} &
+      \begin{tabular}[t]{@{}l@{}}
+        Ball position and velocity \\
+        Racket position and RPY \\
+        Racket linear and angular velocity \\
+        \textbf{18 dimensions}
+      \end{tabular}
+      &
+      \begin{tabular}[t]{@{}l@{}}
+        Ball position and velocity \\
+        Racket position and RPY \\
+        Racket linear and angular velocity \\
+        Joint positions and velocities \\
+        \textbf{24 dimensions}
+      \end{tabular}
+      \\
+      \addlinespace[0.55em]
+      \textbf{\color{Accent}Action} &
+      \begin{tabular}[t]{@{}l@{}}
+        Desired racket pose $\Delta$ \\
+        Analytical IK \\
+        \textbf{6 dimensions}
+      \end{tabular}
+      &
+      \begin{tabular}[t]{@{}l@{}}
+        Desired joint $\Delta$ \\
+        \textbf{6 dimensions}
+      \end{tabular}
+      \\
       \bottomrule
     \end{tabular}
   \end{table}
@@ -371,15 +404,19 @@
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.52\textwidth}
       \begin{itemize}
-        \item decoupling through the spherical wrist
-        \item position subproblem: waist, shoulder, elbow
-        \item wrist-center back-projection
-        \item orientation subproblem: wrist roll, pitch, yaw
-        \item task-space actions without numerical IK
+        \item Decoupling through the spherical wrist
+        \item Position subproblem: waist, shoulder, elbow
+        \item Wrist-center back-projection
+        \item Orientation subproblem: wrist roll, pitch, yaw
       \end{itemize}
     \end{column}
-    \begin{column}{0.40\textwidth}
-      \includegraphics[height=0.68\textheight]{Schema.drawio.png}
+    \begin{column}{0.42\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (ik)
+          {\includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{ik.png}};
+        \draw[Accent,line width=1pt] (ik.south west) rectangle (ik.north east);
+      \end{tikzpicture}
     \end{column}
   \end{columns}
 \end{frame}
@@ -390,12 +427,13 @@
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.44\textwidth}
       \begin{itemize}
-        \item Soft Actor-Critic
-        \item stochastic actor
-        \item twin Q-functions
-        \item automatic entropy tuning
-        \item VecNormalize for observations and rewards
-        \item 8 parallel environments
+        \item Continuous-control policy
+        \item Exploration through entropy maximization
+        \item Stable value estimates with twin Q-functions
+        \item Automatic entropy-temperature tuning
+        \item Off-policy uncorrelated sample reuse
+        \item Normalized observations and rewards
+        \item Parallel rollouts for faster data collection
       \end{itemize}
     \end{column}
     \begin{column}{0.52\textwidth}
@@ -412,6 +450,8 @@
           replay buffer & 500 K \\
           learning rate & $3\cdot10^{-4}$ / $10^{-4}$ \\
           evaluation & 1000 episodes, seed 42 \\
+          entropy coefficient & auto \\
+          $n_{\mathrm{env}}$ & 8 \\
           \bottomrule
         \end{tabular}
       \end{table}
