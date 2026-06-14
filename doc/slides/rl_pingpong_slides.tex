@@ -517,12 +517,20 @@
 
 \begin{frame}{Edge contact}
   \centering
-  \includegraphics[width=\linewidth,height=0.78\textheight,keepaspectratio]{edge_contact_plot_v1_45deg_ts1ms.png}
+  \begin{tikzpicture}
+    \node[inner sep=0pt] (edgecontact)
+      {\includegraphics[width=\linewidth,height=0.78\textheight,keepaspectratio]{edge_contact_plot_v1_45deg_ts1ms.png}};
+    \draw[Accent,line width=1.4pt] (edgecontact.south west) rectangle (edgecontact.north east);
+  \end{tikzpicture}
 \end{frame}
 
 \begin{frame}{Reward gradient}
   \centering
-  \includegraphics[width=\linewidth,height=0.78\textheight,keepaspectratio]{reward_gradient.png}
+  \begin{tikzpicture}
+    \node[inner sep=0pt] (rewardgradient)
+      {\includegraphics[width=\linewidth,height=0.78\textheight,keepaspectratio]{reward_gradient.png}};
+    \draw[Accent,line width=1.4pt] (rewardgradient.south west) rectangle (rewardgradient.north east);
+  \end{tikzpicture}
 \end{frame}
 
 \section{DR}

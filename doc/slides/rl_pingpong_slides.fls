@@ -1,7 +1,7 @@
 PWD /mnt/storage/Documents/ping-pong-robot-RL/doc/slides
 INPUT /usr/share/texmf-dist/web2c/texmf.cnf
 INPUT /var/lib/texmf/web2c/pdftex/pdflatex.fmt
-INPUT rl_pingpong_slides.tex
+INPUT /home/marco/Storage/Documents/ping-pong-robot-RL/doc/slides/rl_pingpong_slides.tex
 OUTPUT rl_pingpong_slides.log
 INPUT /usr/share/texmf-dist/tex/latex/beamer/beamer.cls
 INPUT /usr/share/texmf-dist/tex/latex/beamer/beamer.cls
