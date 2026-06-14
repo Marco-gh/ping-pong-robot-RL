@@ -355,13 +355,15 @@
         \item Flight time and spin
         \item Curriculum over difficulty $d$
       \end{itemize}
-    \begin{tabular}{lcc}
-          \toprule
-          & \textbf{$d=0$} & \textbf{$d=1$} \\
-          \midrule
-          flight time & 0.55--0.65 s & 0.35--0.65 s \\
-          spin max & 5 rad/s & 25 rad/s \\
-          \bottomrule
+      \vspace{0.3cm}
+      \centering
+      \begin{tabular}{lcc}
+        \toprule
+        & \textbf{$d=0$} & \textbf{$d=1$} \\
+        \midrule
+        flight time & 0.55--0.65 s & 0.35--0.65 s \\
+        spin max & 5 rad/s & 25 rad/s \\
+        \bottomrule
       \end{tabular}
     \end{column}
     \begin{column}{0.48\textwidth}
@@ -550,7 +552,7 @@
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.46\textwidth}
       \begin{itemize}
-        \item Asynchronous sensor reads and agent observations
+        \item Asynchronous sensor readings and agent observations
         \item Sensor processing delays
         \item Noisy ball position measurements
         \item Ball velocity estimated from position buffer
@@ -558,7 +560,7 @@
         \item Randomized friction loss and damping
       \end{itemize}
     \end{column}
-    \begin{column}{0.78\textwidth}
+    \begin{column}{0.50\textwidth}
       \begin{table}
         \centering
         \begin{tabular}{lc}
@@ -567,10 +569,13 @@
           \midrule
           Ball observation delay & $\leq 22$ ms \\
           Racket-state delay & $\leq 14$ ms \\
-          Ball sample interval & 8 ms \\
-          Ball position noise & 8 mm \\
+          Velocity sample interval & 8 ms \\
+          Velocity samples & 4 \\
+          Ball position noise $\sigma$ & 8 mm \\
           $k_p$ arm & [450, 550] \\
+          $k_d$ arm & [27, 33] \\
           $k_p$ wrist & [45, 55] \\
+          $k_d$ wrist & [7.2, 8.8] \\
           \bottomrule
         \end{tabular}
       \end{table}
