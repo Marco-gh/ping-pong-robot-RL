@@ -49,17 +49,19 @@
 \headcommand {\beamer@framepages {17}{17}}
 \headcommand {\slideentry {5}{0}{4}{18/18}{}{0}}
 \headcommand {\beamer@framepages {18}{18}}
-\headcommand {\beamer@sectionpages {15}{18}}
-\headcommand {\beamer@subsectionpages {15}{18}}
-\headcommand {\sectionentry {6}{Next Steps}{19}{Next Steps}{0}}
-\headcommand {\slideentry {6}{0}{1}{19/19}{}{0}}
+\headcommand {\slideentry {5}{0}{5}{19/19}{}{0}}
 \headcommand {\beamer@framepages {19}{19}}
-\headcommand {\slideentry {6}{0}{2}{20/20}{}{0}}
+\headcommand {\beamer@sectionpages {15}{19}}
+\headcommand {\beamer@subsectionpages {15}{19}}
+\headcommand {\sectionentry {6}{Next Steps}{20}{Next Steps}{0}}
+\headcommand {\slideentry {6}{0}{1}{20/20}{}{0}}
 \headcommand {\beamer@framepages {20}{20}}
-\headcommand {\slideentry {6}{0}{3}{21/21}{}{0}}
+\headcommand {\slideentry {6}{0}{2}{21/21}{}{0}}
 \headcommand {\beamer@framepages {21}{21}}
-\headcommand {\beamer@partpages {1}{21}}
-\headcommand {\beamer@subsectionpages {19}{21}}
-\headcommand {\beamer@sectionpages {19}{21}}
-\headcommand {\beamer@documentpages {21}}
-\headcommand {\gdef \inserttotalframenumber {21}}
+\headcommand {\slideentry {6}{0}{3}{22/22}{}{0}}
+\headcommand {\beamer@framepages {22}{22}}
+\headcommand {\beamer@partpages {1}{22}}
+\headcommand {\beamer@subsectionpages {20}{22}}
+\headcommand {\beamer@sectionpages {20}{22}}
+\headcommand {\beamer@documentpages {22}}
+\headcommand {\gdef \inserttotalframenumber {22}}

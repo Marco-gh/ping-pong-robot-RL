@@ -1,0 +1,674 @@
+% ─────────────────────────────────────────────────────────────────────────────
+%  Ping-Pong Robot RL — Beamer presentation
+%  Dark theme (dark-gray background, white text, Claude-orange accents)
+% ─────────────────────────────────────────────────────────────────────────────
+\documentclass[aspectratio=169]{beamer}
+
+% ─── Color palette ────────────────────────────────────────────────────────────
+\definecolor{bg}{RGB}{28,28,28}           % main dark background
+\definecolor{panel}{RGB}{44,44,44}        % slightly lighter surfaces
+\definecolor{accent}{RGB}{230,132,28}     % Claude orange
+\definecolor{txtmain}{RGB}{238,238,238}   % near-white body text
+\definecolor{txtdim}{RGB}{150,150,150}    % dimmed text / captions
+
+% ─── Base theme ───────────────────────────────────────────────────────────────
+\usetheme{default}
+\useinnertheme{rectangles}
+
+\setbeamercolor{background canvas}{bg=bg}
+\setbeamercolor{normal text}{fg=txtmain,bg=bg}
+\setbeamercolor{structure}{fg=accent}
+
+\setbeamercolor{frametitle}{fg=accent,bg=panel}
+\setbeamercolor{framesubtitle}{fg=txtdim,bg=panel}
+
+\setbeamercolor{title}{fg=accent,bg=bg}
+\setbeamercolor{subtitle}{fg=txtdim,bg=bg}
+\setbeamercolor{author}{fg=txtmain,bg=bg}
+\setbeamercolor{institute}{fg=txtdim,bg=bg}
+\setbeamercolor{date}{fg=txtdim,bg=bg}
+
+\setbeamercolor{itemize item}{fg=accent}
+\setbeamercolor{itemize subitem}{fg=txtdim}
+\setbeamercolor{itemize subsubitem}{fg=txtdim}
+\setbeamercolor{enumerate item}{fg=accent}
+\setbeamercolor{enumerate subitem}{fg=txtdim}
+\setbeamercolor{alerted text}{fg=accent}
+
+\setbeamercolor{block title}{fg=accent,bg=panel}
+\setbeamercolor{block body}{fg=txtmain,bg=panel}
+\setbeamercolor{block title alerted}{fg=bg,bg=accent}
+\setbeamercolor{block body alerted}{fg=txtmain,bg=panel}
+
+% section navigation bar colors
+\setbeamercolor{section in head/foot}{fg=accent,bg=panel}
+\setbeamercolor{section in head/foot shaded}{fg=txtdim,bg=panel}
+
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamerfont{title}{size=\LARGE,series=\bfseries}
+\setbeamerfont{section in head/foot}{size=\tiny,series=\bfseries}
+\setbeamerfont{block title}{size=\small,series=\bfseries}
+
+% ─── Item bullets ─────────────────────────────────────────────────────────────
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\small\textbullet}
+\setbeamertemplate{itemize subitem}{\small{--}}
+\setbeamertemplate{itemize subsubitem}{\tiny{$\circ$}}
+\setbeamertemplate{enumerate item}{\color{accent}\bfseries\insertenumlabel.}
+
+% ─── Headline: section progress bar ───────────────────────────────────────────
+\setbeamertemplate{headline}{%
+  \begin{beamercolorbox}[wd=\paperwidth,ht=2.75ex,dp=1.25ex,center]{panel}%
+    \insertsectionnavigationhorizontal{\paperwidth}{\hskip1.5em}{\hskip1.5em}%
+  \end{beamercolorbox}%
+  {\color{accent}\rule{\paperwidth}{0.6pt}}%
+}
+
+% ─── Footline ─────────────────────────────────────────────────────────────────
+\setbeamertemplate{footline}{%
+  {\color{accent!50}\rule{\paperwidth}{0.4pt}}%
+  \begin{beamercolorbox}[wd=\paperwidth,ht=2.25ex,dp=1.0ex,
+      leftskip=1.5em,rightskip=1.5em]{panel}%
+    \color{txtdim}\scriptsize Sanna \& Silveri --- Ping-Pong Robot RL%
+    \hfill%
+    \color{accent}\scriptsize\insertframenumber\,/\,\inserttotalframenumber%
+  \end{beamercolorbox}%
+}
+
+% ─── Packages ─────────────────────────────────────────────────────────────────
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{colortbl}
+
+\graphicspath{
+  {../assets/images/}
+  {../generated/diagnostics/}
+  {../assets/diagrams/}
+}
+
+% ─── Helpers ──────────────────────────────────────────────────────────────────
+\newcommand{\hl}[1]{\textcolor{accent}{\textbf{#1}}}
+\newcommand{\dimtext}[1]{\textcolor{txtdim}{\small #1}}
+% colored header row for tables
+\newcommand{\theadrow}{\rowcolor{panel}}
+
+% ─── Metadata ─────────────────────────────────────────────────────────────────
+\title{Joint Space vs.\ Cartesian Space\\[0.2em]
+  for RL of a Ping-Pong Robot with Domain Randomization}
+\subtitle{Reinforcement Learning for Robotic Manipulation}
+\author{Emanuele Sanna \quad Marco Silveri}
+\institute{Politecnico di Torino}
+\date{2025}
+
+% =============================================================================
+\begin{document}
+
+% ─── TITLE ───────────────────────────────────────────────────────────────────
+\begin{frame}[plain]
+  \vspace{2em}
+  \titlepage
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\begin{frame}{Motivation \& Problem Statement}
+  \begin{columns}[T]
+    \begin{column}{0.54\textwidth}
+      \textbf{Why table tennis as a benchmark?}
+      \begin{itemize}
+        \item Fast, precise racket positioning under tight time budget
+        \item Ball flight $\approx 0.35$--$0.65$\,s → hard deadline
+        \item Exposes both action-space design and robustness challenges
+      \end{itemize}
+      \vspace{0.8em}
+      \textbf{Key open questions}
+      \begin{itemize}
+        \item \alert{Joint space} vs.\ \alert{Cartesian space} for policy control?
+        \item How to bridge the simulation-to-reality gap?
+        \item Role of temporal observation history for robustness?
+      \end{itemize}
+      \vspace{0.8em}
+      \textbf{Setup}
+      \begin{itemize}
+        \item 6-DOF robotic arm in MuJoCo
+        \item Soft Actor-Critic (SAC) with progressive Domain Randomization
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \begin{figure}
+        \centering
+        \includegraphics[width=\textwidth]{Screenshot.png}
+        \caption{\dimtext{6-DOF arm in the MuJoCo ping-pong simulation}}
+      \end{figure}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Contributions}
+  \begin{enumerate}
+    \setlength\itemsep{0.8em}
+    \item \textbf{Custom MuJoCo ping-pong environment}
+      \begin{itemize}
+        \item 6-DOF anthropomorphic manipulator equipped with a racket
+        \item Analytical IK, parameterized ball trajectory, progressive DR module
+        \item Covers: perception delays, measurement noise, actuator variability
+      \end{itemize}
+    \item \textbf{Controlled action-space comparison}
+      \begin{itemize}
+        \item Unified training protocol for Joint-space and Cartesian-space policies
+        \item Curriculum-based base training followed by DR fine-tuning
+      \end{itemize}
+    \item \textbf{Frame stacking + network surgery}
+      \begin{itemize}
+        \item Weight-transfer procedure: initialize 4-frame policy from pre-trained checkpoint
+        \item Temporal history compensates perception delays introduced by DR
+      \end{itemize}
+  \end{enumerate}
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Related Work}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\begin{frame}{Related Work}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{RL for robotic table tennis}
+      \begin{itemize}
+        \item \alert{Gao et al.\ (2020)} — evolutionary search; randomized delays \& latencies
+        \item \alert{Tebbe et al.\ (2021)} — DDPG on real robot; $<200$ episodes
+        \item \alert{Ding et al.\ (2022)} — 8-frame stacking replaces ball velocity; sub-cm accuracy
+      \end{itemize}
+      \vspace{0.6em}
+      \textbf{Sim-to-real \& domain randomization}
+      \begin{itemize}
+        \item \alert{Tobin et al.\ (2017)} — DR for sim-to-real with physical parameter perturbation
+        \item \alert{Haarnoja et al.\ (2018)} — observation stacking for non-Markovian delays in locomotion
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Action space selection}
+      \begin{itemize}
+        \item \alert{Varin et al.\ (2019)} — task-space impedance consistently improves sample efficiency
+        \item Geometric alignment with task reward is key
+      \end{itemize}
+      \vspace{0.6em}
+      \textbf{Gap addressed by this work}
+      \begin{itemize}
+        \item No controlled joint vs.\ Cartesian comparison in table tennis
+        \item Combined effect of DR strategy + action space: unexplored
+        \item Frame stacking applied via structured weight transfer
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Environment}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\begin{frame}{Robot \& Scene}
+  \begin{columns}[T]
+    \begin{column}{0.54\textwidth}
+      \textbf{6-DOF kinematic chain}
+      \begin{itemize}
+        \item \alert{Waist} — rotates whole arm toward impact point
+        \item \alert{Shoulder \& Elbow} — 2 planar pitch joints, 0.70\,m links
+        \item \alert{Spherical Wrist} (roll/pitch/yaw, intersecting axes) — decouples racket orientation from arm pose
+      \end{itemize}
+      \vspace{0.5em}
+      \textbf{Scene \& physics}
+      \begin{itemize}
+        \item Table: $2.74 \times 1.525$\,m at $0.76$\,m height
+        \item Physics: \alert{1000\,Hz}; policy queried at \alert{50\,Hz}
+        \item Ball launched analytically from opponent's half
+        \item \alert{Difficulty} $d\in[0,1]$ parameterizes trajectory distribution
+      \end{itemize}
+      \vspace{0.5em}
+      \begin{tabular}{lcc}
+        \toprule
+         & $d=0$ (easy) & $d=1$ (full) \\
+        \midrule
+        Flight time (s) & $[0.55,0.65]$ & $[0.35,0.65]$ \\
+        Max spin (rad/s) & 5 & 25 \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \centering
+      \includegraphics[width=0.95\textwidth]{Screenshot.png}
+
+      \vspace{0.5em}
+      % ── Placeholder: architecture diagram ─────────────────────────────────
+      \begin{block}{\small Placeholder}
+        \dimtext{Kinematic chain diagram: waist → shoulder → elbow → spherical wrist → racket, with joint axes and link lengths labelled.}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Observation \& Action Spaces}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Observation} (base: 18-dim)
+      \begin{itemize}
+        \item Ball position + velocity (3+3)
+        \item Racket position + RPY + linear/angular vel.\ (3+3+3+3)
+        \item Joint mode: +6 joint angles → 24-dim
+        \item Frame stacking $\times 4$: \alert{72-dim} (Cart.) / \alert{96-dim} (Joint)
+      \end{itemize}
+      \vspace{0.6em}
+      \textbf{Analytical IK (Cartesian mode)}
+      \begin{itemize}
+        \item Spherical wrist → \alert{3+3 DOF decoupling}
+        \item Position: waist aligns, shoulder/elbow solved in vertical plane
+        \item Orientation: residual Euler decomposition for wrist
+        \item Closed-form — no numerical iteration
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Action} $a \in [-1,1]^6$ → denormalized at runtime
+      \vspace{0.3em}
+
+      \begin{block}{Cartesian mode}
+        $[\Delta x,\; \Delta y,\; \Delta z,\; \Delta\text{roll},\; \Delta\text{pitch},\; \Delta\text{yaw}]$\\[0.2em]
+        \small Max: 0.14\,m / 0.20\,rad per control step
+      \end{block}
+      \vspace{0.3em}
+      \begin{block}{Joint-space mode}
+        $[\Delta q_\text{waist},\; \Delta q_\text{shoulder},\; \ldots,\; \Delta q_{z\text{-wrist}}]$\\[0.2em]
+        \small Max: 0.20\,rad per control step
+      \end{block}
+      \vspace{0.4em}
+      \textbf{Low-level controller: PD position servo}
+      \begin{itemize}
+        \item Arm: $k_p=500$,\; $k_d=30$
+        \item Wrist: $k_p=50$,\; $k_d=8$
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Learning}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\begin{frame}{SAC \& Training Hyperparameters}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \textbf{Soft Actor-Critic (SAC)}
+      \begin{itemize}
+        \item Off-policy, maximum-entropy actor-critic
+        \item Stochastic actor + twin Q-networks
+        \item Automatic entropy coefficient $\alpha$ tuning
+        \item Stable-Baselines3 implementation
+        \item \alert{VecNormalize}: online obs.\ \& reward normalization
+        \item \alert{8 parallel} training environments
+        \item Best checkpoint: evaluation success rate (1\,000 eps)
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \begin{tabular}{lc}
+        \toprule
+        Hyperparameter & Value \\
+        \midrule
+        Architecture & MLP $[400,300]$ \\
+        $\alpha$ (entropy coeff.) & auto \\
+        Discount $\gamma$ & 0.99 \\
+        Soft update $\tau$ & 0.005 \\
+        Batch size & 512 \\
+        Replay buffer & 500\,K \\
+        Learning rate $\eta$ & $3{\times}10^{-4}$ \\
+        \quad (DR+FS fine-tune) & $1{\times}10^{-4}$ \\
+        Gradient steps & match rollout \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Training Pipeline}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Phase 1 — Base training (curriculum)}
+      \begin{itemize}
+        \item From scratch, no DR
+        \item Difficulty $d$: $0 \xrightarrow{\text{linear}} 1$
+        \item Cartesian: $\sim 2.5$\,M env steps
+        \item Joint-space: $\sim 4$\,M steps (harder exploration)
+        \item Select checkpoint by evaluation success rate
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Phase 2 — DR fine-tuning + frame stacking}
+      \begin{itemize}
+        \item Load base best checkpoint
+        \item DR factor $f$: $0 \xrightarrow{\text{gradual}} 1$
+        \item Add $n_\text{stack}=4$ frames → $4\times$ input size
+        \item \alert{Network surgery} initialization:
+          \begin{itemize}
+            \item New first layer weights $\leftarrow 0$
+            \item Recent-frame columns $\leftarrow$ original weights
+            \item Older-frame columns learned during fine-tune
+          \end{itemize}
+        \item Transfer entropy coefficient $\alpha$
+      \end{itemize}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.6em}
+  \begin{block}{Why frame stacking?}
+    Delayed observations → non-Markovian state. A 4-frame history lets the policy infer ball velocity and acceleration from position history instead of relying on stale instantaneous estimates.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Reward Function}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Milestone hierarchy (non-negative, additive)}
+      \begin{itemize}
+        \item \alert{Approach $W_A$} — dense gradient toward ball (one-sided)
+        \item \alert{Contact $W_C$} — flat-face hit bonus; rim contact $= 0$
+        \item \alert{Landing $W_L \cdot e^{-d_\text{miss}/\sigma}$} — smooth Gaussian toward opponent table
+        \item \alert{Point $W_P$} — discrete bonus for landing on opponent table
+      \end{itemize}
+      \vspace{0.5em}
+      \begin{tabular}{llc}
+        \toprule
+        Symbol & Description & Value \\
+        \midrule
+        $W_A$ & Approach weight/m & 8 \\
+        $W_C$ & Contact bonus & 80 \\
+        $W_L$ & Landing Gauss.\ weight & 1000 \\
+        $W_P$ & Point bonus & 250 \\
+        $\sigma$ & Landing std.\ dev. & 0.603\,m \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \centering
+      \includegraphics[width=\textwidth]{reward_gradient.png}
+      \vspace{0.2em}
+      \dimtext{Reward as a function of ball landing position on the table. The Gaussian term $W_L e^{-d/\sigma}$ provides a smooth gradient; $W_P$ adds a discrete jump for in-table landings.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Domain Randomization (DR)}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      \textbf{Perturbation categories}
+      \begin{itemize}
+        \item \alert{Delayed observations} — emulates async ROS/Gazebo pipeline
+          \begin{itemize}
+            \item Ball: sampling + receive delay $\leq 22$\,ms
+            \item Racket: encoder-like delay $\leq 14$\,ms
+          \end{itemize}
+        \item \alert{Velocity estimation} — least-squares over 4 noisy positions (not instantaneous)
+        \item \alert{Position noise} — Gaussian $\sigma_\text{pos}=8$\,mm per axis
+        \item \alert{Actuator variability} — $k_p$, $k_d$, frictionloss, damping
+      \end{itemize}
+      \vspace{0.5em}
+      \textbf{DR curriculum}
+      \begin{itemize}
+        \item Scalar factor $f\in[0,1]$ scales all perturbations
+        \item $f=0$: nominal MuJoCo; $f=1$: full perturbation
+        \item Ramped $0\to1$ during fine-tuning phase
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{tabular}{lc}
+        \toprule
+        Parameter & Value at $f=1$ \\
+        \midrule
+        Ball total delay & $\leq 22$\,ms \\
+        Racket total delay & $\leq 14$\,ms \\
+        Velocity samples $N$ & 4 (at 8\,ms intervals) \\
+        Position noise $\sigma$ & 8\,mm \\
+        \midrule
+        $k_p^\text{arm}$ & $\mathcal{U}[450,550]$ \\
+        $k_d^\text{arm}$ & $\mathcal{U}[27,33]$ \\
+        $k_p^\text{wrist}$ & $\mathcal{U}[45,55]$ \\
+        $k_d^\text{wrist}$ & $\mathcal{U}[7.2,8.8]$ \\
+        Frictionloss scale & $\mathcal{U}[0.5,2.0]$ \\
+        Damping scale & $\mathcal{U}[0.7,1.3]$ \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Results}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\begin{frame}{Evaluated Configurations}
+  \begin{table}
+    \centering
+    \begin{tabular}{p{3.0cm} p{3.8cm} p{1.5cm} p{2.0cm}}
+      \toprule
+      \textbf{Config} & \textbf{Action space} & \textbf{DR} & \textbf{Frame stack} \\
+      \midrule
+      \alert{Joints}           & Joint angle increments & No & No \\[0.3em]
+      \alert{Cartesian}        & Racket pose incr.\ + IK & No & No \\[0.3em]
+      \alert{Joints+DR+FS}     & Joint angle increments & $f: 0\!\to\!1$ & $n{=}4$ \\[0.3em]
+      \alert{Cartesian+DR+FS}  & Racket pose incr.\ + IK & $f: 0\!\to\!1$ & $n{=}4$ \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+
+  \vspace{0.8em}
+  \textbf{Evaluation protocol}
+  \begin{itemize}
+    \item 1\,000 episodes, fixed random seed (42), 4--8 parallel envs
+    \item Two conditions: \alert{Nominal} (no DR, ground-truth obs.) \& \alert{Full DR} ($f=1$)
+    \item Metrics: success rate, mean episode return, failure-category breakdown
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Success Rate \& Episode Return}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \textbf{Success Rate (\%) — 1\,000 eps, seed 42}
+      \vspace{0.3em}
+
+      \begin{tabular}{lcc}
+        \toprule
+        \textbf{Config} & \textbf{Nominal} & \textbf{Full DR} \\
+        \midrule
+        Joints           & 72.7 & 22.4 \\
+        Cartesian        & \alert{87.6} & 29.4 \\
+        Joints+DR+FS     & 73.7 & \alert{66.4} \\
+        Cartesian+DR+FS  & 67.7 & \alert{68.0} \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \textbf{Mean Return ($\pm$std) — 1\,000 eps}
+      \vspace{0.3em}
+
+      \begin{tabular}{lcc}
+        \toprule
+        \textbf{Config} & \textbf{Nominal} & \textbf{Full DR} \\
+        \midrule
+        Joints           & $1111\!\pm\!414$ & $506\!\pm\!512$ \\
+        Cartesian        & $\alert{1231\!\pm\!324}$ & $588\!\pm\!547$ \\
+        Joints+DR+FS     & $1105\!\pm\!430$ & $\alert{1058\!\pm\!438}$ \\
+        Cart+DR+FS       & $1011\!\pm\!518$ & $\alert{1053\!\pm\!461}$ \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.8em}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \begin{block}{Nominal}
+        Cartesian $\gg$ Joints (+14.9\,pp). Task-aligned representation → less implicit FK learning needed.
+      \end{block}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \begin{block}{Under full DR}
+        Base policies collapse ($-50$ to $-58$\,pp). DR+FS recovers to $\sim$66--68\,\% for both spaces.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Diagnostic Results}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \centering
+      % ── Placeholder: Cartesian vs Joints nominal diagnostic plots ──────────
+      \begin{block}{Placeholder — Nominal: Cartesian vs.\ Joints}
+        \dimtext{Side-by-side episode outcome distribution plots for\\
+        \texttt{diag\_sac\_cartesian7\_ep1000\_seed42.png} and\\
+        \texttt{diag\_sac\_joints1\_ep1000\_seed42.png}.\\
+        Visualizes the breakdown across: Point, Net crossed, Valid contact, Edge hit, Arm fault, Missed.}
+      \end{block}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \centering
+      % ── Placeholder: DR comparison plot ────────────────────────────────────
+      \begin{block}{Placeholder — DR fine-tuned: Cartesian+DR+FS}
+        \dimtext{Outcome distribution under full DR ($f=1$) for\\
+        \texttt{diag\_sac\_cartesian\_fs4\_1\_ep1000\_seed42\_dr100\_fs4.png}.\\
+        Compare with base Cartesian under DR to show recovery.}
+      \end{block}
+      \vspace{0.5em}
+      \begin{block}{Placeholder — Trajectory analysis}
+        \dimtext{3D racket + ball trajectory plot for a representative episode:\\
+        \texttt{diag\_sac\_cartesian7\_ep1000\_seed42\_trajectory\_analysis.png}}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Failure Breakdown (\%) — 1\,000 eps, seed 42}
+  \centering
+  \begin{tabular}{llcccccc}
+    \toprule
+    \textbf{Config} & \textbf{Cond.}
+      & \textbf{Point} & \textbf{Net} & \textbf{Contact}
+      & \textbf{Edge} & \textbf{Fault} & \textbf{Miss} \\
+    \midrule
+    \multirow{2}{*}{Joints}
+      & Nom. & \alert{72.7} & 6.5 & 16.9 & 1.7 & 0.2 & 2.0 \\
+      & DR   & 22.4 & 12.1 & 42.4 & 10.8 & 3.4 & 8.9 \\
+    \midrule
+    \multirow{2}{*}{Cartesian}
+      & Nom. & \alert{87.6} & 4.8 &  4.0 &  1.1 & 0.5 & 2.0 \\
+      & DR   & 29.4 & 11.7 & 35.7 &  5.3 & 6.3 & 11.6 \\
+    \midrule
+    \multirow{2}{*}{Joints+DR+FS}
+      & Nom. & \alert{73.7} & 3.2 & 17.5 &  4.6 & 0.0 & 1.0 \\
+      & DR   & \alert{66.4} & 9.3 & 19.2 &  3.2 & 0.3 & 1.6 \\
+    \midrule
+    \multirow{2}{*}{Cart+DR+FS}
+      & Nom. & 67.7 & 7.7 & 12.3 & 10.0 & 0.8 & 1.5 \\
+      & DR   & \alert{68.0} & 11.1 & 15.3 &  2.6 & 0.7 & 2.3 \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{0.5em}
+  {\scriptsize\color{txtdim}
+    \textbf{Net} = crossed net, missed table.\quad
+    \textbf{Contact} = valid flat-face hit, ball did not cross net.\quad
+    \textbf{Edge} = rim hit (foul).\quad
+    \textbf{Fault} = arm contact before legal hit.\quad
+    \textbf{Miss} = ball not touched.}
+\end{frame}
+
+\begin{frame}{Key Findings}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Nominal performance}
+      \begin{itemize}
+        \item Cartesian $>$ Joints (\alert{87.6\,\%} vs.\ 72.7\,\%)
+        \item Task-aligned representation reduces need for implicit FK
+        \item Joints: dominant failure = valid contacts not crossing net (16.9\,\%)
+        \item Cartesian: failures split evenly between net-crossing and non-crossing
+        \item Both base policies brittle under full DR ($22$--$29$\,\%)
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{DR + frame stacking}
+      \begin{itemize}
+        \item Recovery to $\sim$\alert{66--68\,\%} under full DR
+        \item \alert{Joints+DR+FS}: nominal retention \emph{for free} (73.7\,\%)
+        \item \alert{Cartesian+DR+FS}: $-19.9$\,pp nominal cost; DR parity
+        \item Action space influences the \emph{cost} of robustness fine-tuning
+        \item Temporal history effective for both action spaces
+        \item Network surgery: stable initialization without performance collapse
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusions}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\begin{frame}{Conclusions}
+  \textbf{Summary}
+  \begin{itemize}
+    \setlength\itemsep{0.5em}
+    \item Cartesian control achieves higher nominal success (\alert{87.6\,\%} vs.\ 72.7\,\%)
+    \item Both base policies degrade sharply under full DR ($-50$ to $-58$\,pp)
+    \item DR fine-tuning + 4-frame stacking recovers to \alert{68.0\,\%} (Cartesian) and \alert{66.4\,\%} (Joints)
+    \item Joints+DR+FS: nominal performance maintained \emph{at no cost}
+    \item Cartesian+DR+FS: 19.9\,pp nominal accuracy traded for comparable DR robustness
+    \item Network surgery enables effective initialization from pre-trained checkpoints
+  \end{itemize}
+
+  \vspace{0.8em}
+  \begin{alertblock}{Takeaway}
+    Action-space choice influences the \textbf{cost} of robustness fine-tuning, not just nominal performance.
+    Temporal observation history is effective for compensating perception delays regardless of action space.
+  \end{alertblock}
+\end{frame}
+
+\begin{frame}{Future Work}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Sim-to-sim \& sim-to-real transfer}
+      \begin{itemize}
+        \item ROS\,2/Gazebo bridge (partially developed)
+        \item Expose unmodelled dynamics: contact compliance, motor limits, jitter
+        \item Eventually deploy on physical robot
+      \end{itemize}
+      \vspace{0.6em}
+      \textbf{Computer vision pipeline}
+      \begin{itemize}
+        \item Replace ground-truth ball state with real perception
+        \item Stereo / depth + Kalman filter for 3D tracking
+        \item DR velocity estimator already pipeline-compatible
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Kinematic extension: shoulder roll}
+      \begin{itemize}
+        \item Add 7th DOF (shoulder roll) for wider workspace
+        \item Reduces awkward configurations for central trajectories
+        \item Marginal increase in IK complexity
+      \end{itemize}
+      \vspace{0.6em}
+      \textbf{Multi-agent self-play}
+      \begin{itemize}
+        \item Two robots compete → adaptive opponent
+        \item MADDPG or self-play SAC
+        \item Two-player MuJoCo env already initiated
+        \item Expected: improved precision and strategic behavior
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\end{document}

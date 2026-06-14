@@ -146,7 +146,7 @@
 
 \title{Reinforcement Learning for a Ping-Pong Robot}
 \subtitle{Comparison of Cartesian and Joint-Space Control with Domain Randomization}
-\author{Emanuele Sanna \and Marco Silveri}
+\author{Marco Silveri \and Emanuele Sanna}
 \institute{Politecnico di Torino}
 \date{}
 
@@ -172,9 +172,9 @@
     \begin{tabular}{>{\centering\arraybackslash}p{0.32\textwidth}
                     >{\centering\arraybackslash}p{0.06\textwidth}
                     >{\centering\arraybackslash}p{0.32\textwidth}}
-      {\color{Text}\large\bfseries Emanuele Sanna} &
+      {\color{Text}\large\bfseries Marco Silveri} &
       {\color{Accent}\rule{0.5pt}{1.2cm}} &
-      {\color{Text}\large\bfseries Marco Silveri} \\
+      {\color{Text}\large\bfseries Emanuele Sanna} \\
       {\color{Muted}\small Politecnico di Torino} &&
       {\color{Muted}\small Politecnico di Torino}
     \end{tabular}
@@ -289,11 +289,22 @@
 \end{frame}
 
 \begin{frame}{Experimental Questions}
-  \begin{itemize}
-    \item Feasibility of RL for a ping-pong robot
-    \item Action space comparison
-    \item Sim-to-real propaedeutic
-  \end{itemize}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.46\textwidth}
+      \begin{itemize}
+        \item Feasibility of RL for a ping-pong robot
+        \item Action space comparison
+        \item Sim-to-real propaedeutic
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (img)
+          {\includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{PingPongRobot.jpg}};
+        \draw[Accent,line width=1pt] (img.south west) rectangle (img.north east);
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
 \end{frame}
 
 \section{Environment}
@@ -707,8 +718,29 @@
       \centering
       \begin{tikzpicture}
         \node[inner sep=0pt] (contact)
-          {\includegraphics[width=\linewidth,height=0.60\textheight,keepaspectratio]{sac_cartesian_contact.png}};
+          {\includegraphics[width=\linewidth,height=0.60\textheight,keepaspectratio]{contact.jpg}};
         \draw[Accent,line width=1pt] (contact.south west) rectangle (contact.north east);
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Torso Blind Spot — Waist Contribution}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (speed)
+          {\includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]{speed.jpg}};
+        \draw[Accent,line width=1pt] (speed.south west) rectangle (speed.north east);
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (ypos)
+          {\includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]{y.jpg}};
+        \draw[Accent,line width=1pt] (ypos.south west) rectangle (ypos.north east);
       \end{tikzpicture}
     \end{column}
   \end{columns}
@@ -718,7 +750,7 @@
   \centering
   \begin{tikzpicture}
     \node[inner sep=0pt] (landing)
-      {\includegraphics[width=0.88\linewidth,height=0.70\textheight,keepaspectratio]{sac_cartesian_landing.png}};
+      {\includegraphics[width=0.88\linewidth,height=0.70\textheight,keepaspectratio]{landing.jpg}};
     \draw[Accent,line width=1pt] (landing.south west) rectangle (landing.north east);
   \end{tikzpicture}
 \end{frame}
@@ -731,6 +763,7 @@
     \item Difficulty curriculum: stable task acquisition
     \item Cartesian: strongest nominal performance
     \item Joint and Cartesian: comparable final DR performance
+    \item Torso blind spot: forearm interference and no waist power on close-in balls
     \item Frame stacking: key robustness boost under DR
     \item Network surgery: smooth transition to temporal observations
   \end{itemize}

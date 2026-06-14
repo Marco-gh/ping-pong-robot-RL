@@ -350,13 +350,16 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
     # ═══════════════════════════════════════════════════════════════════════════
     # ③ Secondo contatto  (racchetta | braccio | 2° rimbalzo)
     # ═══════════════════════════════════════════════════════════════════════════
+    skip3 = skip | {'net_crossed', 'touched'}
+    skip4 = skip - {'point'}
+
     _draw_table(ax3, side='own')
     ax3.axvspan(-0.3, TABLE_OWN_X[0], color='#f2f2f2', zorder=0)
     ax3.axvspan(TABLE_OWN_X[1], 2.0,  color='#f2f2f2', zorder=0)
 
     sc_by_ctype: dict[str, list] = {}
     for ep in results:
-        if ep['outcome'] in skip:
+        if ep['outcome'] in skip3:
             continue
         if (ep['bounce'] is None and ep['second_contact'] is not None
                 and ep['second_contact_type'] in ('racket', 'arm')):
@@ -394,7 +397,7 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
     outcome_handles_sc = [
         Line2D([0], [0], marker='o', color='w', markerfacecolor=OUTCOME_COLORS[k],
                markersize=7, label=f"{OUTCOME_LABELS[k]} ({count_sc3[k]})")
-        for k in OUTCOME_ORDER if k not in skip and k in count_sc3
+        for k in OUTCOME_ORDER if k not in skip3 and k in count_sc3
     ]
     shape_handles_sc = [
         Line2D([0], [0], marker=_SC_MARKERS[ct], color='#555', markerfacecolor='#aaa',
@@ -414,7 +417,7 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
 
     lnd_by_ltype: dict[str, list] = {}
     for ep in results:
-        if ep['landing'] is None or ep['outcome'] in skip:
+        if ep['landing'] is None or ep['outcome'] in skip4:
             continue
         if (ep['bounce'] is None and ep['second_contact'] is not None
                 and ep['second_contact_type'] in ('racket', 'arm')):
@@ -446,7 +449,7 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
     outcome_handles = [
         Line2D([0], [0], marker='o', color='w', markerfacecolor=OUTCOME_COLORS[k],
                markersize=7, label=f"{OUTCOME_LABELS[k]} ({len([e for e in results if e['outcome']==k and e['landing'] is not None])})")
-        for k in OUTCOME_ORDER if k not in skip
+        for k in OUTCOME_ORDER if k not in skip4
         and any(e['outcome'] == k and e['landing'] is not None for e in results)
     ]
     shape_handles = [
@@ -461,7 +464,7 @@ def plot_results(results: list[dict], save_path: Optional[Path] = None,
     missing_lines = [
         f"{OUTCOME_LABELS[k]}: {sum(1 for e in results if e['outcome']==k and e['landing'] is None)}"
         for k in OUTCOME_ORDER
-        if k not in skip and any(e['outcome']==k and e['landing'] is None for e in results)
+        if k not in skip4 and any(e['outcome']==k and e['landing'] is None for e in results)
     ]
     if missing_lines:
         ax4.text(0.98, 0.02, "No landing:\n" + "\n".join(missing_lines),
