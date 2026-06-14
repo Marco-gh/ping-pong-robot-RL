@@ -535,7 +535,7 @@
         \item Randomized friction loss and damping
       \end{itemize}
     \end{column}
-    \begin{column}{0.50\textwidth}
+    \begin{column}{0.78\textwidth}
       \begin{table}
         \centering
         \begin{tabular}{lc}
@@ -544,7 +544,6 @@
           \midrule
           Ball observation delay & $\leq 22$ ms \\
           Racket-state delay & $\leq 14$ ms \\
-          Stacked frames & 4 \\
           Ball sample interval & 8 ms \\
           Ball position noise & 8 mm \\
           $k_p$ arm & [450, 550] \\
@@ -558,25 +557,36 @@
 
 \begin{frame}[shrink=5]{Frame Stacking and Network Surgery}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.52\textwidth}
+    \begin{column}{0.43\textwidth}
       \begin{itemize}
-        \item $n_\mathrm{stack}=4$
-        \item Cartesian: 18 $\rightarrow$ 72 dimensions
-        \item Joints: 24 $\rightarrow$ 96 dimensions
-        \item temporal history for perception delays
-        \item velocity and acceleration inference
+        \item Frame stacking for improved DR performance
+        \item Actor and critic first layers initialized to zero
+        \item Original weights copied to the most recent frame
+        \item VecNormalize statistics tiled across stacked frames
+        \item Replay buffer cleared before fine-tuning
+        \item SAC entropy coefficient preserved
       \end{itemize}
+      \vspace{0.14cm}
+      \begin{table}
+        \centering
+        \scriptsize
+        \begin{tabular}{lcc}
+          \toprule
+          \textbf{Space} & \textbf{Base obs.} & \textbf{Stacked obs.} \\
+          \midrule
+          Cartesian & 18 & 72 \\
+          Joints & 24 & 96 \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
     \end{column}
-    \begin{column}{0.42\textwidth}
-      \begin{itemize}
-        \item new first layer initialized to zero
-        \item original weights copied to the most recent frame
-        \item past frames ignored at initialization
-        \item initial behavior identical to the base checkpoint
-        \item transferred SAC entropy coefficient
-      \end{itemize}
-      \vspace{0.08cm}
-      \placeholder{weight diagram: single-frame input copied into the most recent frame block, historical columns set to zero}
+    \begin{column}{0.53\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (surgery)
+          {\includegraphics[width=\linewidth,height=0.70\textheight,keepaspectratio]{surgery.png}};
+        \draw[Accent,line width=1pt] (surgery.south west) rectangle (surgery.north east);
+      \end{tikzpicture}
     \end{column}
   \end{columns}
 \end{frame}
@@ -606,11 +616,12 @@
   \end{itemize}
 \end{frame}
 
-\begin{frame}{Success rate}
+\begin{frame}[shrink=5]{Success rate and reward}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
+    \begin{column}{0.53\textwidth}
       \begin{table}
         \centering
+        \scriptsize
         \begin{tabular}{lcc}
           \toprule
           \textbf{Config.} & \textbf{Nom.} & \textbf{DR} \\
@@ -622,14 +633,28 @@
           \bottomrule
         \end{tabular}
       \end{table}
+      \vspace{0.12cm}
+      \begin{table}
+        \centering
+        \scriptsize
+        \begin{tabular}{lcc}
+          \toprule
+          \textbf{Config.} & \textbf{Nominal} & \textbf{Full DR} \\
+          \midrule
+          Joints & $1111 \pm 414$ & $506 \pm 512$ \\
+          Cartesian & $\color{Good}{1231 \pm 324}$ & $588 \pm 547$ \\
+          Joints+DR+FS & $1105 \pm 430$ & $\color{Good}{1058 \pm 438}$ \\
+          Cartesian+DR+FS & $1011 \pm 518$ & $1053 \pm 461$ \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
     \end{column}
-    \begin{column}{0.48\textwidth}
+    \begin{column}{0.43\textwidth}
       \begin{itemize}
-        \item Cartesian best under nominal conditions
-        \item base policies brittle under DR
-        \item DR+FS: robustness recovery
-        \item almost no final gap under DR
-        \item nominal cost for Cartesian+DR+FS
+      \item Cartesian performs best under nominal conditions
+      \item DR+FS trades nominal performance for robustness
+      \item Almost no final performance gap under DR
+      \item Joint-space control benefits strongly from frame stacking
       \end{itemize}
       \vspace{0.25cm}
       \metric{+44.0 pp}{DR recovery}{Joints+DR+FS}
@@ -639,181 +664,165 @@
   \end{columns}
 \end{frame}
 
-\begin{frame}{Mean return}
-  \begin{table}
-    \centering
-    \begin{tabular}{lcc}
-      \toprule
-      \textbf{Configuration} & \textbf{Nominal} & \textbf{Full DR} \\
-      \midrule
-      Joints & $1111 \pm 414$ & $506 \pm 512$ \\
-      Cartesian & $\color{Good}{1231 \pm 324}$ & $588 \pm 547$ \\
-      Joints+DR+FS & $1105 \pm 430$ & $\color{Good}{1058 \pm 438}$ \\
-      Cartesian+DR+FS & $1011 \pm 518$ & $1053 \pm 461$ \\
-      \bottomrule
-    \end{tabular}
-  \end{table}
-  \vspace{0.25cm}
-  \begin{itemize}
-    \item returns consistent with success rate
-    \item base policies under DR: reward roughly halved
-    \item DR+FS: DR reward close to nominal
-    \item Joints+DR+FS: robustness with no clear nominal cost
-  \end{itemize}
-\end{frame}
-
 \begin{frame}{Failure Breakdown}
-  \begin{table}
-    \centering
-    \scriptsize
-    \begin{tabular}{llrrrrrr}
-      \toprule
-      \textbf{Config.} & \textbf{Cond.} & \textbf{Point} & \textbf{Net} & \textbf{Contact} & \textbf{Edge} & \textbf{Arm} & \textbf{Miss} \\
-      \midrule
-      Joints & Nom. & 72.7 & 6.5 & 16.9 & 1.7 & 0.2 & 2.0 \\
-      Joints & DR & 22.4 & 12.1 & 42.4 & 10.8 & 3.4 & 8.9 \\
-      Cartesian & Nom. & 87.6 & 4.8 & 4.0 & 1.1 & 0.5 & 2.0 \\
-      Cartesian & DR & 29.4 & 11.7 & 35.7 & 5.3 & 6.3 & 11.6 \\
-      Joints+DR+FS & Nom. & 73.7 & 3.2 & 17.5 & 4.6 & 0.0 & 1.0 \\
-      Joints+DR+FS & DR & 66.4 & 9.3 & 19.2 & 3.2 & 0.3 & 1.6 \\
-      Cartesian+DR+FS & Nom. & 67.7 & 7.7 & 12.3 & 10.0 & 0.8 & 1.5 \\
-      Cartesian+DR+FS & DR & 68.0 & 11.1 & 15.3 & 2.6 & 0.7 & 2.3 \\
-      \bottomrule
-    \end{tabular}
-  \end{table}
-  \vspace{0.15cm}
-  \begin{itemize}
-    \item Joints: valid contacts, but the ball often stays below the net
-    \item Cartesian+DR+FS nominal: increased edge-hit rate
-    \item DR+FS: misses and arm faults almost always low
-  \end{itemize}
-\end{frame}
-
-\begin{frame}{Visual Diagnostics}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \includegraphics[width=\linewidth]{diag_sac_cartesian7_ep1000_seed42.png}
-      \vspace{0.1cm}
-      \begin{itemize}
-        \item Cartesian base, nominal
-        \item high landing precision
-      \end{itemize}
+    \begin{column}{0.55\textwidth}
+      \begin{table}
+        \centering
+        \scriptsize
+        \setlength{\tabcolsep}{3pt}
+        \renewcommand{\arraystretch}{1.18}
+        \begin{tabular}{lrrrr}
+          \toprule
+          \textbf{Outcome} &
+          \textbf{Joints} &
+          \textbf{Cart.} &
+          \textbf{J+DR} &
+          \textbf{C+DR} \\
+          & \textbf{Nom.} & \textbf{Nom.} & \textbf{FS} & \textbf{FS} \\
+          \midrule
+          Point & 72.7 & \color{Good}\bfseries 87.6 & 66.4 & 68.0 \\
+          Net cross & 6.5 & 4.8 & 9.3 & 11.1 \\
+          Contact & 16.9 & 4.0 & 19.2 & 15.3 \\
+          Edge & 1.7 & 1.1 & 3.2 & 2.6 \\
+          Arm & 0.2 & 0.5 & 0.3 & 0.7 \\
+          Miss & 2.0 & 2.0 & 1.6 & 2.3 \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
     \end{column}
-    \begin{column}{0.48\textwidth}
-      \includegraphics[width=\linewidth]{diag_sac_joints_fs4_1_ep1000_seed42_dr100_fs4.png}
-      \vspace{0.1cm}
-      \begin{itemize}
-        \item Joints+DR+FS, full DR
-        \item robustness with temporal history
-      \end{itemize}
+    \begin{column}{0.41\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (contact)
+          {\includegraphics[width=\linewidth,height=0.60\textheight,keepaspectratio]{sac_cartesian_contact.png}};
+        \draw[Accent,line width=1pt] (contact.south west) rectangle (contact.north east);
+      \end{tikzpicture}
     \end{column}
   \end{columns}
 \end{frame}
 
-\begin{frame}{Interpretation}
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.49\textwidth}
-      \textbf{\color{Accent}Cartesian}
-      \begin{itemize}
-        \item task-aligned action
-        \item best nominal performance
-        \item lower burden on kinematics learning
-        \item trade-off with DR+FS
-        \item nominal edge hits after fine-tuning
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.49\textwidth}
-      \textbf{\color{Accent}Joints}
-      \begin{itemize}
-        \item interface close to the actuators
-        \item more complex exploration
-        \item more contacts below the net
-        \item DR fine-tuning with almost no cost
-        \item comparable final robustness
-      \end{itemize}
-    \end{column}
-  \end{columns}
-  \vspace{0.35cm}
-  \begin{block}{Takeaway}
-    \begin{itemize}
-      \item Cartesian: best nominal performance
-      \item DR+FS: key factor for delays and noise
-      \item action space: different robustness cost
-    \end{itemize}
-  \end{block}
+\begin{frame}{Landing Distribution}
+  \centering
+  \begin{tikzpicture}
+    \node[inner sep=0pt] (landing)
+      {\includegraphics[width=0.88\linewidth,height=0.70\textheight,keepaspectratio]{sac_cartesian_landing.png}};
+    \draw[Accent,line width=1pt] (landing.south west) rectangle (landing.north east);
+  \end{tikzpicture}
 \end{frame}
 
 \section{Next Steps}
 
 \begin{frame}{Conclusions}
   \begin{itemize}
-    \item custom MuJoCo environment for robotic table tennis
-    \item SAC with difficulty curriculum
-    \item controlled Cartesian vs Joints comparison
-    \item progressive DR over perception and dynamics
-    \item frame stacking initialized with network surgery
-    \item robustness recovery under full DR
+    \item SAC: effective solution for robotic table tennis
+    \item Difficulty curriculum: stable task acquisition
+    \item Cartesian: strongest nominal performance
+    \item Joint and Cartesian: comparable final DR performance
+    \item Frame stacking: key robustness boost under DR
+    \item Network surgery: smooth transition to temporal observations
   \end{itemize}
-  \vspace{0.35cm}
-  \begin{table}
-    \centering
-    \begin{tabular}{lll}
-      \toprule
-      \textbf{Result} & \textbf{Configuration} & \textbf{Value} \\
-      \midrule
-      best nominal & Cartesian & 87.6\% \\
-      best full DR & Cartesian+DR+FS & 68.0\% \\
-      lowest nominal DR cost & Joints+DR+FS & +1.0 pp \\
-      largest DR recovery & Joints+DR+FS & +44.0 pp \\
-      \bottomrule
-    \end{tabular}
-  \end{table}
 \end{frame}
 
-\begin{frame}{Next Steps}
+\begin{frame}{Future Developments}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.50\textwidth}
       \begin{itemize}
-        \item sim-to-sim MuJoCo $\rightarrow$ Gazebo
-        \item ROS 2 bridge already present in the repository
-        \item real vision pipeline
-        \item 3D estimation with stereo or monocular vision + filter
-        \item low-level controller integration
+        \item ROS/Gazebo sim-to-sim pipeline
+        \item Automatic Domain Randomization
+        \item Self-play training
+        \item Additional DoF: shoulder roll
+        \item Real vision pipeline
       \end{itemize}
-    \end{column}
-    \begin{column}{0.44\textwidth}
-      \begin{itemize}
-        \item additional shoulder-roll joint
-        \item wider lateral workspace
-        \item fewer awkward postures near the torso
-        \item self-play multi-agent
-        \item adaptive opponent trajectories
-      \end{itemize}
-      \vspace{0.08cm}
-      \placeholder{roadmap: MuJoCo, Gazebo/ROS 2, real perception, physical robot}
     \end{column}
   \end{columns}
 \end{frame}
 
-\begin{frame}{Backup: Repository Architecture}
-  \begin{table}
-    \centering
-    \scriptsize
-    \begin{tabular}{lll}
-      \toprule
-      \textbf{Component} & \textbf{Stack} & \textbf{Role} \\
-      \midrule
-      \texttt{ping\_pong\_mujoco/} & Python, MuJoCo, SB3 & RL training \\
-      \texttt{envs/} & Gymnasium & environment and DR \\
-      \texttt{tools/train.py} & CLI presets & train / eval / resume \\
-      \texttt{diagnostics/} & matplotlib & policy analysis \\
-      \texttt{src/pp\_proj/} & ROS 2 Jazzy & bridge and robot nodes \\
-      \texttt{pp\_gazebo\_plugins} & C++ / Gazebo & simulation plugins \\
-      \bottomrule
-    \end{tabular}
-  \end{table}
-  \vspace{0.05cm}
-  \includegraphics[height=0.30\textheight]{Schema.drawio.png}
+\begin{frame}{ROS/Gazebo Architecture}
+  \centering
+  \begin{tikzpicture}[
+    x=1.12cm,
+    y=1.14cm,
+    node distance=0.55cm,
+    block/.style={
+      draw=Line,
+      fill=Panel,
+      rounded corners=2pt,
+      minimum width=2.50cm,
+      minimum height=0.68cm,
+      align=center,
+      font=\scriptsize\bfseries,
+      text=Text
+    },
+    core/.style={
+      draw=Accent,
+      fill=PanelSoft,
+      rounded corners=2pt,
+      minimum width=2.75cm,
+      minimum height=0.72cm,
+      align=center,
+      font=\scriptsize\bfseries,
+      text=Text
+    },
+    system/.style={
+      draw=Accent,
+      fill=Accent,
+      rounded corners=2pt,
+      minimum width=2.50cm,
+      minimum height=0.68cm,
+      align=center,
+      font=\scriptsize\bfseries,
+      text=Bg
+    },
+    info/.style={
+      draw=Line,
+      fill=Panel,
+      rounded corners=2pt,
+      inner xsep=0.16cm,
+      inner ysep=0.14cm,
+      align=left,
+      font=\tiny,
+      text=Text
+    },
+    flow/.style={-{Latex[length=2mm]}, draw=Accent, line width=0.55pt},
+    backflow/.style={-{Latex[length=2mm]}, draw=Muted, line width=0.48pt},
+    bidir/.style={<->, >=Latex, draw=Accent, line width=0.55pt},
+    labeltext/.style={font=\tiny\bfseries, text=Muted, align=center, fill=Bg, inner sep=1pt}
+  ]
+    \node[system] (agent) at (-1.25,2.25) {RL agent\\SB3 policy};
+    \node[core] (iface) at (-1.25,0.75) {rl\_gazebo\_interface\\RosInterface};
+    \node[core] (bridge) at (-1.25,-1.05) {ros\_gz\_bridge};
+    \node[system] (gazebo) at (-1.25,-2.80) {Gazebo\\ping\_pong\_world};
+    \node[core] (manager) at (-4.65,-0.75) {simulation\_manager\\episode + referee};
+
+    \draw[bidir] (agent) -- node[right=4pt, labeltext] {action / state} (iface);
+    \draw[bidir] (iface) -- node[right=4pt, labeltext] {IK + joint commands\\observations} (bridge);
+    \draw[bidir] (bridge) -- node[right=4pt, labeltext] {Gazebo transport\\poses + contacts} (gazebo);
+
+    \draw[bidir] (manager.east) to[out=15,in=190]
+      node[above, pos=0.48, labeltext] {reset / start\\episode events}
+      (iface.west);
+    \draw[bidir] (manager.south east) to[out=-25,in=185]
+      node[below, pos=0.48, labeltext] {world control\\contacts + state}
+      (bridge.west);
+
+    \node[info, anchor=west] at (1.80,-0.35) {
+      \textbf{\color{Accent}Topics}\\[0.03cm]
+      \texttt{/ros\_interface/cmd/*}\\
+      \texttt{/model/ping\_pong\_ball/pose}\\
+      \texttt{/world/.../dynamic\_pose/info}\\
+      \texttt{/arm/joint\_state}\\
+      \texttt{/ball/contacts}\\
+      \texttt{/simulation\_manager/episode\_ready}\\
+      \texttt{/simulation\_manager/racket\_hit}\\
+      \texttt{/simulation\_manager/step\_info}\\[0.08cm]
+      \textbf{\color{Accent}Services}\\[0.03cm]
+      \texttt{/simulation\_manager/reset\_episode}\\
+      \texttt{/simulation\_manager/start\_episode}\\
+      \texttt{/world/.../control}\\
+      \texttt{/ball/set\_state}
+    };
+  \end{tikzpicture}
 \end{frame}
 
 \end{document}
