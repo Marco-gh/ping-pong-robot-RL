@@ -337,7 +337,7 @@
 
 \begin{frame}{Trajectory Generation}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.52\textwidth}
+    \begin{column}{0.48\textwidth}
       \begin{itemize}
         \item Initial position on the opponent's side
         \item Target on the robot's side
@@ -353,9 +353,13 @@
           \bottomrule
       \end{tabular}
     \end{column}
-    \begin{column}{0.40\textwidth}
-      \vspace{0.2cm}
-      \placeholder{3D plot: family of ball trajectories with increasing difficulty}
+    \begin{column}{0.48\textwidth}
+      \vspace{-0.1cm}
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (launches)
+          {\includegraphics[width=\linewidth,height=0.73\textheight,keepaspectratio]{launches.png}};
+        \draw[Accent,line width=1.4pt] (launches.south west) rectangle (launches.north east);
+      \end{tikzpicture}
     \end{column}
   \end{columns}
 \end{frame}
@@ -726,7 +730,7 @@
 
 \begin{frame}{Future Developments}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.50\textwidth}
+    \begin{column}{0.46\textwidth}
       \begin{itemize}
         \item ROS/Gazebo sim-to-sim pipeline
         \item Automatic Domain Randomization
@@ -734,6 +738,14 @@
         \item Additional DoF: shoulder roll
         \item Real vision pipeline
       \end{itemize}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \vspace{-0.1cm}
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (gazebo)
+          {\includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]{gazebo.png}};
+        \draw[Accent,line width=1.4pt] (gazebo.south west) rectangle (gazebo.north east);
+      \end{tikzpicture}
     \end{column}
   \end{columns}
 \end{frame}

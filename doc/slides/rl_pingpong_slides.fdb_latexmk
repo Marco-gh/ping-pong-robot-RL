@@ -1,7 +1,9 @@
 # Fdb version 4
-["pdflatex"] 1781463020.59814 "rl_pingpong_slides.tex" "rl_pingpong_slides.pdf" "rl_pingpong_slides" 1781463022.62564 0
+["pdflatex"] 1781464989.79093 "rl_pingpong_slides.tex" "rl_pingpong_slides.pdf" "rl_pingpong_slides" 1781464991.891 0
   "../assets/images/env_mujoco_screen.png" 1781010682.79041 54770 fe08845ae40d4e476a88f0ad3e34f9f5 ""
+  "../assets/images/gazebo.png" 1781464894.08252 649718 9bd4e35304942c2ab31a56b6b67a6305 ""
   "../assets/images/ik.png" 1781378996.26506 127779 5ee855afd0f335b49028eaa0164fbceb ""
+  "../assets/images/launches.png" 1781464481.59314 135393 79225a4acc5906fd75845d1ef4e0ef47 ""
   "../assets/images/ping_pong_rackets.png" 1781372895.73148 323222 37c0e3de55a35af2a1f386906e718044 ""
   "../assets/images/surgery.png" 1781456894.85693 503036 d944846c5dee068c38c5777b8d467acd ""
   "../generated/diagnostics/edge_contact_plots/edge_contact_plot_v1_45deg_ts1ms.png" 1781010683.60775 222774 92912c70942b18d6d3a767a11117dd98 ""
@@ -240,10 +242,10 @@
   "/usr/share/texmf-dist/web2c/texmf.cnf" 1775415801 43569 fd570f2fa160877d211e859f687312ba ""
   "/var/lib/texmf/fonts/map/pdftex/updmap/pdftex.map" 1781013317 30070 2c390b00126b1036e8876b6c3ea4d747 ""
   "/var/lib/texmf/web2c/pdftex/pdflatex.fmt" 1781013312 3084553 a4da72da9f04587e85106939469c7ecb ""
-  "rl_pingpong_slides.aux" 1781463022.55718 4759 1e96f8cc52c8781e4e0f2bc5a1b2426a "pdflatex"
-  "rl_pingpong_slides.nav" 1781463022.55798 3013 4d86d775ca99ba267bd75a51fba4bb30 "pdflatex"
-  "rl_pingpong_slides.out" 1781463022.55749 476 73a2aafdd384a33dd2f8ccb95f7d01b6 "pdflatex"
-  "rl_pingpong_slides.tex" 1781463014.56395 26908 93976fe8af67d9d216e3ee6565a99392 ""
+  "rl_pingpong_slides.aux" 1781464991.81621 4759 1e96f8cc52c8781e4e0f2bc5a1b2426a "pdflatex"
+  "rl_pingpong_slides.nav" 1781464991.817 3013 4d86d775ca99ba267bd75a51fba4bb30 "pdflatex"
+  "rl_pingpong_slides.out" 1781464991.81653 476 73a2aafdd384a33dd2f8ccb95f7d01b6 "pdflatex"
+  "rl_pingpong_slides.tex" 1781464986.60292 27439 557cd3448d3c7713c9742ba847f2a042 ""
   (generated)
   "rl_pingpong_slides.aux"
   "rl_pingpong_slides.log"

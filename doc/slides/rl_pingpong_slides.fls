@@ -397,6 +397,10 @@ INPUT ../assets/images/env_mujoco_screen.png
 INPUT ../assets/images/env_mujoco_screen.png
 INPUT ../assets/images/env_mujoco_screen.png
 INPUT ../assets/images/env_mujoco_screen.png
+INPUT ../assets/images/launches.png
+INPUT ../assets/images/launches.png
+INPUT ../assets/images/launches.png
+INPUT ../assets/images/launches.png
 INPUT ../assets/images/ik.png
 INPUT ../assets/images/ik.png
 INPUT ../assets/images/ik.png
@@ -428,6 +432,10 @@ INPUT ../generated/diagnostics/sac_cartesian_landing.png
 INPUT ../generated/diagnostics/sac_cartesian_landing.png
 INPUT ../generated/diagnostics/sac_cartesian_landing.png
 INPUT ../generated/diagnostics/sac_cartesian_landing.png
+INPUT ../assets/images/gazebo.png
+INPUT ../assets/images/gazebo.png
+INPUT ../assets/images/gazebo.png
+INPUT ../assets/images/gazebo.png
 INPUT /usr/share/texmf-dist/fonts/tfm/jknappen/ec/ectt0800.tfm
 OUTPUT rl_pingpong_slides.nav
 OUTPUT rl_pingpong_slides.toc
