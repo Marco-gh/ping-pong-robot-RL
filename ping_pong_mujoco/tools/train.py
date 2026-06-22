@@ -544,18 +544,33 @@ def make_env(seed: int = 0, render: bool = False, realtime_factor: float = 0.0,
              control_freq_hz: int = 50,
              sim_freq_hz: int = 1000,
              difficulty: float = 1.0,
-             env_version: str = "v1") -> Monitor:
-    EnvCls = PingPongEnvV2 if env_version == "v2" else PingPongEnv
-    env = EnvCls(
-        max_episode_steps = max_episode_steps,
-        control_freq_hz   = control_freq_hz,
-        sim_freq_hz       = sim_freq_hz,
-        render_mode       = "human" if render else None,
-        seed              = seed,
-        realtime_factor   = realtime_factor,
-        action_mode       = action_mode,
-        difficulty        = difficulty,
-    )
+             env_version: str = "v1", two_player: bool = False,
+             rally_assist: bool = False,
+             terminate_on_faults: bool = False) -> Monitor:
+    if two_player:
+        env = TwoPlayerPingPongEnv(
+            max_episode_steps=max_episode_steps,
+            control_freq_hz=control_freq_hz,
+            sim_freq_hz=sim_freq_hz,
+            render_mode="human" if render else None,
+            seed=seed,
+            realtime_factor=realtime_factor,
+            difficulty=difficulty,
+            terminate_on_faults=terminate_on_faults,
+            rally_assist=rally_assist,
+        )
+    else:
+        EnvCls = PingPongEnvV2 if env_version == "v2" else PingPongEnv
+        env = EnvCls(
+            max_episode_steps = max_episode_steps,
+            control_freq_hz   = control_freq_hz,
+            sim_freq_hz       = sim_freq_hz,
+            render_mode       = "human" if render else None,
+            seed              = seed,
+            realtime_factor   = realtime_factor,
+            action_mode       = action_mode,
+            difficulty        = difficulty,
+        )
     log_dir.mkdir(parents=True, exist_ok=True)
     return Monitor(env, str(log_dir / f"monitor_{seed}"))
 
@@ -597,6 +612,9 @@ def make_env_fn(
             sim_freq_hz=args.sim_freq_hz,
             difficulty=difficulty,
             env_version=getattr(args, "env_version", "v1"),
+            two_player=getattr(args, "two_player", False),
+            rally_assist=getattr(args, "rally_assist", False),
+            terminate_on_faults=getattr(args, "terminate_on_faults", False),
         )
         return env
     return _factory
@@ -844,6 +862,9 @@ def train(args: argparse.Namespace) -> None:
         "train_freq":      (args.train_freq, args.train_unit),
         "gradient_steps":  args.gradient_steps,
     }
+    _target_entropy = getattr(args, "target_entropy", None)
+    if _target_entropy is not None and args.algo == "sac":
+        algo_kwargs["target_entropy"] = float(_target_entropy)
 
     # ── Model ─────────────────────────────────────────────────────────────
     if args.resume and resume_dir:
@@ -958,11 +979,24 @@ def train(args: argparse.Namespace) -> None:
                 else:
                     print("Fine-tune: buffer non trovato o reset richiesto — buffer vuoto.")
 
-            # Reset episode tracking; pesi e buffer rimangono intatti
+            # With a fresh replay buffer, do not update SAC from the first
+            # handful of transitions: its inherited critic is calibrated for
+            # the single-player task, not this new two-player objective.
+            # When a compatible buffer was retained, training can start now.
             model.num_timesteps = 0
             model._episode_num  = 0
-            model.learning_starts = 0  # buffer già popolato, niente esplorazione random iniziale
-            print(f"Fine-tuning da {_ft_path.name} — episode tracking azzerato, learning_starts=0")
+            model.learning_starts = (
+                args.learning_starts
+                if getattr(args, "reset_replay_buffer", False)
+                else 0
+            )
+            if _target_entropy is not None and hasattr(model, "target_entropy"):
+                model.target_entropy = float(_target_entropy)
+                print(f"Fine-tune: target_entropy sovrascritto → {_target_entropy:.2f}")
+            print(
+                f"Fine-tuning da {_ft_path.name} — episode tracking azzerato, "
+                f"learning_starts={model.learning_starts}"
+            )
         else:
             create_kwargs = dict(policy="MlpPolicy", env=train_env, device=args.device, **algo_kwargs)
             if action_noise is not None:
@@ -1074,25 +1108,6 @@ def train(args: argparse.Namespace) -> None:
         print(f"Replay buffer latest salvato in {run_dir / 'latest_replay_buffer.pkl'}")
 
 
-# ── Opponent wrapper (two-player) ─────────────────────────────────────────
-
-class _NormalizedOpponent:
-    """Wraps an SB3 policy + VecNormalize stats for use as frozen opponent.
-
-    Applies the same observation normalization used during training before
-    passing the raw obs_b from TwoPlayerPingPongEnv to the frozen model.
-    """
-
-    def __init__(self, model, vec_normalize=None):
-        self._model = model
-        self._vn    = vec_normalize
-
-    def predict(self, obs: np.ndarray, deterministic: bool = True):
-        if self._vn is not None:
-            obs = self._vn.normalize_obs(obs)
-        return self._model.predict(obs, deterministic=deterministic)
-
-
 # ── Evaluation ────────────────────────────────────────────────────────────
 
 def _resolve_run_dir(model_arg, action_mode: str, algo: str):
@@ -1182,77 +1197,86 @@ def evaluate(args: argparse.Namespace) -> None:
 
 
 def evaluate_two_player(args: argparse.Namespace) -> None:
-    """Visual evaluation: agent A vs frozen opponent B (default: self-play).
-
-    Override with --opponent-model for asymmetric match-ups.
-    """
+    """Visual evaluation: single policy controls both robots alternately."""
+    import pickle as _pickle
     run_dir, model_path = _resolve_run_dir(args.model, args.action_mode, args.algo)
-    opp_path = (
-        str(Path(args.opponent_model).with_suffix(""))
-        if getattr(args, "opponent_model", None)
-        else model_path
-    )
 
-    print("=" * 60)
-    print("  Two-Player Visual Evaluation")
-    print(f"  Agent    : {model_path}")
-    print(f"  Opponent : {opp_path}{'  (self-play)' if opp_path == model_path else ''}")
-    print("=" * 60)
-
-    # VecNormalize stats apply to both agent (obs_a) and opponent (obs_b)
-    vn = None
+    # Detect n_stack from vecnormalize.pkl (e.g. 72-dim obs → n_stack=4)
     vn_path = run_dir / "vecnormalize.pkl"
+    n_stack = 1
     if vn_path.exists():
-        _dummy = DummyVecEnv([lambda: PingPongEnv(action_mode=args.action_mode)])
-        vn = VecNormalize.load(str(vn_path), _dummy)
-        vn.training    = False
-        vn.norm_reward = False
-        print(f"  VecNorm  : {vn_path}")
+        with open(vn_path, "rb") as _f:
+            _vn_raw = _pickle.load(_f)
+        _vn_dim = _vn_raw.obs_rms.mean.shape[0]
+        _base   = 18  # TwoPlayerPingPongEnv obs dim
+        if _vn_dim % _base == 0 and _vn_dim // _base > 1:
+            n_stack = _vn_dim // _base
 
-    tp_env = TwoPlayerPingPongEnv(
-        opponent          = None,
+    print("=" * 60)
+    print("  Two-Player Visual Evaluation (single policy, alternating)")
+    print(f"  Model  : {model_path}")
+    print(f"  n_stack: {n_stack}")
+    print("=" * 60)
+
+    env = DummyVecEnv([lambda: TwoPlayerPingPongEnv(
         render_mode       = "human",
         realtime_factor   = args.realtime_factor,
-        max_episode_steps = 1000,
+        max_episode_steps = args.max_episode_steps,
         seed              = 42,
-    )
+        terminate_on_faults = getattr(args, "terminate_on_faults", False),
+        rally_assist        = getattr(args, "rally_assist", False),
+    )])
+
+    if n_stack > 1:
+        env = VecFrameStack(env, n_stack=n_stack)
+
+    if vn_path.exists():
+        env = VecNormalize.load(str(vn_path), env)
+        env.training    = False
+        env.norm_reward = False
+        print(f"  VecNorm: {vn_path}")
 
     AlgoCls = SAC if args.algo == "sac" else DDPG
-    agent   = AlgoCls.load(model_path)
-    opp_raw = AlgoCls.load(opp_path)
-    tp_env.set_opponent(_NormalizedOpponent(opp_raw, vn))
+    agent   = AlgoCls.load(model_path, env=env)
 
-    returns  = []
-    landings = 0
-    concedes = 0
+    returns       = []
+    total_points  = 0
+    total_returns = 0
 
     for ep in range(args.eval_episodes):
-        obs_raw, _ = tp_env.reset()
-        obs        = vn.normalize_obs(obs_raw) if vn is not None else obs_raw
-        ep_return  = 0.0
-        step       = 0
-        info       = {}
+        obs       = env.reset()
+        ep_return = 0.0
+        step      = 0
+        rally_points  = 0
+        rally_returns = 0
         while True:
-            action, _  = agent.predict(obs, deterministic=True)
-            obs_raw, reward, terminated, truncated, info = tp_env.step(action)
-            obs        = vn.normalize_obs(obs_raw) if vn is not None else obs_raw
-            ep_return += float(reward)
+            action, _ = agent.predict(obs, deterministic=True)
+            obs, rewards, dones, infos = env.step(action)
+            ep_return += float(rewards[0])
             step      += 1
-            if terminated or truncated:
+            info       = infos[0]
+            # A rally can contain several valid landings before it ends.  The
+            # final info only describes the terminating step, so count events
+            # as they happen rather than inspecting just that final dict.
+            rally_points  += int("r_landing_a" in info)
+            rally_returns += int("r_landing_b" in info)
+            if dones[0]:
                 break
 
         returns.append(ep_return)
-        scored   = "r_landing_a" in info
-        conceded = "r_concede"   in info
-        if scored:   landings += 1
-        if conceded: concedes += 1
-        sym = "✓ score" if scored else "✗ concede" if conceded else "—"
-        print(f"  ep {ep+1:3d}: steps={step:4d}  return={ep_return:8.1f}  {sym}")
+        total_points  += rally_points
+        total_returns += rally_returns
+        end_reason = info.get("termination_reason", "unknown")
+        print(
+            f"  ep {ep+1:3d}: steps={step:4d}  return={ep_return:8.1f}"
+            f"  points={rally_points}  returns={rally_returns}  end={end_reason}"
+        )
 
-    tp_env.close()
+    env.close()
     n = args.eval_episodes
-    print(f"\n  Scored  : {landings}/{n}")
-    print(f"  Conceded: {concedes}/{n}")
+    print(f"\n  Points scored : {total_points}")
+    print(f"  Blue returns  : {total_returns}")
+    print(f"  Points/rally  : {total_points / n:.2f}")
     print(f"  Mean return: {np.mean(returns):.2f} ± {np.std(returns):.2f}")
 
 
@@ -1336,6 +1360,14 @@ def main() -> None:
     # Legacy --eval flag: delegates to evaluate.py (kept for preset backward compat)
     parser.add_argument("--eval",               action="store_true")
     parser.add_argument("--two-player",         action="store_true")
+    parser.add_argument("--target-entropy",      type=float,  default=None,
+                        help="Target entropy per SAC auto-tuning (default: -n_actions). "
+                             "Valori meno negativi (es. -2) forzano più esplorazione.")
+    parser.add_argument("--rally-assist",       action="store_true", default=False,
+                        help="Abilita rally_assist in TwoPlayerPingPongEnv (stabilizza la traiettoria "
+                             "della palla dopo ogni colpo per restare nella distribuzione di training)")
+    parser.add_argument("--terminate-on-faults", action="store_true", default=False,
+                        help="Nel two-player termina l'episodio al primo fallo regolamentare.")
     parser.add_argument("--opponent-model",     type=str,   default=None)
 
     provided_flags = {token.split("=", 1)[0] for token in sys.argv[1:] if token.startswith("--")}

@@ -6,7 +6,7 @@
   ── Convenzioni coordinate ───────────────────────────────────────────────
     +X  da robot B (x<0) verso robot A (x>0)
     +Z  verticale su
-    Robot A: base a x=+1.60, yaw=π  → braccio punta verso -X (tavolo)
+    Robot A: base a x=+1.60, yaw=0  → braccio punta verso -X (tavolo)
     Robot B: base a x=-1.60, yaw=π  → braccio punta verso +X (tavolo)
     I due bracci sono cinematicamente identici; l'IK differisce solo
     nell'offset della base: x_r = -(x_world ∓ 1.60).
@@ -187,10 +187,10 @@
 
     <!-- ════════════════════════════════════════
          ROBOT A — braccio lato x>0
-         Base: x=+1.60, yaw=π → braccio verso -X (tavolo)
+         Base: x=+1.60, yaw=0 → braccio verso -X (tavolo)
          Workspace racchetta: x∈[0, 1.60]
     ═════════════════════════════════════════ -->
-    <body name="base_link" pos="1.60 0 0" euler="0 0 3.14159265359">
+    <body name="base_link" pos="1.60 0 0">
       <inertial pos="0 0 0" mass="0.001" diaginertia="1e-6 1e-6 1e-6"/>
 
       <body name="torso_link" pos="0 0 0.80">
@@ -243,7 +243,7 @@
                     <inertial pos="0 0 0" mass="0.18"
                               diaginertia="2.94e-4 2.94e-4 5.76e-4"/>
                     <geom name="racket_geom" class="racket_surface"
-                          type="cylinder" size="0.08 0.03"
+                          type="cylinder" size="0.08 0.008"
                           euler="1.5708 0 0"/>
                     <site name="racket_site" size="0.002" rgba="0 1 0 0.5"/>
                     <site name="racket_normal_tip" pos="0.05 0 0"
@@ -318,7 +318,7 @@
                     <inertial pos="0 0 0" mass="0.18"
                               diaginertia="2.94e-4 2.94e-4 5.76e-4"/>
                     <geom name="racket_geom_b" class="racket_surface"
-                          type="cylinder" size="0.08 0.03"
+                          type="cylinder" size="0.08 0.008"
                           euler="1.5708 0 0"
                           rgba="0.10 0.35 0.85 1"/>
                     <site name="racket_site_b" size="0.002" rgba="0 0.5 1 0.5"/>
