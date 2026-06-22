@@ -184,27 +184,6 @@
 
 \section{Problem}
 
-\begin{frame}{Why this task?}
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.46\textwidth}
-      \begin{itemize}
-        \item Fast perception-action loop
-        \item Continuous state and action spaces
-        \item Sparse success signal
-        \item Complex ballistics and contact dynamics
-        \item ...it is fun to watch a robot play
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{tikzpicture}
-        \node[inner sep=0pt] (img)
-          {\includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{ping_pong_rackets.png}};
-        \draw[Accent,line width=1pt] (img.south west) rectangle (img.north east);
-      \end{tikzpicture}
-    \end{column}
-  \end{columns}
-\end{frame}
-
 \begin{frame}{Ping-Pong state machine}
   {\color{Muted}\small
   Each episode starts from a randomized ball launch toward the robot court.
@@ -288,6 +267,27 @@
   \end{tikzpicture}
 \end{frame}
 
+\begin{frame}{Why this task?}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.46\textwidth}
+      \begin{itemize}
+        \item Fast perception-action loop
+        \item Continuous state and action spaces
+        \item Sparse success signal
+        \item Complex ballistics and contact dynamics
+        \item ...it is fun to watch a robot play
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (img)
+          {\includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{ping_pong_rackets.png}};
+        \draw[Accent,line width=1pt] (img.south west) rectangle (img.north east);
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+\end{frame}
+
 \begin{frame}{Experimental Questions}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.46\textwidth}
@@ -346,14 +346,12 @@
   \end{columns}
 \end{frame}
 
-\begin{frame}{Trajectory Generation}
+\begin{frame}{Curriculum and Launches}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.48\textwidth}
       \begin{itemize}
-        \item Initial position on the opponent's side
-        \item Target on the robot's side
-        \item Flight time and spin
         \item Curriculum over difficulty $d$
+        \item Flight time and spin
       \end{itemize}
       \vspace{0.3cm}
       \centering
@@ -423,30 +421,9 @@
   \end{table}
 \end{frame}
 
-\begin{frame}{Analytical Inverse Kinematics}
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.52\textwidth}
-      \begin{itemize}
-        \item Decoupling through the spherical wrist
-        \item Position subproblem: waist, shoulder, elbow
-        \item Wrist-center back-projection
-        \item Orientation subproblem: wrist roll, pitch, yaw
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.42\textwidth}
-      \centering
-      \begin{tikzpicture}
-        \node[inner sep=0pt] (ik)
-          {\includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{ik.png}};
-        \draw[Accent,line width=1pt] (ik.south west) rectangle (ik.north east);
-      \end{tikzpicture}
-    \end{column}
-  \end{columns}
-\end{frame}
-
 \section{Method}
 
-\begin{frame}{Training with SAC}
+\begin{frame}{Soft Actor-Critic (SAC)}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.44\textwidth}
       \begin{itemize}
@@ -483,9 +460,9 @@
 \end{frame}
 
 \begin{frame}[shrink=5]{Reward function}
-  \begin{columns}[T,onlytextwidth]
+  \vspace{0.7cm}
+  \begin{columns}[c,onlytextwidth]
     \begin{column}{0.52\textwidth}
-      \vspace{0.25cm}
       \begin{minipage}{0.86\linewidth}
       \begin{itemize}
         \item Increasing order of magnitude milestones
@@ -499,42 +476,14 @@
       \end{minipage}
     \end{column}
     \begin{column}{0.44\textwidth}
-      \vspace{0.25cm}
       \centering
-      \begin{tikzpicture}[
-        node distance=0.18cm,
-        flowstep/.style={
-          draw=Line,
-          fill=Panel,
-          rounded corners=2pt,
-          minimum width=0.98\linewidth,
-          minimum height=0.72cm,
-          text width=0.88\linewidth,
-          align=center,
-          font=\scriptsize
-        },
-        flowarrow/.style={-{Latex[length=2mm]}, draw=Accent, line width=0.65pt}
-      ]
-        \node[flowstep] (approach) {\color{Accent}\bfseries Approach\\[-1pt]\color{Text}$\approx$ 8};
-        \node[flowstep, below=of approach] (contact) {\color{Accent}\bfseries Flat contact\\[-1pt]\color{Text}80};
-        \node[flowstep, below=of contact] (landing) {\color{Accent}\bfseries Table crossing\\[-1pt]\color{Text}up to 1000};
-        \node[flowstep, below=of landing] (point) {\color{Accent}\bfseries Point\\[-1pt]\color{Text}250};
-
-        \draw[flowarrow] (approach) -- (contact);
-        \draw[flowarrow] (contact) -- (landing);
-        \draw[flowarrow] (landing) -- (point);
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (rewardmilestones)
+          {\includegraphics[width=\linewidth,height=0.90\textheight,keepaspectratio]{reward_milestones.png}};
+        \draw[Accent,line width=1.4pt] (rewardmilestones.south west) rectangle (rewardmilestones.north east);
       \end{tikzpicture}
     \end{column}
   \end{columns}
-\end{frame}
-
-\begin{frame}{Edge contact}
-  \centering
-  \begin{tikzpicture}
-    \node[inner sep=0pt] (edgecontact)
-      {\includegraphics[width=\linewidth,height=0.78\textheight,keepaspectratio]{edge_contact_plot_v1_45deg_ts1ms.png}};
-    \draw[Accent,line width=1.4pt] (edgecontact.south west) rectangle (edgecontact.north east);
-  \end{tikzpicture}
 \end{frame}
 
 \begin{frame}{Reward gradient}

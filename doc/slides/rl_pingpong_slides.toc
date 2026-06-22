@@ -1,6 +1,6 @@
 \beamer@sectionintoc {1}{Problem}{2}{0}{1}
 \beamer@sectionintoc {2}{Environment}{5}{0}{2}
-\beamer@sectionintoc {3}{Method}{9}{0}{3}
-\beamer@sectionintoc {4}{DR}{13}{0}{4}
-\beamer@sectionintoc {5}{Results}{15}{0}{5}
-\beamer@sectionintoc {6}{Next Steps}{20}{0}{6}
+\beamer@sectionintoc {3}{Method}{8}{0}{3}
+\beamer@sectionintoc {4}{DR}{11}{0}{4}
+\beamer@sectionintoc {5}{Results}{13}{0}{5}
+\beamer@sectionintoc {6}{Next Steps}{18}{0}{6}
