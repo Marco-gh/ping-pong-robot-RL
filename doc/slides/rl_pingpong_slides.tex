@@ -375,6 +375,44 @@
   \end{columns}
 \end{frame}
 
+\section{Method}
+
+\begin{frame}{Soft Actor-Critic (SAC)}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.44\textwidth}
+      \begin{itemize}
+        \item Continuous-control policy
+        \item Exploration through entropy maximization
+        \item Stable value estimates with twin Q-functions
+        \item Automatic entropy-temperature tuning
+        \item Off-policy uncorrelated sample reuse
+        \item Normalized observations and rewards
+        \item Parallel rollouts for faster data collection
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \begin{table}
+        \centering
+        \begin{tabular}{lc}
+          \toprule
+          \textbf{Hyperparameter} & \textbf{Value} \\
+          \midrule
+          MLP actor/critic & [400, 300] \\
+          $\gamma$ & 0.99 \\
+          $\tau$ & 0.005 \\
+          Batch size & 512 \\
+          Replay buffer & 500 K \\
+          Learning rate & $3\cdot10^{-4}$ / $10^{-4}$ \\
+          Evaluation & 1000 episodes, seed 42 \\
+          Entropy coefficient & auto \\
+          $n_{\mathrm{env}}$ & 8 \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
+    \end{column}
+  \end{columns}
+\end{frame}
+
 \begin{frame}{Observations and Actions}
   \scriptsize
   \renewcommand{\arraystretch}{1.28}
@@ -419,44 +457,6 @@
       \bottomrule
     \end{tabular}
   \end{table}
-\end{frame}
-
-\section{Method}
-
-\begin{frame}{Soft Actor-Critic (SAC)}
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.44\textwidth}
-      \begin{itemize}
-        \item Continuous-control policy
-        \item Exploration through entropy maximization
-        \item Stable value estimates with twin Q-functions
-        \item Automatic entropy-temperature tuning
-        \item Off-policy uncorrelated sample reuse
-        \item Normalized observations and rewards
-        \item Parallel rollouts for faster data collection
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.52\textwidth}
-      \begin{table}
-        \centering
-        \begin{tabular}{lc}
-          \toprule
-          \textbf{Hyperparameter} & \textbf{Value} \\
-          \midrule
-          MLP actor/critic & [400, 300] \\
-          $\gamma$ & 0.99 \\
-          $\tau$ & 0.005 \\
-          Batch size & 512 \\
-          Replay buffer & 500 K \\
-          Learning rate & $3\cdot10^{-4}$ / $10^{-4}$ \\
-          Evaluation & 1000 episodes, seed 42 \\
-          Entropy coefficient & auto \\
-          $n_{\mathrm{env}}$ & 8 \\
-          \bottomrule
-        \end{tabular}
-      \end{table}
-    \end{column}
-  \end{columns}
 \end{frame}
 
 \begin{frame}[shrink=5]{Reward function}
