@@ -184,6 +184,27 @@
 
 \section{Problem}
 
+\begin{frame}{Why this task?}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.46\textwidth}
+      \begin{itemize}
+        \item Fast perception-action loop
+        \item Continuous state and action spaces
+        \item Sparse success signal
+        \item Complex ballistics and contact dynamics
+        \item ...it is fun to watch a robot play
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{tikzpicture}
+        \node[inner sep=0pt] (img)
+          {\includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{ping_pong_rackets.png}};
+        \draw[Accent,line width=1pt] (img.south west) rectangle (img.north east);
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+\end{frame}
+
 \begin{frame}{Ping-Pong state machine}
   {\color{Muted}\small
   Each episode starts from a randomized ball launch toward the robot court.
@@ -265,27 +286,6 @@
     \node[negative, minimum width=0.42cm, minimum height=0.24cm] at (7.60,-3.58) {};
     \node[anchor=west, font=\tiny, text=Muted] at (7.88,-3.58) {terminal negative outcome};
   \end{tikzpicture}
-\end{frame}
-
-\begin{frame}{Why this task?}
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.46\textwidth}
-      \begin{itemize}
-        \item Fast perception-action loop
-        \item Continuous state and action spaces
-        \item Sparse success signal
-        \item Complex ballistics and contact dynamics
-        \item ...it is fun to watch a robot play
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{tikzpicture}
-        \node[inner sep=0pt] (img)
-          {\includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{ping_pong_rackets.png}};
-        \draw[Accent,line width=1pt] (img.south west) rectangle (img.north east);
-      \end{tikzpicture}
-    \end{column}
-  \end{columns}
 \end{frame}
 
 \begin{frame}{Experimental Questions}
