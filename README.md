@@ -1,21 +1,39 @@
-# ping-pong-RL
+# Ping-Pong Robot RL
 
-<img src="doc/assets/images/Screenshot.png" width="400"/>
+<img src="doc/assets/images/env_mujoco_screen.png" width="600"/>
 
-Robotic manipulator trained to play ping-pong using Reinforcement Learning.
+This project explores how to train a robotic manipulator to hit a ping-pong ball using Reinforcement Learning.
+The main working part of the repository is a custom MuJoCo environment where a simulated robot, table, racket and ball are used to train and evaluate SAC policies.
 
-The repository is structured as a **ROS 2 workspace** and contains two independent components that can be used separately:
+The repository also contains a ROS 2 / Gazebo implementation of the same idea: a simulated robot setup, custom ROS interfaces, Gazebo plugins, launch files, and an RL-agent bridge.
+That side of the project is valuable as integration work, but it should be considered experimental: the complete ROS/Gazebo control loop is not yet as reliable as the MuJoCo pipeline, and its remaining issues still need further investigation.
 
-| Component | Description | Stack |
-|-----------|-------------|-------|
-| `ping_pong_mujoco/` | RL training and simulation | Python + MuJoCo + Stable-Baselines3 |
-| `src/` | Robot control in Gazebo | ROS 2 Jazzy + Gazebo Harmonic |
+## Project status
+
+| Area | Status | What it contains |
+|------|--------|------------------|
+| `ping_pong_mujoco/` | Main working pipeline | Gymnasium-style MuJoCo environment, SAC training, evaluation, domain randomization, diagnostics, TensorBoard logging |
+| `models_mujoco/` | Training artifacts | Saved models, replay buffers, VecNormalize statistics, checkpoints, monitor logs |
+| `src/` | Experimental integration | ROS 2 Jazzy packages, Gazebo Harmonic world, robot model, custom plugins, messages/services, RL-agent bridge |
+| `doc/` | Documentation and outputs | Paper, slides, diagrams, screenshots, diagnostic plots, generated results |
+
+For a first look at the project, start with the MuJoCo section. It is the part that best represents the current working result.
 
 ---
 
-## Component 1 — MuJoCo (RL training)
+## MuJoCo RL Environment
 
-Self-contained Python package. No ROS required.
+The MuJoCo component is a self-contained Python package. It does not require ROS.
+
+It provides:
+
+- a custom ping-pong manipulation environment in MuJoCo;
+- trainable policies using Stable-Baselines3 SAC;
+- cartesian and joint-space action modes;
+- curriculum training, fine-tuning, resume, evaluation, and visual evaluation presets;
+- domain randomization for delays, noise and physical parameters;
+- optional frame stacking to expose short-term motion history to the policy;
+- diagnostics for contacts, trajectories, reward gradients and inverse kinematics.
 
 ### Requirements
 
@@ -32,9 +50,24 @@ pip install -r requirements.txt
 
 `requirements.txt` covers: `mujoco`, `gymnasium`, `numpy`, `scipy`, `torch`, `stable-baselines3[extra]`, `tensorboard`, `matplotlib`, `tqdm`, `cloudpickle`.
 
-### Training with presets
+### Quick start
 
-All training, fine-tuning and evaluation is driven by `train.py` via a `--preset` flag:
+Open the MuJoCo scene at the robot rest pose:
+
+```bash
+python -m ping_pong_mujoco.tools.view_world
+```
+
+Run a short SAC training job from the cartesian preset:
+
+```bash
+python -m ping_pong_mujoco.tools.train --preset train_sac_cartesian_v2 \
+    --timesteps 100000 --device cpu
+```
+
+### Training
+
+Training, fine-tuning and evaluation are driven by `train.py` via a `--preset` flag:
 
 ```bash
 python -m ping_pong_mujoco.tools.train --preset <name>
@@ -97,12 +130,6 @@ The best-model criterion is configurable per preset: `"reward"` (mean episode re
 
 ### Other tools
 
-Visualise the MuJoCo scene at rest pose:
-
-```bash
-python -m ping_pong_mujoco.tools.view_world
-```
-
 Run diagnostics on a trained policy (contact forces, IK, reward gradient, …):
 
 ```bash
@@ -118,7 +145,16 @@ tensorboard --logdir models_mujoco/
 
 ---
 
-## Component 2 — ROS 2 / Gazebo simulation
+## ROS 2 / Gazebo Prototype
+
+<img src="doc/assets/images/gazebo.png" width="500"/>
+
+The ROS 2 / Gazebo side is an experimental prototype that tries to bring the trained-agent workflow closer to a robotics middleware setup.
+It includes a Gazebo world, an SDF robot model, custom Gazebo system plugins, ROS 2 nodes, custom interfaces, and a bridge that lets an RL agent interact with the simulation.
+
+This part is not presented as the stable training path of the project.
+The architecture and implementation work are in place, but the complete behavior is still not fully reliable compared with MuJoCo.
+In practice, use this section to understand the ROS/Gazebo integration effort and to continue debugging or extending it, not as the recommended way to reproduce the best RL results.
 
 Requires Ubuntu 24.04. Not compatible with other distros without adaptation.
 
