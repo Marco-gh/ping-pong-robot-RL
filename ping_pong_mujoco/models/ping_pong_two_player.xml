@@ -1,21 +1,60 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   MuJoCo MJCF — Ping Pong Two-Player Environment
-  Due robot identici che si fronteggiano ai lati opposti del tavolo.
+  Basato su ping_pong.xml (fonte di verità).  Non modificare indipendentemente.
 
-  ── Convenzioni coordinate ───────────────────────────────────────────────
-    +X  da robot B (x<0) verso robot A (x>0)
+  ── Convenzioni coordinate ───────────────────────────────────────────────────
+    +X  verso robot B (da robot A verso il tavolo)
     +Z  verticale su
-    Robot A: base a x=+1.60, yaw=π  → braccio punta verso -X (tavolo)
-    Robot B: base a x=-1.60, yaw=π  → braccio punta verso +X (tavolo)
-    I due bracci sono cinematicamente identici; l'IK differisce solo
-    nell'offset della base: x_r = -(x_world ∓ 1.60).
-    Tavolo: superficie superiore z=0.76, centro x=0
-    Spawn palla: al reset, lato del robot che deve ricevere.
 
-  ── Sensori robot A (indici 0–12) ────────────────────────────────────────
-    0  ball_pos        (3)   posizione palla (condivisa)
-    1  ball_vel        (3)   velocità palla (condivisa)
+    Robot A: base x=+1.60, euler="0 0 0"
+      → braccio punta verso -X (tavolo) con waist=0   [identico a ping_pong.xml]
+    Robot B: base x=-1.60, euler="0 0 π"
+      → braccio punta verso +X (tavolo) con waist=0   [specchiato di A]
+
+  ── Cinematica ───────────────────────────────────────────────────────────────
+    Identica al singolo:
+      base → torso (z+0.80) → upper_arm (z+0.80) → lower_arm (x-0.70)
+           → dummy_1 (x-0.70) → dummy_2 → handle → racket (x-0.18)
+
+    Robot B usa euler="0 0 π" sulla base: ogni asse locale X → -X_world,
+    Y → -Y_world, Z → +Z_world.  Questo specchia la cinematica attorno a x=0.
+
+  ── HOME_QPOS (da ping_pong_env_v2.py) ──────────────────────────────────────
+    [0.0, 0.5, -1.8, 0.0, 0.0, 0.0]  (stesso per A e B)
+
+    Con le corrette orientazioni delle basi, questa configurazione mette la
+    racchetta di entrambi i robot in posizione simmetrica sopra il rispettivo
+    lato del tavolo, a circa (±0.75, 0, 1.09) in frame world.
+
+  ── Trasformazione joint per mirroring osservazione (da B verso A) ──────────
+    q_waist    → −q_waist_B   (senso di rotazione opposto attorno a Z-world)
+    q_shoulder → q_shoulder_B (invariato: stessa geometria relativa)
+    q_elbow    → q_elbow_B    (invariato)
+    q_x_wrist  → −q_x_wrist_B (asse X locale invertito)
+    q_y_wrist  → q_y_wrist_B  (invariato)
+    q_z_wrist  → −q_z_wrist_B (asse Z locale = world Z per entrambi, ma
+                               la simmetria del polso richiede negazione)
+
+  ── IK robot B ───────────────────────────────────────────────────────────────
+    x_r = -(x_world + 1.60)    [confronto: A usa x_r = x_world − 1.60]
+    y_r = −y_world             [B locale Y = world −Y]
+    z_r = z_world              [invariato]
+    Il resto delle formule è identico ad A.
+
+  ── qpos ─────────────────────────────────────────────────────────────────────
+    qpos[0:3]   palla xyz
+    qpos[3:7]   palla quaternione
+    qpos[7:13]  robot A joints (waist shoulder elbow xw yw zw)
+    qpos[13:19] robot B joints (stessa convenzione)
+
+  ── ctrl ─────────────────────────────────────────────────────────────────────
+    ctrl[0:6]   robot A
+    ctrl[6:12]  robot B
+
+  ── Sensori ───────────────────────────────────────────────────────────────────
+    0  ball_pos        (3)   palla frame world  (condivisa)
+    1  ball_vel        (3)   palla frame world  (condivisa)
     2  racket_pos      (3)   robot A
     3  racket_quat     (4)   robot A
     4  q_waist         (1)   robot A
@@ -27,42 +66,23 @@
     10 racket_contact  (1)   robot A
     11 racket_vel      (3)   robot A
     12 racket_angvel   (3)   robot A
+    13 racket_pos_b    (3)   robot B
+    14 racket_quat_b   (4)   robot B
+    15 q_waist_b       (1)   robot B
+    16 q_shoulder_b    (1)   robot B
+    17 q_elbow_b       (1)   robot B
+    18 q_x_wrist_b     (1)   robot B
+    19 q_y_wrist_b     (1)   robot B
+    20 q_z_wrist_b     (1)   robot B
+    21 racket_contact_b(1)   robot B
+    22 racket_vel_b    (3)   robot B
+    23 racket_angvel_b (3)   robot B
 
-  ── Sensori robot B (indici 13–23) ───────────────────────────────────────
-    13 racket_pos_b    (3)
-    14 racket_quat_b   (4)
-    15 q_waist_b       (1)
-    16 q_shoulder_b    (1)
-    17 q_elbow_b       (1)
-    18 q_x_wrist_b     (1)
-    19 q_y_wrist_b     (1)
-    20 q_z_wrist_b     (1)
-    21 racket_contact_b(1)
-    22 racket_vel_b    (3)
-    23 racket_angvel_b (3)
-
-  ── Attuatori ────────────────────────────────────────────────────────────
-    ctrl[0:6]  → robot A  (waist, shoulder, elbow, x_wrist, y_wrist, z_wrist)
-    ctrl[6:12] → robot B  (stessa convenzione)
-
-  ── qpos ─────────────────────────────────────────────────────────────────
-    qpos[0:3]   ball pos
-    qpos[3:7]   ball quat
-    qpos[7:13]  robot A joints (6 hinge)
-    qpos[13:19] robot B joints (6 hinge)
-
-  ── Parametri contatto (identici al modello singolo) ─────────────────────
-    Tavolo:  solref="-12000 -10"  restituzione ≈ 0.876
-    Racchetta: solref="-15000 -10" restituzione ≈ 0.88
-    Palla:   solref="-5000  -10"  non dominante
-
-  ── Collision masking ────────────────────────────────────────────────────
-    Bit 0 (=1):  pavimento e gambe
-    Bit 1 (=2):  arm_geom A e B (stessa classe → no self-collision arm_a↔arm_b)
-    Bit 2 (=4):  tavolo, rete, racchetta A/B, palla
+  ── Collision masking ────────────────────────────────────────────────────────
+    Bit 0 (=1): pavimento e gambe
+    Bit 1 (=2): link braccio A e B  (no self-collision arm_a↔arm_b)
+    Bit 2 (=4): tavolo, rete, racchette, palla
     ball conaffinity=6 (bit1+bit2) collide con entrambi i bracci e il tavolo.
-    Nota: racket_a e racket_b hanno entrambi contype=4; se mai si incontrassero
-    colliderebbero, ma geometricamente è impossibile in gioco normale.
 -->
 
 <mujoco model="ping_pong_two_player">
@@ -79,7 +99,7 @@
     cone="elliptic"
     impratio="10"/>
 
-  <!-- ═══════════ DEFAULTS ═══════════ -->
+  <!-- ═══════════ DEFAULTS (identici a ping_pong.xml) ═══════════ -->
   <default>
     <geom contype="1" conaffinity="1" condim="3"/>
 
@@ -149,22 +169,20 @@
           friction="0.5 0.005 0.0001"
           solref="0.02 1" solimp="0.9 0.95 0.001"/>
 
-    <!-- ════════════════════════════════════════
-         TAVOLO DA PING PONG
-         Totale: 2.74m × 1.525m, top z=0.76
-         table_own  = lato robot A: x∈[0,+1.37]
-         table_opp  = lato robot B: x∈[-1.37,0]
-         (i nomi "own/opp" sono dal punto di vista di robot A)
-    ═════════════════════════════════════════ -->
+    <!-- ════ TAVOLO ════ -->
+    <!-- Lato robot A (x>0) -->
     <geom name="table_own" class="table_surface"
           type="box" size="0.685 0.7625 0.05" pos="0.685 0 0.71"/>
+    <!-- Lato robot B (x<0) -->
     <geom name="table_opp" class="table_surface"
           type="box" size="0.685 0.7625 0.05" pos="-0.685 0 0.71"/>
+    <!-- Rete -->
     <geom name="net" type="box" size="0.005 0.83875 0.07625"
           pos="0 0 0.83625"
           contype="4" conaffinity="4"
           rgba="0.95 0.95 0.95 1"
           solref="-20000 -10" solimp="0.9 0.99 0.001"/>
+    <!-- Gambe -->
     <geom name="leg_pp" type="box" size="0.03 0.03 0.37" pos=" 1.15  0.62 0.37"
           rgba="0.2 0.2 0.2 1" contype="1" conaffinity="1"/>
     <geom name="leg_pm" type="box" size="0.03 0.03 0.37" pos=" 1.15 -0.62 0.37"
@@ -174,9 +192,7 @@
     <geom name="leg_mm" type="box" size="0.03 0.03 0.37" pos="-1.15 -0.62 0.37"
           rgba="0.2 0.2 0.2 1" contype="1" conaffinity="1"/>
 
-    <!-- ════════════════════════════════════════
-         PALLA (freejoint, reset da env.reset())
-    ═════════════════════════════════════════ -->
+    <!-- ════ PALLA ════ -->
     <body name="ball" pos="-0.685 0 1.50">
       <freejoint name="ball_freejoint"/>
       <inertial pos="0 0 0" mass="0.0027"
@@ -185,12 +201,11 @@
       <site name="ball_site" size="0.001"/>
     </body>
 
-    <!-- ════════════════════════════════════════
-         ROBOT A — braccio lato x>0
-         Base: x=+1.60, yaw=π → braccio verso -X (tavolo)
-         Workspace racchetta: x∈[0, 1.60]
-    ═════════════════════════════════════════ -->
-    <body name="base_link" pos="1.60 0 0" euler="0 0 3.14159265359">
+    <!-- ════════════════════════════════════════════════════════════
+         ROBOT A — lato x>0, euler="0 0 0"  (identico a ping_pong.xml)
+         Braccio punta verso −X (tavolo) con waist=0.
+    ════════════════════════════════════════════════════════════════ -->
+    <body name="base_link" pos="1.60 0 0" euler="0 0 0">
       <inertial pos="0 0 0" mass="0.001" diaginertia="1e-6 1e-6 1e-6"/>
 
       <body name="torso_link" pos="0 0 0.80">
@@ -236,17 +251,17 @@
                   <inertial pos="-0.05 0 0" mass="0.010"
                             diaginertia="6.67e-5 7.08e-4 7.08e-4"/>
                   <geom name="handle_geom" class="arm_geom"
-                        type="box" size="0.05 0.02 0.02" pos="-0.05 0 0"
+                        type="box" size="0.05 0.01 0.015" pos="-0.05 0 0"
                         rgba="0.15 0.35 0.95 1"/>
 
                   <body name="racket_link" pos="-0.18 0 0">
                     <inertial pos="0 0 0" mass="0.18"
                               diaginertia="2.94e-4 2.94e-4 5.76e-4"/>
                     <geom name="racket_geom" class="racket_surface"
-                          type="cylinder" size="0.08 0.03"
+                          type="cylinder" size="0.08 0.01"
                           euler="1.5708 0 0"/>
-                    <site name="racket_site" size="0.002" rgba="0 1 0 0.5"/>
-                    <site name="racket_normal_tip" pos="0.05 0 0"
+                    <site name="racket_site"        size="0.002" rgba="0 1 0 0.5"/>
+                    <site name="racket_normal_tip"  pos="0.05 0 0"
                           size="0.003" rgba="1 1 0 0.8"/>
                   </body>
 
@@ -258,13 +273,13 @@
       </body><!-- torso_link -->
     </body><!-- base_link (robot A) -->
 
-    <!-- ════════════════════════════════════════
-         ROBOT B — braccio lato x<0
-         Base: x=-1.60, yaw=π → braccio verso +X (tavolo)
-         Stessa cinematica di robot A; IK: x_r = -(x_world + 1.60)
-         Workspace racchetta: x∈[-1.60, 0]
-         Colorazione diversa per riconoscimento visivo.
-    ═════════════════════════════════════════ -->
+    <!-- ════════════════════════════════════════════════════════════
+         ROBOT B — lato x<0, euler="0 0 π"
+         Braccio punta verso +X (tavolo) con waist=0.
+         Cinematica identica ad A; euler="0 0 π" sulla base specchia
+         il workspace: x_B ∈ [−1.60, 0]  vs  x_A ∈ [0, +1.60].
+         Colorazione diversa per identificazione visiva.
+    ════════════════════════════════════════════════════════════════ -->
     <body name="base_link_b" pos="-1.60 0 0" euler="0 0 3.14159265359">
       <inertial pos="0 0 0" mass="0.001" diaginertia="1e-6 1e-6 1e-6"/>
 
@@ -273,9 +288,9 @@
                range="-3.14 3.14" damping="0.2" frictionloss="0.02" armature="0.05"/>
         <inertial pos="0 0 0" mass="8.0" diaginertia="0.5688 0.5688 0.0576"/>
         <geom name="torso_col_b" class="arm_geom"
-              type="cylinder" size="0.05 0.80" rgba="0.05 0.05 0.15 1"/>
+              type="cylinder" size="0.05 0.80" rgba="0.05 0.05 0.20 1"/>
         <geom name="torso_vis_b" type="cylinder" size="0.10 0.80"
-              contype="0" conaffinity="0" rgba="0.05 0.05 0.15 1"/>
+              contype="0" conaffinity="0" rgba="0.05 0.05 0.20 1"/>
 
         <body name="upper_arm_link_b" pos="0 0 0.80">
           <joint name="shoulder_joint_b" type="hinge" axis="0 1 0"
@@ -284,7 +299,7 @@
                     diaginertia="0.00036 0.010305 0.010305"/>
           <geom name="upper_arm_geom_b" class="arm_geom"
                 type="box" size="0.35 0.03 0.03" pos="-0.35 0 0"
-                rgba="0.1 0.4 0.8 1"/>
+                rgba="0.1 0.4 0.9 1"/>
 
           <body name="lower_arm_link_b" pos="-0.70 0 0">
             <joint name="elbow_joint_b" type="hinge" axis="0 1 0"
@@ -293,7 +308,7 @@
                       diaginertia="0.0002083 0.0067708 0.0067708"/>
             <geom name="lower_arm_geom_b" class="arm_geom"
                   type="box" size="0.35 0.025 0.025" pos="-0.35 0 0"
-                  rgba="0.20 0.75 0.95 1"/>
+                  rgba="0.20 0.70 0.95 1"/>
 
             <body name="dummy_link_1_b" pos="-0.70 0 0">
               <joint name="x_wrist_joint_b" type="hinge" axis="1 0 0"
@@ -311,17 +326,17 @@
                   <inertial pos="-0.05 0 0" mass="0.010"
                             diaginertia="6.67e-5 7.08e-4 7.08e-4"/>
                   <geom name="handle_geom_b" class="arm_geom"
-                        type="box" size="0.05 0.02 0.02" pos="-0.05 0 0"
-                        rgba="0.05 0.25 0.75 1"/>
+                        type="box" size="0.05 0.01 0.015" pos="-0.05 0 0"
+                        rgba="0.05 0.25 0.80 1"/>
 
                   <body name="racket_link_b" pos="-0.18 0 0">
                     <inertial pos="0 0 0" mass="0.18"
                               diaginertia="2.94e-4 2.94e-4 5.76e-4"/>
                     <geom name="racket_geom_b" class="racket_surface"
-                          type="cylinder" size="0.08 0.03"
+                          type="cylinder" size="0.08 0.01"
                           euler="1.5708 0 0"
-                          rgba="0.10 0.35 0.85 1"/>
-                    <site name="racket_site_b" size="0.002" rgba="0 0.5 1 0.5"/>
+                          rgba="0.10 0.30 0.90 1"/>
+                    <site name="racket_site_b"       size="0.002" rgba="0 0.5 1 0.5"/>
                     <site name="racket_normal_tip_b" pos="0.05 0 0"
                           size="0.003" rgba="0 1 1 0.8"/>
                   </body>
@@ -356,7 +371,7 @@
 
   <!-- ═══════════ SENSORI ═══════════ -->
   <sensor>
-    <!-- ── Palla (condivisa, indici 0–1) ── -->
+    <!-- ── Palla condivisa (indici 0–1) ── -->
     <framepos    name="ball_pos"         objtype="site" objname="ball_site"/>
     <framelinvel name="ball_vel"         objtype="site" objname="ball_site"/>
 
@@ -389,19 +404,14 @@
 
   <!-- ═══════════ KEYFRAME ═══════════ -->
   <!--
-    qpos (19 valori):
-      [ball xyz(3)] [ball quat(4)] [robot_A joints(6)] [robot_B joints(6)]
-    ctrl (12 valori):
-      [robot_A(6)] [robot_B(6)]
-
-    Con yaw=π per entrambe le basi e HOME_QPOS=[0, -0.5, 1.0, 0, 0, 0]:
-      - Robot A: braccio in posizione di riposo sul lato x>0
-      - Robot B: stessa configurazione cinematica, riflessa sul lato x<0
+    qpos (19): [ball xyz(3)] [ball quat(4)] [robot_A joints(6)] [robot_B joints(6)]
+    ctrl (12): [robot_A(6)] [robot_B(6)]
+    HOME_QPOS = [0.0, 0.5, -1.8, 0.0, 0.0, 0.0] — da ping_pong_env_v2.py
   -->
   <keyframe>
     <key name="home"
-         qpos="-0.685 0 1.50  1 0 0 0  0 -0.5 1.0 0 0 0  0 -0.5 1.0 0 0 0"
-         ctrl="0 -0.5 1.0 0 0 0  0 -0.5 1.0 0 0 0"/>
+         qpos="-0.685 0 1.50  1 0 0 0  0 0.5 -1.8 0 0 0  0 0.5 -1.8 0 0 0"
+         ctrl="0 0.5 -1.8 0 0 0  0 0.5 -1.8 0 0 0"/>
   </keyframe>
 
 </mujoco>
