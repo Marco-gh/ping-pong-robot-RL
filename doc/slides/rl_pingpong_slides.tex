@@ -836,30 +836,11 @@
 \begin{frame}{Watch the Robot Play}
   \centering
   \href{https://youtu.be/ydc5t8lM_Cg?si=0IM7wrZaDv9vFjxq&t=67}{%
-    \begin{tikzpicture}
-      \node[inner sep=0pt] (preview) {%
-        \includegraphics[
-          width=0.78\linewidth,
-          height=0.67\textheight,
-          keepaspectratio
-        ]{env_mujoco_screen.png}%
-      };
-      \draw[Accent,line width=1.4pt]
-        (preview.south west) rectangle (preview.north east);
-      \node[
-        circle,
-        fill=Accent,
-        draw=Bg,
-        line width=1.2pt,
-        minimum size=1.45cm,
-        inner sep=0pt
-      ] at (preview.center) {};
-      \fill[Bg]
-        ([xshift=-0.18cm,yshift=-0.28cm]preview.center)
-        -- ([xshift=-0.18cm,yshift=0.28cm]preview.center)
-        -- ([xshift=0.31cm]preview.center)
-        -- cycle;
-    \end{tikzpicture}%
+    \includegraphics[
+      width=0.78\linewidth,
+      height=0.67\textheight,
+      keepaspectratio
+    ]{self_play_YT.png}%
   }
 
   \vspace{0.10cm}
