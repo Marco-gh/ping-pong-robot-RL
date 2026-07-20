@@ -8,6 +8,19 @@ The main working part of the repository is a custom MuJoCo environment where a s
 The repository also contains a ROS 2 / Gazebo implementation of the same idea: a simulated robot setup, custom ROS interfaces, Gazebo plugins, launch files, and an RL-agent bridge.
 That side of the project is valuable as integration work, but it should be considered experimental: the complete ROS/Gazebo control loop is not yet as reliable as the MuJoCo pipeline, and its remaining issues still need further investigation.
 
+## Demo
+
+[![Two-robot MuJoCo demo](doc/assets/images/self_play_YT.png)](https://youtu.be/ydc5t8lM_Cg?si=0IM7wrZaDv9vFjxq&t=67)
+
+[Watch the demo on YouTube](https://youtu.be/ydc5t8lM_Cg?si=0IM7wrZaDv9vFjxq&t=67).
+
+> **This is not self-play.** The demo loads one trained SAC policy and uses the
+> same algorithm and the same policy weights for both robots. At each exchange,
+> the observation is expressed in the active robot's local (mirrored) frame and
+> the shared policy controls that robot. There are no two independently learning
+> agents and no adversarial self-play training. The optional `rally_assist` mode
+> can also regularise the outgoing ball trajectory for a more stable visual demo.
+
 ## Project status
 
 | Area | Status | What it contains |
@@ -18,6 +31,38 @@ That side of the project is valuable as integration work, but it should be consi
 | `doc/` | Documentation and outputs | Paper, slides, diagrams, screenshots, diagnostic plots, generated results |
 
 For a first look at the project, start with the MuJoCo section. It is the part that best represents the current working result.
+
+---
+
+## Repository map
+
+The repository has four main areas. The first two contain the core work; `src/`
+is the separate, experimental ROS/Gazebo integration.
+
+```text
+ping-pong-robot-RL/
+├── ping_pong_mujoco/          # main Python/MuJoCo implementation
+│   ├── envs/                  # single-player, DR v2 and two-robot environments
+│   ├── models/                # MuJoCo XML scenes
+│   ├── tools/                 # training, evaluation, viewer and benchmarks
+│   ├── diagnostics/           # policy, contact, IK and reward diagnostics
+│   └── utils/                 # presets and training callbacks
+├── models_mujoco/             # trained models, buffers and run metadata
+├── doc/
+│   ├── paper/                 # report sources and PDF
+│   ├── slides/                # presentation sources and PDF
+│   ├── assets/                # figures, screenshots and diagrams
+│   └── generated/             # generated plots, logs and result summaries
+├── src/                       # experimental ROS 2 / Gazebo workspace
+│   ├── pp_proj/               # nodes, launch files, world and agent bridge
+│   ├── pp_gazebo_plugins/     # custom Gazebo system plugins
+│   └── pp_proj_interfaces/    # custom ROS messages and services
+├── requirements.txt           # Python dependencies for MuJoCo
+└── run_sim.sh                 # experimental Gazebo build/launch helper
+```
+
+See the detailed maps in the MuJoCo and ROS/Gazebo sections for the role of
+individual files.
 
 ---
 
@@ -34,6 +79,28 @@ It provides:
 - domain randomization for delays, noise and physical parameters;
 - optional frame stacking to expose short-term motion history to the policy;
 - diagnostics for contacts, trajectories, reward gradients and inverse kinematics.
+
+### MuJoCo architecture
+
+The main workflow is:
+
+```text
+MuJoCo XML scene
+      ↓
+Gymnasium environment (state, action, reward, termination)
+      ↓
+optional domain randomization / frame stacking / normalization
+      ↓
+Stable-Baselines3 SAC training or evaluation
+      ↓
+models_mujoco/<run>/ + TensorBoard logs + diagnostics
+```
+
+The primary task is single-player: a launcher samples incoming trajectories and
+the robot learns to return the ball onto the opposite half of the table. The
+two-robot environment reuses a policy on both sides and is mainly intended for
+rally evaluation and visualisation; it must not be interpreted as evidence of
+self-play training.
 
 ### Requirements
 
@@ -63,6 +130,12 @@ Run a short SAC training job from the cartesian preset:
 ```bash
 python -m ping_pong_mujoco.tools.train --preset train_sac_cartesian_v2 \
     --timesteps 100000 --device cpu
+```
+
+Run the two-robot visual evaluation with the same policy controlling both sides:
+
+```bash
+python -m ping_pong_mujoco.tools.train --preset visual_two_player
 ```
 
 ### Training
@@ -102,6 +175,15 @@ This means you can always override individual fields without touching the preset
 | `resume_sac_joints_dr_v2_fs4` | resume | joints | 1 M | continues from latest checkpoint |
 | `eval_sac` | headless eval | joints | — | 1 000 ep, 10 parallel envs |
 | `visual_eval_sac` | visual eval | cartesian | — | 20 ep with MuJoCo viewer |
+| `train_sac_single_player` | fresh train | cartesian | 2 M | single-player curriculum |
+| `train_sac_two_player` | fresh train | cartesian | 3 M | shared-policy two-robot task; not self-play |
+| `finetune_sac_two_player` | fine-tune | cartesian | 2 M | adapts a single-player policy to the two-robot task |
+| `visual_two_player` | visual eval | cartesian | — | same saved policy used alternately by both robots |
+
+Some evaluation and fine-tuning presets contain model paths tied to the runs
+used during development. Check the preset's `model` field and point it to an
+available run before launching it; not every referenced run is stored in this
+repository.
 
 **Workflow types:**
 
@@ -143,6 +225,20 @@ Monitor training in TensorBoard:
 tensorboard --logdir models_mujoco/
 ```
 
+### Detailed MuJoCo layout
+
+| Path | Responsibility |
+|------|----------------|
+| `ping_pong_mujoco/envs/ping_pong_env.py` | original single-player environment and reward |
+| `ping_pong_mujoco/envs/ping_pong_env_v2.py` | revised v2 task and reward |
+| `ping_pong_mujoco/envs/domain_randomization_v2.py` | delays, noise and physics randomization |
+| `ping_pong_mujoco/envs/two_player_env.py` | mirrored two-robot/shared-policy rally environment |
+| `ping_pong_mujoco/models/*.xml` | single- and two-robot MuJoCo scenes |
+| `ping_pong_mujoco/tools/train.py` | common training, fine-tuning and evaluation entry point |
+| `ping_pong_mujoco/utils/presets.py` | reproducible named configurations |
+| `ping_pong_mujoco/diagnostics/` | contact, IK, trajectory and reward analysis |
+| `models_mujoco/<run>/` | weights, replay buffers, normalization state, metadata and logs |
+
 ---
 
 ## ROS 2 / Gazebo Prototype
@@ -155,6 +251,24 @@ It includes a Gazebo world, an SDF robot model, custom Gazebo system plugins, RO
 This part is not presented as the stable training path of the project.
 The architecture and implementation work are in place, but the complete behavior is still not fully reliable compared with MuJoCo.
 In practice, use this section to understand the ROS/Gazebo integration effort and to continue debugging or extending it, not as the recommended way to reproduce the best RL results.
+
+### Current limitations
+
+- This pipeline has not reached feature or behavioral parity with the validated
+  MuJoCo workflow; results from MuJoCo should not be assumed to transfer directly.
+- Synchronisation spans Gazebo plugins, ROS topics/services and the Python agent.
+  Reset readiness, fresh observations and step completion are timeout-sensitive,
+  so stale state or a delayed callback can stop an episode.
+- The policy depends on the observation ordering, scaling, action mode and
+  normalization data used during MuJoCo training. A mismatch in any of these
+  makes the Gazebo behavior unreliable even when all nodes are running.
+- `run_sim.sh` is currently machine-specific: it changes directory to
+  `~/ping-pong-robot-RL`, performs broad process cleanup, waits for the reset
+  service without a deadline, and defaults to
+  `models_mujoco/sac_joints2/best_model`. Adapt these values and verify that the
+  selected model and its normalization data exist before running it.
+- Package metadata still contains placeholder descriptions/licenses. Treat the
+  ROS workspace as development code, not a packaged release.
 
 Requires Ubuntu 24.04. Not compatible with other distros without adaptation.
 
@@ -215,87 +329,6 @@ The agent binary is `pp_proj.rl_agent.main`. It accepts `--model`, `--action-mod
 
 ---
 
-## Repository structure
-
-```
-ping-pong-robot-RL/
-├── ping_pong_mujoco/                          # Python MuJoCo package
-│   ├── envs/
-│   │   ├── ping_pong_env.py                   # v1 environment
-│   │   ├── ping_pong_env_v2.py                # v2 environment (redesigned reward)
-│   │   ├── domain_randomization_v2.py         # DR v2 wrapper (PingPongEnvDR)
-│   │   └── two_player_env.py
-│   ├── models/
-│   │   ├── ping_pong.xml                      # single-player MuJoCo scene
-│   │   └── ping_pong_two_player.xml
-│   ├── tools/
-│   │   ├── train.py                           # training / evaluation entry point
-│   │   ├── view_world.py                      # opens MuJoCo viewer at rest pose
-│   │   ├── test_env.py
-│   │   └── benchmark_gpu.py
-│   ├── diagnostics/
-│   │   ├── policy_diagnostic_mujoco.py        # episode statistics and trajectory plots
-│   │   ├── diagnostic.py                      # general policy diagnostics
-│   │   ├── diagnostic_spawn.py                # diagnostics with spawn randomisation
-│   │   ├── contact_diagnostic.py              # contact force analysis
-│   │   ├── edge_contact_diagnostic.py         # racket-edge contact analysis
-│   │   ├── ik_diagnostic.py                   # inverse kinematics validation
-│   │   ├── reward_gradient.py                 # reward-landscape visualisation
-│   │   └── torso_diagnostic.py
-│   └── utils/
-│       ├── presets.py                         # named training configurations
-│       └── fps_callback.py                    # rolling FPS → TensorBoard
-├── models_mujoco/                             # one directory per training run
-│   └── <run_name>/                            # e.g. sac_cartesian9/
-│       ├── best_model.zip
-│       ├── latest_model.zip
-│       ├── best_replay_buffer.pkl
-│       ├── latest_replay_buffer.pkl
-│       ├── vecnormalize.pkl
-│       ├── params.json                        # hyperparameters, one entry per session
-│       ├── best_eval_score.json
-│       ├── tb/                                # TensorBoard event files
-│       ├── monitors/                          # per-env Monitor CSV logs
-│       └── checkpoints/                       # numbered .zip snapshots
-├── src/                                       # ROS 2 workspace
-│   ├── pp_proj/
-│   │   └── pp_proj/
-│   │       ├── launch/
-│   │       │   ├── sim.launch.py              # main launch file
-│   │       │   └── config.py
-│   │       ├── models/manipulator_model/      # robot SDF model
-│   │       ├── worlds/ping_pong_world.sdf     # Gazebo world
-│   │       ├── rl_agent/                      # bridge between policy and Gazebo
-│   │       │   ├── main.py
-│   │       │   └── ros_manager.py
-│   │       └── ros_nodes/                     # ROS 2 nodes
-│   │           ├── simulation_manager.py      # episode reset service
-│   │           ├── ballistic_generator.py     # ball trajectory generator
-│   │           ├── kinematic.py               # IK / FK node
-│   │           ├── joints.py                  # joint controller node
-│   │           ├── referee.py                 # ball landing / point scoring
-│   │           ├── ros_interface.py           # observation/action bridge
-│   │           └── sim_logger.py
-│   ├── pp_gazebo_plugins/
-│   │   └── src/
-│   │       ├── ball_state_system.cpp          # Gazebo system plugin: ball state
-│   │       └── manipulator_state_system.cpp   # Gazebo system plugin: robot state
-│   └── pp_proj_interfaces/
-│       ├── msg/StepInfo.msg                   # custom ROS 2 message
-│       └── srv/SetBallState.srv               # custom ROS 2 service
-├── doc/
-│   ├── paper/                                 # IEEE paper (LaTeX + PDF)
-│   ├── presentation/                          # slides (LaTeX + PDF)
-│   └── generated/                             # auto-generated outputs
-│       ├── training/logs/                     # legacy monitor logs
-│       ├── diagnostics/                       # diagnostic plots (PNG)
-│       └── results/results.txt
-├── requirements.txt                           # Python deps (MuJoCo part only)
-└── run_sim.sh                                 # build → launch Gazebo → run RL agent
-```
-
----
-
 ## Useful links
 
 - [ROS 2 workspace tutorial](https://docs.ros.org/en/jazzy/Tutorials/Beginner-Client-Libraries/Creating-A-Workspace/Creating-A-Workspace.html)
@@ -303,3 +336,5 @@ ping-pong-robot-RL/
 - [ROS–Gazebo topic bridge](https://gazebosim.org/docs/latest/ros2_integration/)
 - [Custom Gymnasium environment](https://gymnasium.farama.org/introduction/create_custom_env/)
 - [Gymnasium spaces (action/obs)](https://gymnasium.farama.org/api/spaces/)
+- [Project paper](doc/paper/conference_041818.pdf)
+- [Project slides](doc/slides/rl_pingpong_slides.pdf)
